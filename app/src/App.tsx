@@ -1,6 +1,8 @@
-// Lemma Playground: a live, unit-aware calc sheet running the real engine in the browser.
+// Lemma Playground: a live, unit-aware calculation notebook running the real engine in the page.
+// One column: you type in a plain text area (so editing, selection, undo and paste are native),
+// and a colored copy with the results is drawn exactly on top of it.
 // This is a preview of the calculation engine, not the notebook app (BLUEPRINT §3, M1–M3).
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   engineVersion,
   evaluateSheet,
@@ -10,15 +12,18 @@ import {
   type UnitSystem,
 } from "./engine";
 import { EXAMPLES } from "./examples";
+import { highlight, stripResultUnit } from "./highlight";
+import { TABS, type Item } from "./palette";
 
-const STORAGE_KEY = "lemma.playground.v1";
-const SYMBOLS = ["²", "³", "·", "√", "π", "°", "Δ", "μ", "Ω", "σ", "θ", "α", "β", "≤", "≥", "≠"];
+const STORAGE_KEY = "lemma.playground.v2";
+const CARET = "‸";
 
 interface Saved {
   text?: string;
   units?: UnitSystem;
   mode?: Mode;
   help?: boolean;
+  tab?: string;
 }
 
 function loadSaved(): Saved {
@@ -29,7 +34,7 @@ function loadSaved(): Saved {
   }
 }
 
-/** Strips the diagnostic code prefix ("E-DIM-ADD: cannot add …" → "cannot add …"). */
+/** "E-DIM-ADD: cannot add …" → "cannot add …". */
 function plain(message: string): string {
   const i = message.indexOf(": ");
   return i > 0 && /^[EWI]-/.test(message) ? message.slice(i + 2) : message;
@@ -42,22 +47,55 @@ function severity(r: LineResult): "error" | "warning" | "info" | null {
   return null;
 }
 
-function ResultCell({ r }: { r: LineResult | undefined }) {
-  if (!r || r.kind === "empty" || r.kind === "comment") return <div className="cell" />;
+function Result(props: {
+  r: LineResult | undefined;
+  open: boolean;
+  onToggle: () => void;
+  onPick: (unit: string | null) => void;
+}) {
+  const { r, open, onToggle, onPick } = props;
+  if (!r || r.kind === "empty" || r.kind === "comment") return null;
   const sev = severity(r);
   const note = r.messages.map(plain).join(" · ");
+  const value =
+    r.display === null ? null : r.display.startsWith("≈") ? r.display : `= ${r.display}`;
+  if (value === null && !sev) return null;
   return (
-    <div className={`cell ${r.kind}`} title={r.messages.join("\n")}>
-      {r.display !== null && (
-        <span className="value">{r.display.startsWith("≈") ? r.display : `= ${r.display}`}</span>
-      )}
-      {sev && (
-        <span className={`note ${sev}`}>
-          <span className="badge">{sev === "error" ? "✕" : sev === "warning" ? "!" : "i"}</span>
-          {note}
+    <span className={`res ${r.kind}`}>
+      {value !== null && (
+        <span className="chip">
+          <span className="value">{value}</span>
+          {r.units.length > 0 && (
+            <button
+              className="unit-menu"
+              title="Choose the result unit"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onToggle}
+            >
+              ▾
+            </button>
+          )}
+          {open && (
+            <span className="menu" role="menu" onMouseDown={(e) => e.preventDefault()}>
+              <button className="menu-item default" onClick={() => onPick(null)}>
+                automatic
+              </button>
+              {r.units.map((u) => (
+                <button key={u} className="menu-item" onClick={() => onPick(u)}>
+                  {u}
+                </button>
+              ))}
+            </span>
+          )}
         </span>
       )}
-    </div>
+      {sev && (
+        <span className={`note ${sev}`} title={r.messages.join("\n")}>
+          <span className="badge">{sev === "error" ? "✕" : sev === "warning" ? "!" : "i"}</span>
+          {note.length > 90 ? `${note.slice(0, 88)}…` : note}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -66,11 +104,12 @@ export function App() {
   const [text, setText] = useState(saved.text ?? EXAMPLES[0]!.text);
   const [units, setUnits] = useState<UnitSystem>(saved.units ?? "SI");
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
-  const [help, setHelp] = useState(saved.help ?? true);
+  const [help, setHelp] = useState(saved.help ?? false);
+  const [tab, setTab] = useState(saved.tab ?? TABS[0]!.name);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [menuLine, setMenuLine] = useState<number | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const results = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     loadEngine().then(
@@ -80,26 +119,75 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ text, units, mode, help }));
-  }, [text, units, mode, help]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ text, units, mode, help, tab }));
+  }, [text, units, mode, help, tab]);
+
+  useEffect(() => {
+    if (menuLine === null) return;
+    const close = () => setMenuLine(null);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [menuLine]);
 
   const lines = text.split("\n");
   const evaluated = useMemo(
     () => (ready ? evaluateSheet(text, units, mode) : []),
     [ready, text, units, mode],
   );
+  const longest = Math.max(40, ...lines.map((l) => Array.from(l).length));
 
-  const insert = (symbol: string) => {
+  /** Replaces the selection with `insert` ("‸" marks the caret) and restores focus. */
+  const replaceSelection = (insert: string, start?: number, end?: number) => {
     const el = editor.current;
     if (!el) return;
-    const { selectionStart: s, selectionEnd: e } = el;
-    const next = text.slice(0, s) + symbol + text.slice(e);
-    setText(next);
+    const s = start ?? el.selectionStart;
+    const e = end ?? el.selectionEnd;
+    const caretAt = insert.includes(CARET) ? insert.indexOf(CARET) : insert.length;
+    const clean = insert.replace(CARET, "");
+    setText(text.slice(0, s) + clean + text.slice(e));
     requestAnimationFrame(() => {
       el.focus();
-      el.setSelectionRange(s + symbol.length, s + symbol.length);
+      el.setSelectionRange(s + caretAt, s + caretAt);
     });
   };
+
+  const insertItem = (item: Item) => {
+    const el = editor.current;
+    if (!el) return;
+    if (item.line) {
+      const s = el.selectionStart;
+      const atLineStart = s === 0 || text[s - 1] === "\n";
+      replaceSelection(`${atLineStart ? "" : "\n"}${item.insert}\n`, s, s);
+      return;
+    }
+    const selected = text.slice(el.selectionStart, el.selectionEnd);
+    replaceSelection(selected && item.insert.includes(CARET) ? item.insert.replace(CARET, selected) : item.insert);
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    const { selectionStart: s, selectionEnd: end } = el;
+    if (e.key === "[") {
+      // Unit brackets come in pairs: type [ and the ] is added; a selection is wrapped.
+      e.preventDefault();
+      replaceSelection(`[${text.slice(s, end)}${CARET}]`);
+    } else if (e.key === "]" && s === end && text[s] === "]") {
+      e.preventDefault();
+      el.setSelectionRange(s + 1, s + 1);
+    } else if (e.key === "Escape") {
+      setMenuLine(null);
+    }
+  };
+
+  const pickUnit = (lineIndex: number, unit: string | null) => {
+    const next = lines.slice();
+    const base = stripResultUnit(next[lineIndex] ?? "");
+    next[lineIndex] = unit ? `${base} == ${unit}` : base;
+    setText(next.join("\n"));
+    setMenuLine(null);
+  };
+
+  const active = TABS.find((t) => t.name === tab) ?? TABS[0]!;
 
   return (
     <div className="app">
@@ -148,63 +236,108 @@ export function App() {
         </div>
       </header>
 
-      <div className="symbols" aria-label="Insert symbol">
-        {SYMBOLS.map((s) => (
-          <button key={s} onClick={() => insert(s)} title={`Insert ${s}`}>
-            {s}
-          </button>
-        ))}
-      </div>
+      <nav className="palette" aria-label="Insert">
+        <div className="tabs" role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.name}
+              role="tab"
+              aria-selected={t.name === active.name}
+              className={t.name === active.name ? "on" : ""}
+              onClick={() => setTab(t.name)}
+            >
+              {t.name}
+            </button>
+          ))}
+          <span className="hint">{active.hint}</span>
+        </div>
+        <div className="groups">
+          {active.groups.map((g, gi) => (
+            <div className="group" key={gi}>
+              {g.label && <span className="group-label">{g.label}</span>}
+              <div className="items">
+                {g.items.map((item) => (
+                  <button
+                    key={item.label + item.insert}
+                    title={item.title}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertItem(item)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </nav>
 
       <main className={help ? "with-help" : ""}>
-        <section className="sheet">
+        <section className="page">
           {failure && <div className="banner error">Engine failed to load: {failure}</div>}
           {!ready && !failure && <div className="banner">Loading engine…</div>}
-          <div className="panes">
+          <div className="editor" style={{ minWidth: `calc(${longest + 30}ch)` }}>
             <textarea
               ref={editor}
               value={text}
               spellCheck={false}
               wrap="off"
               autoFocus
-              aria-label="Calculation sheet"
+              aria-label="Calculation notebook"
+              style={{ height: `calc(${lines.length} * var(--row) + 2 * var(--pad))` }}
               onChange={(e) => setText(e.target.value)}
-              onScroll={(e) => {
-                if (results.current) results.current.scrollTop = e.currentTarget.scrollTop;
-              }}
+              onKeyDown={onKeyDown}
             />
-            <div className="results" ref={results} aria-live="polite">
-              {lines.map((line, i) => (
-                <ResultCell key={i} r={line.trim().startsWith("#") ? undefined : evaluated[i]} />
-              ))}
+            <div className="overlay" aria-hidden="true">
+              {lines.map((line, i) => {
+                const r = evaluated[i];
+                return (
+                  <div className="line" key={i}>
+                    <span className="src">
+                      {highlight(line, r?.unitSpans ?? []).map((seg, k) => (
+                        <span key={k} className={seg.cls}>
+                          {seg.text}
+                        </span>
+                      ))}
+                    </span>
+                    <Result
+                      r={r}
+                      open={menuLine === i}
+                      onToggle={() => setMenuLine(menuLine === i ? null : i)}
+                      onPick={(u) => pickUnit(i, u)}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>
 
         {help && (
           <aside className="help">
-            <h2>How to type</h2>
+            <h2>How to write</h2>
             <table>
               <tbody>
-                <tr><td><code>F = 12.5 kN</code></td><td>define a value</td></tr>
-                <tr><td><code>σ = F / A</code></td><td>calculate (updates live)</td></tr>
-                <tr><td><code>σ to MPa</code></td><td>show in a unit</td></tr>
-                <tr><td><code>σ = [MPa]</code></td><td>same, other style</td></tr>
-                <tr><td><code>9.81 m/s²</code></td><td>units follow numbers</td></tr>
+                <tr><td><code>F = 12.5[kN]</code></td><td>define a value; units go in <b>[ ]</b></td></tr>
+                <tr><td><code>σ = F / A</code></td><td>define with a formula (result shown)</td></tr>
+                <tr><td><code>F / A ==</code></td><td>show a result</td></tr>
+                <tr><td><code>F / A == kPa</code></td><td>show it in a unit (or use ▾)</td></tr>
+                <tr><td><code>F / A == 50 MPa</code></td><td>check an answer (true / false)</td></tr>
+                <tr><td><code>3 N</code></td><td>a unit right after a number needs no brackets</td></tr>
                 <tr><td><code>x^2</code>, <code>x²</code></td><td>powers</td></tr>
-                <tr><td><code>*</code> or <code>·</code></td><td>multiply</td></tr>
-                <tr><td><code>sqrt(x)</code>, <code>sin(30°)</code></td><td>functions</td></tr>
+                <tr><td><code>x₁</code>, <code>F_net</code></td><td>names with subscripts</td></tr>
                 <tr><td><code>f(x) = x² + 1</code></td><td>your own function</td></tr>
-                <tr><td><code># text</code></td><td>comment</td></tr>
+                <tr><td><code># note</code></td><td>a text line</td></tr>
               </tbody>
             </table>
             <h2>Good to know</h2>
             <ul>
-              <li>Units: SI with prefixes (<code>kN</code>, <code>mm</code>, <code>MPa</code>), US (<code>in</code>, <code>ft</code>, <code>lbf</code>, <code>psi</code>, <code>°F</code>).</li>
-              <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> have several meanings. Write <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
-              <li>A name you defined wins over a unit: after <code>m = 3 kg</code>, <code>2 m</code> means 2·m.</li>
+              <li>Type <code>[</code> and the closing <code>]</code> appears; select text and type <code>[</code> to wrap it.</li>
+              <li>Units are colored, so you can see what the engine reads as a unit.</li>
+              <li>A name you defined wins over a unit: after <code>m = 3[kg]</code>, <code>2 m</code> means 2·m. Write <code>2[m]</code> for metres.</li>
+              <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> have several meanings: use <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
               <li><b>Engineer</b> mode is strict: some warnings become errors.</li>
-              <li>Everything runs in this page. Nothing is sent anywhere; your sheet is kept in this browser.</li>
+              <li>Everything runs in this page; nothing is sent anywhere. Your notebook is kept in this browser.</li>
             </ul>
           </aside>
         )}

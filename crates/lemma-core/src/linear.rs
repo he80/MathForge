@@ -63,7 +63,7 @@ fn sup_digit(c: char) -> Option<i64> {
 }
 
 fn is_ident_char(c: char) -> bool {
-    (c.is_alphabetic() && c != 'π') || c.is_ascii_digit() || c == '′'
+    (c.is_alphabetic() && c != 'π') || c.is_ascii_digit() || c == '′' || ('₀'..='₉').contains(&c)
 }
 
 fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {

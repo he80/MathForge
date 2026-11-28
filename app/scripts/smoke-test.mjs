@@ -74,7 +74,7 @@ try {
   await send("Runtime.enable");
 
   const probe = `JSON.stringify({
-    values: [...document.querySelectorAll('.cell .value')].map(e => e.textContent),
+    values: [...document.querySelectorAll('.res .value')].map(e => e.textContent),
     banner: document.querySelector('.banner')?.textContent ?? null,
   })`;
   let state;
@@ -84,19 +84,71 @@ try {
     if (state.values.length > 0 || state.banner?.startsWith("Engine failed")) break;
     await sleep(150);
   }
+
+  // The colored copy must sit exactly over the text being edited: measure every line in the
+  // textarea's own font and compare with the drawn width.
+  const alignment = await send("Runtime.evaluate", {
+    returnByValue: true,
+    expression: `(() => {
+      const ta = document.querySelector('.editor textarea');
+      const cs = getComputedStyle(ta);
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.font = cs.font;
+      const lines = ta.value.split('\\n');
+      const srcs = [...document.querySelectorAll('.overlay .src')];
+      let worst = 0;
+      lines.forEach((l, i) => {
+        const drawn = srcs[i]?.getBoundingClientRect().width ?? 0;
+        worst = Math.max(worst, Math.abs(drawn - ctx.measureText(l).width));
+      });
+      return { lines: lines.length, drawnLines: srcs.length, worst };
+    })()`,
+  });
+  const align = alignment.result.value;
+
+  // Unit menu: open ▾ on the "σ = F / A" line, pick kPa, and check the line and its result.
+  const menu = await send("Runtime.evaluate", {
+    returnByValue: true,
+    awaitPromise: true,
+    expression: `(async () => {
+      const wait = () => new Promise(r => setTimeout(r, 150));
+      const ta = document.querySelector('.editor textarea');
+      const i = ta.value.split('\\n').findIndex(l => l.trim() === 'σ = F / A');
+      const line = document.querySelectorAll('.overlay .line')[i];
+      line.querySelector('.unit-menu').click();
+      await wait();
+      const kpa = [...line.querySelectorAll('.menu-item')].find(b => b.textContent === 'kPa');
+      kpa.click();
+      await wait();
+      return {
+        text: ta.value.split('\\n')[i],
+        value: document.querySelectorAll('.overlay .line')[i].querySelector('.value')?.textContent,
+      };
+    })()`,
+  });
+  const picked = menu.result.value;
   ws.close();
 
   console.log("results:", state.values);
+  console.log("alignment:", align);
+  console.log("unit menu:", picked);
   if (state.banner) console.log("banner:", state.banner);
   for (const p of problems) console.log("console error:", p);
-  // The default sheet is the "Stress in a bar" example (or whatever was saved in this profile,
-  // which is fresh, so it is the default).
-  const expected = ["= 12.5 kN", "= 250 mm²", "= 50 MPa"];
+  // The default sheet is the "Stress in a bar" example (the profile is fresh).
+  const expected = ["= 12.5 kN", "= 250 mm²", "= 50 MPa", "≈ 7252 psi", "= 3000 kPa", "= true"];
   for (const e of expected) {
     if (!state.values.includes(e)) {
       console.error(`missing expected result ${e}`);
       failed = true;
     }
+  }
+  if (align.lines !== align.drawnLines || align.worst > 0.5) {
+    console.error("overlay is not aligned with the text being edited");
+    failed = true;
+  }
+  if (picked?.text !== "σ = F / A == kPa" || picked?.value !== "= 50000 kPa") {
+    console.error("unit menu did not rewrite the line as expected");
+    failed = true;
   }
   if (problems.length) failed = true;
 } finally {

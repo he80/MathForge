@@ -1,6 +1,7 @@
 //! WebAssembly bindings for the Lemma core. The UI loads this in the browser (BLUEPRINT §1.2).
 //! Keep this crate to binding code only; logic belongs in `lemma-core`.
 
+use lemma_core::units::suggest_units;
 use lemma_core::{LineKind, Settings, evaluate_sheet as core_sheet};
 use wasm_bindgen::prelude::*;
 
@@ -63,7 +64,8 @@ fn json_list(out: &mut String, items: &[String]) {
 /// `unit_system` is `SI`, `SI-mm` or `US`; `mode` is `student` or `engineer`. Returns a JSON
 /// array with one object per input line:
 /// `{"kind": "define"|"evaluate"|"comment"|"empty"|"error", "display": string|null,
-///   "diagnostics": [code…], "messages": [text…]}`.
+///   "diagnostics": [code…], "messages": [text…], "units": [unit choices for the result],
+///   "unitSpans": [[start, end]…]}` (character ranges of units typed without brackets).
 #[wasm_bindgen]
 pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
     let lines = core_sheet(source, &settings(unit_system, mode));
@@ -90,7 +92,22 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
         json_list(&mut out, &l.result.diagnostics);
         out.push_str(",\"messages\":");
         json_list(&mut out, &l.result.messages);
-        out.push('}');
+        out.push_str(",\"units\":");
+        let choices: Vec<String> = l
+            .result
+            .dim
+            .as_ref()
+            .map(|d| suggest_units(d).iter().map(|s| s.to_string()).collect())
+            .unwrap_or_default();
+        json_list(&mut out, &choices);
+        out.push_str(",\"unitSpans\":[");
+        for (k, (s, e)) in l.unit_spans.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("[{s},{e}]"));
+        }
+        out.push_str("]}");
     }
     out.push(']');
     out
@@ -126,5 +143,18 @@ mod tests {
     #[test]
     fn single_expression() {
         assert_eq!(evaluate("12 psi", Some("kPa".into())), "≈ 82.74 kPa");
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    #[test]
+    fn units_and_spans_in_json() {
+        let json = evaluate_sheet("p = 3 N / 1 mm² ==", "SI", "student");
+        assert!(json.contains("\"display\":\"3 MPa\""), "{json}");
+        assert!(json.contains("\"units\":[\"Pa\",\"kPa\",\"MPa\""), "{json}");
+        assert!(json.contains("\"unitSpans\":[[6,7],[12,15]]"), "{json}");
     }
 }

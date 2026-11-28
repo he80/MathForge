@@ -12,6 +12,8 @@ export interface LineResult {
   display: string | null;
   diagnostics: string[];
   messages: string[];
+  units: string[];
+  unitSpans: [number, number][];
 }
 
 async function wasmBytes(url: string): Promise<Uint8Array | ArrayBuffer> {

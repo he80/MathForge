@@ -20,7 +20,7 @@ pub use dim::{BaseDim, Dim, DimError, Exp};
 pub use format::{Decimal, superscript, to_decimal};
 pub use number::Number;
 pub use quantity::Quantity;
-pub use system::{DisplayOptions, System, composite_label, format_quantity};
+pub use system::{DisplayOptions, System, composite_label, format_quantity, suggest_units};
 pub use uexpr::{ParsedUnit, UExpr, parse_unit_expr};
 
 /// A diagnostic raised by unit or quantity operations. Codes are from SPEC-001 §6.8.

@@ -8,6 +8,76 @@ use crate::number::Number;
 use crate::quantity::Quantity;
 use num_traits::Zero;
 
+/// Common units to offer for a result of dimension `dim` (the result's unit menu).
+/// Every entry resolves in the built-in database. Empty for dimensions without a list.
+pub fn suggest_units(dim: &Dim) -> &'static [&'static str] {
+    const LISTS: &[([i8; 8], &[&str])] = &[
+        (
+            [1, 0, 0, 0, 0, 0, 0, 0],
+            &["mm", "cm", "m", "km", "μm", "in", "ft", "yd", "mi"],
+        ),
+        (
+            [0, 1, 0, 0, 0, 0, 0, 0],
+            &["g", "kg", "t", "lb", "oz", "tonUS"],
+        ),
+        ([0, 0, 1, 0, 0, 0, 0, 0], &["ms", "s", "min", "h", "d"]),
+        ([0, 0, 0, 1, 0, 0, 0, 0], &["mA", "A", "kA"]),
+        ([0, 0, 0, 0, 1, 0, 0, 0], &["K", "°C", "°F", "°R"]),
+        ([0, 0, 0, 0, 0, 0, 0, 1], &["rad", "deg", "rev"]),
+        (
+            [2, 0, 0, 0, 0, 0, 0, 0],
+            &["mm²", "cm²", "m²", "ha", "km²", "in²", "ft²", "acre"],
+        ),
+        (
+            [3, 0, 0, 0, 0, 0, 0, 0],
+            &[
+                "mm³", "cm³", "L", "mL", "m³", "in³", "ft³", "galUS", "galUK",
+            ],
+        ),
+        (
+            [1, 0, -1, 0, 0, 0, 0, 0],
+            &["m/s", "km/h", "mm/s", "mph", "ft/s", "kn"],
+        ),
+        ([1, 0, -2, 0, 0, 0, 0, 0], &["m/s²", "mm/s²", "ft/s²"]),
+        ([0, 0, -1, 0, 0, 0, 0, 0], &["Hz", "kHz", "MHz", "1/min"]),
+        ([0, 0, -1, 0, 0, 0, 0, 1], &["rad/s", "rpm", "deg/s"]),
+        (
+            [1, 1, -2, 0, 0, 0, 0, 0],
+            &["N", "kN", "MN", "lbf", "kip", "kgf"],
+        ),
+        (
+            [-1, 1, -2, 0, 0, 0, 0, 0],
+            &[
+                "Pa", "kPa", "MPa", "GPa", "N/mm²", "bar", "psi", "ksi", "atm",
+            ],
+        ),
+        (
+            [2, 1, -2, 0, 0, 0, 0, 0],
+            &[
+                "J", "kJ", "MJ", "N·m", "kN·m", "N·mm", "Wh", "kWh", "ft·lbf", "BTU_IT", "cal_th",
+                "eV",
+            ],
+        ),
+        (
+            [2, 1, -3, 0, 0, 0, 0, 0],
+            &["W", "kW", "MW", "hp_mech", "BTU_IT/h"],
+        ),
+        (
+            [-3, 1, 0, 0, 0, 0, 0, 0],
+            &["kg/m³", "g/cm³", "t/m³", "lb/ft³"],
+        ),
+        ([-1, 1, -1, 0, 0, 0, 0, 0], &["Pa·s", "mPa·s", "P", "cP"]),
+        ([0, 0, 1, 1, 0, 0, 0, 0], &["C", "mA·h", "A·h"]),
+        ([2, 1, -3, -1, 0, 0, 0, 0], &["mV", "V", "kV"]),
+        ([2, 1, -3, -2, 0, 0, 0, 0], &["mΩ", "Ω", "kΩ", "MΩ"]),
+        ([0, 0, 0, 0, 0, 0, 0, 0], &["%"]),
+    ];
+    LISTS
+        .iter()
+        .find(|(d, _)| Dim::from_ints(*d) == *dim)
+        .map_or(&[], |(_, units)| units)
+}
+
 /// A notebook unit system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System {
@@ -210,12 +280,23 @@ fn render(
         label = format!("{}{label}", prefix_symbol(exp));
     }
     let approx = if dec.rounded { "≈ " } else { "" };
-    let num = dec.plain();
+    let num = notation(&dec);
     Ok(if label.is_empty() {
         format!("{approx}{num}")
     } else {
         format!("{approx}{num} {label}")
     })
+}
+
+/// Plain or scientific notation (§7.7): scientific below 0.001, and from 10⁶ up when plain
+/// notation would pad with zeros (`8.33×10⁶`); exact integers like `299792458` stay as typed.
+fn notation(dec: &Decimal) -> String {
+    let m = dec.magnitude();
+    if !dec.digits.is_zero() && (m < -3 || (m >= 6 && dec.exp > 0)) {
+        dec.scientific()
+    } else {
+        dec.plain()
+    }
 }
 
 fn known_unit(text: &str) -> Unit {
@@ -274,13 +355,11 @@ pub fn format_quantity(
     }
     if q.dim == Dim::DIMENSIONLESS {
         let dec = decimal(&q.value, opts)?;
-        let m = dec.magnitude();
-        let text = if !dec.digits.is_zero() && !(-3..6).contains(&m) {
-            dec.scientific()
-        } else {
-            dec.plain()
-        };
-        return Ok(format!("{}{text}", if dec.rounded { "≈ " } else { "" }));
+        return Ok(format!(
+            "{}{}",
+            if dec.rounded { "≈ " } else { "" },
+            notation(&dec)
+        ));
     }
     if q.dim == Dim::from_ints(TEMPERATURE) {
         if system == System::Us {
@@ -404,5 +483,82 @@ mod tests {
             show(&Quantity::number(Number::int(2000)), None, System::Si),
             "2000"
         );
+    }
+}
+
+#[cfg(test)]
+mod suggest_tests {
+    use super::*;
+
+    /// Every suggested unit must resolve and match the dimension it is offered for.
+    #[test]
+    fn suggestions_resolve_to_their_dimension() {
+        let probe = |dims: [i8; 8]| {
+            let d = Dim::from_ints(dims);
+            for u in suggest_units(&d) {
+                if *u == "%" {
+                    continue;
+                }
+                let unit = db()
+                    .parse(u, &UnitContext::default(), &mut Vec::new())
+                    .unwrap_or_else(|e| panic!("{u}: {e}"));
+                assert!(unit.dim.compatible(&d), "{u} has {} not {d}", unit.dim);
+            }
+        };
+        for dims in [
+            [1, 0, 0, 0, 0, 0, 0, 0],
+            [0, 1, 0, 0, 0, 0, 0, 0],
+            [0, 0, 1, 0, 0, 0, 0, 0],
+            [0, 0, 0, 1, 0, 0, 0, 0],
+            [0, 0, 0, 0, 1, 0, 0, 0],
+            [0, 0, 0, 0, 0, 0, 0, 1],
+            [2, 0, 0, 0, 0, 0, 0, 0],
+            [3, 0, 0, 0, 0, 0, 0, 0],
+            [1, 0, -1, 0, 0, 0, 0, 0],
+            [1, 0, -2, 0, 0, 0, 0, 0],
+            [0, 0, -1, 0, 0, 0, 0, 0],
+            [0, 0, -1, 0, 0, 0, 0, 1],
+            [1, 1, -2, 0, 0, 0, 0, 0],
+            [-1, 1, -2, 0, 0, 0, 0, 0],
+            [2, 1, -2, 0, 0, 0, 0, 0],
+            [2, 1, -3, 0, 0, 0, 0, 0],
+            [-3, 1, 0, 0, 0, 0, 0, 0],
+            [-1, 1, -1, 0, 0, 0, 0, 0],
+            [0, 0, 1, 1, 0, 0, 0, 0],
+            [2, 1, -3, -1, 0, 0, 0, 0],
+            [2, 1, -3, -2, 0, 0, 0, 0],
+        ] {
+            probe(dims);
+        }
+    }
+}
+
+#[cfg(test)]
+mod notation_tests {
+    use super::*;
+
+    fn show(x: &str, unit: &str, result: Option<&str>) -> String {
+        let q = Quantity::of(&Number::parse(x).unwrap(), &known_unit(unit));
+        let u = result.map(known_unit);
+        format_quantity(
+            &q,
+            u.as_ref(),
+            System::Si,
+            DisplayOptions::default(),
+            &mut Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn scientific_for_tiny_and_padded_values() {
+        assert_eq!(
+            show("9.1093837139e-31", "kg", Some("kg")),
+            "≈ 9.109×10⁻³¹ kg"
+        );
+        assert_eq!(show("8.1871e-14", "J", Some("J")), "8.1871×10⁻¹⁴ J");
+        assert_eq!(show("8.33e6", "mm^4", Some("mm^4")), "8.33×10⁶ mm⁴");
+        assert_eq!(show("299792458", "m/s", Some("m/s")), "299792458 m/s");
+        assert_eq!(show("0.0254", "m", Some("m")), "0.0254 m");
     }
 }

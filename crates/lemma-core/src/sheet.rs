@@ -6,6 +6,8 @@
 //! * `F = 12.5 kN` → `F := 12.5[kN]` (`=` after a name defines it)
 //! * `12.5 kN` → `12.5[kN]` when `kN` is a unit **and not a name defined above**
 //! * `σ = [MPa]` or `σ to MPa` → show the result in MPa
+//! * `expr ==` shows the result; `expr == kPa` / `expr == [kPa]` shows it in kPa;
+//!   `expr == 50 MPa` checks the result (true / false)
 //! * definitions and bare expressions show their value
 //! * lines starting with `#` or `//` are comments
 //!
@@ -45,6 +47,9 @@ pub struct SheetLine {
     pub rewritten: String,
     /// Result and diagnostics.
     pub result: RegionResult,
+    /// Character ranges `[start, end)` of the original line that were read as units without
+    /// brackets (`9.81 m/s²`), so a UI can color them.
+    pub unit_spans: Vec<(usize, usize)>,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -52,7 +57,7 @@ fn is_ident_start(c: char) -> bool {
 }
 
 fn is_ident_char(c: char) -> bool {
-    is_ident_start(c) || c.is_ascii_digit() || c == '_' || c == '′'
+    is_ident_start(c) || c.is_ascii_digit() || c == '_' || c == '′' || ('₀'..='₉').contains(&c)
 }
 
 fn is_identifier(s: &str) -> bool {
@@ -74,8 +79,32 @@ fn is_lhs(s: &str) -> bool {
     }
 }
 
-/// Splits a trailing result unit: `σ = [MPa]` or `σ to MPa`.
+/// Splits a trailing result unit: `σ == kPa`, `σ == [kPa]`, `σ = [MPa]` or `σ to MPa`.
+/// `expr == <quantity>` becomes a check (`expr ⩵ quantity`).
 fn split_result_unit(line: &str, settings: &Settings) -> (String, Option<String>) {
+    if let Some(i) = line.rfind("==") {
+        let (before, after) = (line[..i].trim_end(), line[i + 2..].trim());
+        if after.is_empty() {
+            return (before.to_string(), None);
+        }
+        let unit = after
+            .strip_prefix('[')
+            .and_then(|r| r.strip_suffix(']'))
+            .unwrap_or(after)
+            .trim();
+        // `50 MPa` is a quantity to check against, not a unit (unit expressions may contain
+        // numeric factors, so require that a result unit doesn't start with one, except `1/…`).
+        let starts_numeric =
+            unit.starts_with(|c: char| c.is_ascii_digit() || c == '.') && !unit.starts_with("1/");
+        let is_unit = !starts_numeric && db().parse(unit, &settings.units, &mut Vec::new()).is_ok();
+        if is_unit {
+            return (before.to_string(), Some(unit.to_string()));
+        }
+        let defines = before.contains(['=', '≔', '≡']);
+        if !defines {
+            return (format!("{before} ⩵ {after}"), None);
+        }
+    }
     if line.ends_with(']') {
         if let Some(eq) = line.rfind('=') {
             let (before, rest) = (&line[..eq], line[eq + 1..].trim());
@@ -143,7 +172,17 @@ fn accept_unit(cand: &str, defined: &HashSet<String>, settings: &Settings) -> bo
 
 /// Puts brackets around units that directly follow a number: `9.81 m/s²` → `9.81[m/s²]`.
 fn bracket_quantities(body: &str, defined: &HashSet<String>, settings: &Settings) -> String {
+    scan_quantities(body, defined, settings).0
+}
+
+/// [`bracket_quantities`], also returning the character ranges of `body` read as units.
+fn scan_quantities(
+    body: &str,
+    defined: &HashSet<String>,
+    settings: &Settings,
+) -> (String, Vec<(usize, usize)>) {
     let cs: Vec<char> = body.chars().collect();
+    let mut spans = Vec::new();
     let mut out = String::new();
     let mut depth = 0i32;
     let mut i = 0;
@@ -209,10 +248,11 @@ fn bracket_quantities(body: &str, defined: &HashSet<String>, settings: &Settings
                 out.push_str(&cand);
                 out.push(']');
                 i = ustart + cand.chars().count();
+                spans.push((ustart, i));
             }
         }
     }
-    out
+    (out, spans)
 }
 
 /// Evaluates a calc sheet. Returns one entry per input line (blank lines included), so a UI
@@ -230,6 +270,7 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
             kind: LineKind::Empty,
             rewritten: line.to_string(),
             result: RegionResult::default(),
+            unit_spans: Vec::new(),
         };
         if line.is_empty() {
             lines.push(entry);
@@ -240,6 +281,7 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
             lines.push(entry);
             continue;
         }
+        entry.unit_spans = scan_quantities(raw, &defined, settings).1;
         let (body, mut unit) = split_result_unit(line, settings);
         let body = bracket_quantities(&to_definition(&body), &defined, settings);
         let (kind, body) = match parse_region(&body) {
@@ -365,6 +407,34 @@ mod tests {
         assert_eq!(out[0].kind, LineKind::Define);
         assert_eq!(out[1].result.display.as_deref(), Some("10"));
         assert_eq!(out[2].result.display.as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn double_equals_shows_converts_and_checks() {
+        let out = shown(
+            "3 N / 1 mm² ==\n3 N / 1 mm² == kPa\n3 N / 1 mm² == [MPa]\nF = 12.5 kN\nF / 250 mm² == 50 MPa\nF / 250 mm² == 49 MPa\nσ = F / 250 mm² == kPa",
+        );
+        assert_eq!(out[0].as_deref(), Some("3 MPa"));
+        assert_eq!(out[1].as_deref(), Some("3000 kPa"));
+        assert_eq!(out[2].as_deref(), Some("3 MPa"));
+        assert_eq!(out[4].as_deref(), Some("true"));
+        assert_eq!(out[5].as_deref(), Some("false"));
+        assert_eq!(out[6].as_deref(), Some("50000 kPa"));
+    }
+
+    #[test]
+    fn unit_spans_and_dimensions() {
+        let out = run("g = 9.81 m/s²\nm = 3 kg\nw = 2 m");
+        assert_eq!(out[0].unit_spans, vec![(9, 13)]);
+        assert_eq!(out[2].unit_spans, Vec::<(usize, usize)>::new()); // `m` is a name here
+        let force = lemma_units::Dim::from_ints([1, 1, -2, 0, 0, 0, 0, 0]);
+        assert_eq!(run("12 kN ==")[0].result.dim, Some(force));
+    }
+
+    #[test]
+    fn subscript_digits_in_names() {
+        let out = shown("x₁ = 3 m\nx₂ = 4 m\nx₁ + x₂ ==");
+        assert_eq!(out[2].as_deref(), Some("7 m"));
     }
 
     #[test]

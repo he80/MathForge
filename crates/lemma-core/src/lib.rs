@@ -27,6 +27,8 @@ pub struct RegionResult {
     pub diagnostics: Vec<String>,
     /// Human-readable messages, parallel to `diagnostics` (`"E-DIM-ADD: cannot add …"`).
     pub messages: Vec<String>,
+    /// Dimension of the displayed quantity (used to offer compatible result units).
+    pub dim: Option<units::Dim>,
 }
 
 /// Outcome of evaluating a conformance case.
@@ -57,6 +59,7 @@ pub fn evaluate_case(
                     display: None,
                     diagnostics: vec!["E-SETTINGS".to_string()],
                     messages: vec![format!("E-SETTINGS: {message}")],
+                    dim: None,
                 })
                 .collect(),
         ),

@@ -548,7 +548,12 @@ pub fn evaluate_regions_with_units(
         if let Some(r) = value {
             match r {
                 Ok(v) if show => match display(&v, unit, settings, &mut cx.diags) {
-                    Ok(text) => results[i].display = text,
+                    Ok(text) => {
+                        results[i].display = text;
+                        if let Value::Q(q) = &v {
+                            results[i].dim = Some(q.dim);
+                        }
+                    }
                     Err(e) => errors.push(e),
                 },
                 Ok(_) => {}
@@ -557,6 +562,7 @@ pub fn evaluate_regions_with_units(
         }
         if let Some(err) = promoted(settings, &cx.diags) {
             results[i].display = None;
+            results[i].dim = None;
             if !errors.iter().any(|e| e.code == err.code) {
                 errors.push(err);
             }
