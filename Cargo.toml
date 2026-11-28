@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/lemma-units",
+    "crates/lemma-geometry",
     "crates/lemma-tree",
     "crates/lemma-format",
     "crates/lemma-core",

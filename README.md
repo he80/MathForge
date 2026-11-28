@@ -25,6 +25,7 @@
 crates/
   lemma-units/    dimensions, units, unit DB, display     (working)
   lemma-tree/     math tree, JSON encoding, Splice ops     (working)
+  lemma-geometry/ CAD constraint solver for diagrams       (prototype)
   lemma-core/     evaluator (prototype) + document model   (in progress)
   lemma-format/   .lemma file format                       (stub)
   lemma-layout/   math layout (OpenType MATH)              (stub)

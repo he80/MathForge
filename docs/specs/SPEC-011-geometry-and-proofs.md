@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Status | **Draft 0.1** |
+| Status | **Draft 0.2** — adds CAD-style constraints and dimensions (§2.4); answer boxes, auto-check, guided answers and worksheet protection (§8) |
 | Date | 2026-11-28 |
 | Owners | MATH (construction engine, validation), UX (sketch tool, proof UI), ARCH (data model, file format), QA/Education (theorem library, curriculum profiles) |
 | Depends on | [SPEC-001](SPEC-001-math-document-model.md) (regions, math tree, ops, reading order) |
@@ -25,6 +25,7 @@ The key words **MUST**, **SHOULD**, **MAY** are used as in RFC 2119.
 3. **Markup is data.**
    - Tick marks, angle arcs, right-angle squares and parallel arrows are *facts* (`AB ≅ CD`), not decoration.
    - They can populate a proof's **Given** list, and vice versa.
+   - In constrained figures a mark can be **enforced**, which turns it into a constraint (§2.4).
 4. **Validation is honest.**
    - Every check has three outcomes: ✓ verified, **?** not checkable, ✗ definite problem.
    - The engine MUST NOT report ✗ unless the problem is certain. "Can't verify" is always an acceptable answer.
@@ -95,6 +96,77 @@ Later: reflection, rotation, translation, dilation, tangent lines, arcs as objec
 - **Placement:** labels avoid lines and other labels, and the user can drag them.
 - **Uniqueness:** labels MUST be unique per diagram. Renaming to an existing label is refused, with an offer to swap the two.
 
+### 2.4 Constraints and dimensions (CAD mode)
+
+A diagram has `"mode": "free" | "constrained"`, switchable at any time:
+- **Free** (default for students): §2.1 constructions; free points move freely.
+- **Constrained** (default when a teacher authors): like a CAD sketch. Objects carry geometric **constraints** and **dimensions**, and a solver keeps them satisfied while you drag or change a value.
+
+Modes combine: constructions are evaluated, then constraints are solved for the remaining free parameters (point coordinates, radii, glider parameters).
+
+**Constraint record:**
+
+```json
+{ "id": "c4", "type": "length", "refs": ["s1"], "value": ["5", {"k":"unit","u":["cm"]}],
+  "driving": true, "display": { "visible": true, "label": "value", "offset": 300 } }
+```
+
+**Geometric constraints:**
+
+| `type` | `refs` | Equations |
+|--------|--------|-----------|
+| `fix` | point | 2 |
+| `coincident` | point, point | 2 |
+| `on` | point, line / segment / circle | 1 |
+| `horizontal` / `vertical` | segment (or two points) | 1 |
+| `parallel` / `perpendicular` | line, line | 1 |
+| `equal` | segment, segment · circle, circle (radius) · angle, angle | 1 |
+| `midpoint` | point, segment | 2 |
+| `tangent` | line, circle · circle, circle | 1 |
+| `concentric` | circle, circle | 2 |
+| `symmetric` | point, point, line | 2 |
+
+**Dimensions** (constraints with a `value`):
+
+| `type` | `refs` | `value` |
+|--------|--------|---------|
+| `distance` | point, point · point, line | length |
+| `length` | segment | length |
+| `radius` / `diameter` | circle | length |
+| `angle` | line, line · angle | angle |
+
+- **`value` is a math tree:** a quantity (`5 cm`), a notebook variable (`L`), or an expression (`L/2`, `2x + 3`). The constraint is a node in the dependency graph (SPEC-001 §7.3), so **changing `L` in the notebook re-solves the figure**.
+- **Driving vs. reference:**
+  - `driving: true` enforces the value.
+  - `driving: false` is a *reference* dimension: measured and shown in parentheses, not enforced. Its value can be read from math as a measurement.
+- **Display** (`display`):
+  - `visible`: hidden dimensions still constrain.
+  - `label`: `value` (`5 cm`), `name` (show a variable such as `x` instead of the number), or `custom` (a math tree such as `2x + 3`).
+  - `offset`: where the dimension line is placed.
+- **Visibility controls:**
+  - Diagram-level `showDimensions`: `all` | `none` | `chosen`.
+  - Teachers can hide individual dimensions in the student view (for example the length to be found), or show them as `?` or a variable.
+
+**Solver behavior (normative):**
+- **Unknowns and method:** the unknowns are free point coordinates, radii and glider parameters. Solving uses damped Gauss–Newton (Levenberg–Marquardt), starting from the current positions, so the figure changes as little as possible.
+- **Drag:** the dragged point starts at the pointer and the solver restores the constraints. A fully constrained point does not move.
+- **Degrees-of-freedom analysis** (Jacobian rank at the solution) gives the status, drawn with the usual CAD conventions:
+
+| Status | Meaning | Display |
+|--------|---------|---------|
+| `under` (n DOF) | Some points can still move | Movable objects drawn in the "free" color, DOF count shown |
+| `full` | Fully determined | Normal ink color |
+| `redundant` | Consistent, but more equations than needed | `W-GEO-REDUNDANT`, listing the redundant constraints |
+| `conflict` | Cannot be satisfied | `E-GEO-CONFLICT`: the last edit is rejected, and the smallest conflicting set is highlighted |
+
+- **Convergence failure:** `W-GEO-SOLVER-NOCONVERGE`, and the figure keeps its last good state.
+- **Scale and appearance:**
+  - `units.length` makes dimensions real. **Fit** (and on load) scales the view so the figure fills its region with margins.
+  - A scale bar is optional.
+  - A diagram can be flagged **"not to scale"** (common in geometry problems); validation V4 then ignores measurements.
+- **Markup ↔ constraints:** in constrained mode, any fact-bearing mark can be **enforced** — ticks → `equal`, arcs → equal angle, right-angle mark → `perpendicular`, parallel arrows → `parallel`. Enforced givens let V4 report ✗ and make V5 sampling possible (§7).
+- **Implementation:** our own solver in `lemma-geometry`. Existing CAD sketch solvers (SolveSpace, FreeCAD's PlaneGCS) are GPL/LGPL and can't be linked under our license policy (BLUEPRINT §3.2).
+
 ---
 
 ## 3. Markup (Given annotations)
@@ -108,7 +180,7 @@ Later: reflection, rotation, translation, dilation, tangent lines, arcs as objec
 | `highlight` | `targets: […]`, `color: 0..7` | None (emphasis only) |
 | `angleName` | `target: angle`, `name: "1"` | None (naming only: `∠1`) |
 
-- **Facts are asserted, not enforced:** a figure may be drawn only approximately. Enforcing them is v1.x: an optional constraint solver adjusts free points so asserted facts hold exactly.
+- **Facts are asserted unless enforced:** in free mode a figure may be drawn only approximately. In constrained mode a mark can be enforced as a constraint (§2.4).
 - **Two-way sync with a proof's Given list:**
   - Adding a fact-bearing markup offers "add to Given".
   - Adding a Given statement `AB ≅ CD` offers "mark the diagram".
@@ -309,8 +381,8 @@ Each step is checked at up to five levels. A step's badge is the most severe out
 | V1 Form | The statement parses to a relation; the reason's conclusion **form** matches (SAS must conclude `△ ≅ △`; Definition of Midpoint must involve a midpoint) | AST, theorem `conclusion` | Yes |
 | V2 Premises | Every theorem premise unifies with a `uses` item, Given, or earlier step, **with correct correspondence** (included angle, vertex order) | Object IDs from `geo` refs | Yes |
 | V3 Configuration | `config` predicates hold in the construction: vertical pair = shared vertex + opposite rays; alternate interior = two lines + transversal, angles on opposite sides between the lines | Construction DAG + robust predicates | Only when the relevant objects are **constructed** (not approximate) |
-| V4 Truth in figure | The statement is numerically true in the current drawing (lengths/angles within tolerance) | Diagram evaluation | Only if the figure **enforces** the givens (v1.x solver); otherwise **?** with "looks false in your drawing" |
-| V5 Generic truth *(v1.x)* | The statement holds under random perturbations of free points that respect the givens, which separates "follows from the givens" from "true by accident of the drawing" | Constraint solver + sampling | Yes (statistical, many samples) |
+| V4 Truth in figure | The statement is numerically true in the current drawing (lengths/angles within tolerance) | Diagram evaluation | Only if the figure **enforces** the givens (constrained mode, §2.4) and is not flagged "not to scale"; otherwise **?** with "looks false in your drawing" |
+| V5 Generic truth *(1.0 stretch, constrained figures only)* | The statement holds under random perturbations of free points that respect the givens, which separates "follows from the givens" from "true by accident of the drawing" | Constraint solver + sampling | Yes (statistical, many samples) |
 
 **Why clicking matters.** Statements built with click-to-insert carry exact object IDs, so V2/V3 never guess which "AB" is meant. Statements typed as plain text are linked by §4.2 heuristics. Unresolved names make V2/V3 report **?**.
 
@@ -343,13 +415,63 @@ The full answer is never shown. Teachers can turn the ladder off.
 
 ---
 
-## 8. Teacher authoring
+## 8. Teacher authoring, answers and protection
+
+### 8.1 Problem blocks
 
 - **Problem block:** a group of a text region, a geometry region (with `authoring` locks) and a proof skeleton (Given/Prove filled in, steps empty, `policy` set).
-- **Answer keys:** stored in a separate *key* proof region, flagged `"key": true`.
-  - **Export → Student version** strips key regions.
-  - Keys MUST NOT appear in student copies; because `.lemma` files are plain data, anything inside one is readable.
-- **Worksheet controls:** profile, allowed theorems, validation policy, and whether figures enforce givens.
+- **Worksheet controls:** profile, allowed theorems, validation policy, whether figures enforce givens, and which dimensions students see.
+
+### 8.2 Answer boxes and auto-check
+
+A teacher can mark any math region or proof as an **answer box**:
+
+```json
+"props": { "answer": {
+  "id": "ans1", "kind": "value", "attempts": 3, "feedback": "immediate",
+  "check": { "commit": "<commitment, §8.4>", "canon": { "dim": [1,1,-2,0,0,0,0,0], "sig": 3 }, "units": "any" }
+} }
+```
+
+| `kind` | Checks | Feedback the student can get |
+|--------|--------|------------------------------|
+| `value` | Quantity within tolerance (significant figures, relative, or ± absolute). `units: "any"` accepts any compatible unit and converts; `units: "<unit>"` requires that unit | ✓ · ✗ · "≈ right value, check significant figures" · "your answer is a **length**, expected a **force**" (dimension mismatch is always reported precisely) |
+| `expression` | Equivalence by evaluating at sample points, with units | ✓ · ✗. *(v1.x: required form, e.g. "factored")* |
+| `choice` | Multiple choice / true–false | ✓ · ✗ |
+| `proof` | SPEC-011 §7: last step matches Prove and every step ✓ | ✓ · list of steps to revisit |
+
+- `feedback`: `immediate`, or `on-submit` (checked only when the student presses Submit).
+- `attempts`: an optional limit; attempts are counted in the file.
+- Auto-check works offline, **without the answer being stored in readable form** (§8.4).
+
+### 8.3 Guided answers
+
+- **The teacher writes a guided solution:** ordered steps, each with hint text, worked math, and optional diagram highlights (`geo` references to highlight).
+- **Release policy** per guide:
+  - `always`;
+  - `after-attempts: n`;
+  - `after-correct`;
+  - `on-code`: the teacher hands out a **release code** that unlocks it;
+  - `never`: teacher copy only.
+- **Students reveal one step at a time** ("Show next hint"). Revealed step IDs are recorded (`revealed`), so the teacher can see how much help was used.
+- **Date-based release is not offered.** Offline devices' clocks can be changed, so release codes are used instead.
+
+### 8.4 Protection model (normative)
+
+`.lemma` files are open, local, and editable with any tool, and the app is open source. A password prompt in the app alone **cannot** stop someone from reading or editing a file with another program. Protection therefore uses cryptography, and each promise is stated precisely:
+
+| Goal | Mechanism | What is guaranteed |
+|------|-----------|--------------------|
+| Students can't read the answer key or guided answers before release | Teacher password → Argon2id key → XChaCha20-Poly1305 encryption of key and guide regions (`"sealed": {…}`). Each guide's release code is its own key | Confidential unless the password or code is known. Weak passwords are refused (minimum 12 characters or a 4-word passphrase) |
+| The app can auto-check answers without revealing them | Per answer: a random salt, and commitment = Argon2id(salt, canonical answer). Canonical forms: SI value rounded to the tolerance + dimension; expression values at the sample points; choice ID | The answer is never stored in readable form. **But small answer spaces (multiple choice, small integers) can be found by trying values.** Slow hashing (~50 ms per guess) and in-app attempt limits stop casual guessing, not a determined script. The UI tells teachers this when they create such an answer |
+| Detect changes to locked content (problem text, diagram, givens, answer settings) | The teacher signs locked regions with Ed25519. The signing key lives in the teacher's app profile, encrypted with their password | Changes are **detected, not prevented**: the app shows "⚠ changed since the teacher locked it", and the teacher's app re-verifies every collected file |
+| The teacher can edit locked content later | Unlock with the password (decrypts the signing key and sealed regions) | — |
+| A student's **Submit** freezes their answers | A submission snapshot (hash of the answer regions + time) is appended to the op log; later edits show as post-submission changes | Tamper-evident relative to the snapshot. There are no student keys or accounts in v1 |
+
+- **Tolerance edges:** a value is canonicalized to SI and rounded to the teacher's precision (default 3 s.f.). The checker probes the student's value rounded down, nearest and up (three commitments), so answers near a rounding boundary aren't wrongly marked ✗.
+- **Strongest option:** **Export → Student version** can drop sealed regions entirely, so the answers simply aren't in the student's file. Auto-check then relies on commitments only.
+- **No accounts, no server:** keys live on the teacher's device. Losing the password means sealed content can't be recovered, so the app offers a printable recovery key when the first lock is created.
+- **Crypto libraries:** RustCrypto `argon2`, `chacha20poly1305`, `ed25519-dalek`, `blake3` (MIT / Apache / BSD / CC0; all pass the license policy).
 
 ---
 
@@ -383,6 +505,9 @@ These extend SPEC-001 §9.3. Every op is invertible.
 | `GeoSetLabel(region, id, label)` | Previous label |
 | `GeoAddMarkup` / `GeoRemoveMarkup` / `GeoSetStyle` / `GeoSetAuthoring` | Symmetric |
 | `ProofInsertStep` / `ProofRemoveStep` / `ProofMoveStep` / `ProofSetReason` / `ProofSetUses` / `ProofSetLayout` | Symmetric |
+| `GeoAddConstraint` / `GeoRemoveConstraint` / `GeoSetConstraintValue` / `GeoSetDimensionDisplay` / `GeoSetMode` | Symmetric (a solve after each op is derived, not stored) |
+| `SetAnswer` / `RevealGuideStep` / `Submit` | `SetAnswer` symmetric; `RevealGuideStep` and `Submit` are append-only records |
+| `SealRegions` / `UnsealRegions` / `SignRegions` | Require the teacher password; symmetric for the teacher |
 
 Statement and Given trees are edited with ordinary `Splice` on their cells.
 
@@ -404,6 +529,16 @@ Statement and Given trees are edited with ordinary `Splice` on their cells.
 | G10 | Last step `△BMC ≅ △AMC` vs Prove `△AMC ≅ △BMC` | Complete (symmetric form) |
 | G11 | Delete a segment referenced by a step | `E-GEO-REF-MISSING`; undo restores |
 | G12 | Export student version | No `"key": true` regions in the output |
+| G13 | Rectangle: fix one corner, 2 horizontal + 2 vertical, width and height | Status `full`, 0 DOF |
+| G14 | Add a fifth, consistent constraint to G13 | Status `redundant`, the extra constraint is named |
+| G15 | Two distance dimensions 1 cm and 2 cm on the same pair of points | `E-GEO-CONFLICT`; the last edit is rejected |
+| G16 | Drag a corner of an under-constrained triangle with a fixed base length | The base length still holds; only free DOF move |
+| G17 | Dimension value `L`; change `L` in the notebook | The figure re-solves; downstream `m∠…` updates |
+| G18 | Hidden driving dimension | Not drawn in the student view, still enforced |
+| G19 | Value answer `12.5 kN`, student enters `12500 N` | ✓ (units `any`) |
+| G20 | Value answer is a force, student enters `12.5 m` | ✗ with "expected a force" |
+| G21 | Sealed guide without its release code | Content not readable from the file |
+| G22 | Locked region edited with an external text editor | "⚠ changed since the teacher locked it" |
 
 ---
 
@@ -411,7 +546,7 @@ Statement and Given trees are edited with ordinary `Splice` on their cells.
 
 | # | Question | Proposed default |
 |---|----------|------------------|
-| Q1 | Ship the constraint solver (enforced givens, V4 ✗, V5) in 1.0? | No: v1.x. 1.0 does V1–V3, with V4 as **?** only |
+| Q1 | Ship the constraint solver (enforced givens, V4 ✗, V5) in 1.0? | **Yes** (decided in Draft 0.2: CAD mode, §2.4). V5 remains a 1.0 stretch goal |
 | Q2 | Default notation profile | `us-hs`, auto-selected from locale, switchable per notebook |
 | Q3 | Which curriculum profiles ship in 1.0 | `us-hs-common`, `uk-gcse`, `generic` |
 | Q4 | Should typed (unlinked) names ever be validated? | Only after the user accepts the "link to diagram" chip |

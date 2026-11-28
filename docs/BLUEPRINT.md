@@ -35,7 +35,9 @@
 | D20 | Geometry engine | Own `lemma-geometry` in the Rust core: construction DAG, robust predicates, same scene renderer as plots | MATH |
 | D21 | Diagram ↔ math link | `geo` reference atoms that point to diagram objects by **ID** (labels render live), never by label text | ARCH |
 | D22 | Proofs | Structured `proof` region (Given / Prove / steps / reasons / premises). The theorem library is data (`theorems.toml`, CC BY) with curriculum profiles | MATH/QA |
-| D23 | Proof validation | Five levels (form, premises, configuration, truth in figure, generic truth); **never a false ✗**; V1–V3 in 1.0 | MATH |
+| D23 | Proof validation | Five levels (form, premises, configuration, truth in figure, generic truth); **never a false ✗**; V1–V4 in 1.0 (V4 on constrained figures) | MATH |
+| D24 | Constraint solver | CAD-style constraints and dimensions **in 1.0**, with our own Levenberg–Marquardt solver plus degrees-of-freedom analysis in `lemma-geometry`. GPL/LGPL CAD solvers are excluded by the license policy | MATH |
+| D25 | Worksheet protection | Password → Argon2id → XChaCha20-Poly1305 for answer keys and guided answers; salted slow-hash **commitments** for offline auto-check; Ed25519 signatures for tamper *evidence*. Limits are stated in the UI | ARCH |
 
 ### 0.1 Scope update v0.3 — what changed and the new trade-offs
 
@@ -59,6 +61,16 @@
 | G4 | Given/Prove proof blocks, two-column default, paragraph option | SPEC-011 §5 | Two-column proofs are structured and checkable. **Free-form paragraph proofs are not validated.** Switching back from free prose loses one side, and the UI asks |
 | G5 | Smart reason/theorem dropdown + validation | SPEC-011 §6–7 | The theorem library has to cope with curriculum variation (names, postulate vs theorem). Validation must never give a false ✗, so hand-drawn figures often get **?** instead of a verdict |
 | — | Schedule | §3 | A parallel geometry track. It needs **+1 engineer** to keep 1.0 at about week 42; otherwise geometry ships in 1.1 (≈ +10 weeks) |
+
+### 0.3 Scope update v0.5 — CAD constraints, auto-check, guided answers, protection
+
+| # | New requirement | Designed in | Main trade-off or risk it introduces |
+|---|-----------------|-------------|--------------------------------------|
+| G6 | Shape builder with **CAD-style constraints** | §2.6, SPEC-011 §2.4 | The constraint solver moves from v1.x into 1.0 (≈ +4 weeks on the geometry track). CAD concepts can overwhelm students, so **Free mode stays the student default** and Constrained mode is the teacher default |
+| G7 | **Dimension tool** with real scale and **hideable dimensions** | SPEC-011 §2.4 | Dimensions can be notebook variables (`L`), which links the figure into the dependency graph. Hidden dimensions still constrain, so the UI must show that something is constraining |
+| G8 | **Auto-check** of student answers | SPEC-011 §8.2, §8.4 | Offline checking without storing the answer needs hashed commitments. **Small answer spaces can be guessed by trying values**, and the UI says so |
+| G9 | **Guided answers** written by the teacher | SPEC-011 §8.3 | Released one step at a time by attempts or by a teacher-issued code. Date-based release isn't possible offline |
+| G10 | **Password-locked** answers and locked content | SPEC-011 §8.4 | In an open format and an open-source app, a password can only *encrypt* (keys, guides) and *sign* (locks); it cannot prevent editing. Edits are **detected, not prevented** |
 
 ---
 
@@ -801,7 +813,55 @@ The full data model, validation rules and conformance cases are in [SPEC-011](sp
   - A guide never creates a hidden constraint; a **"Make perpendicular"** chip converts it into a real construction.
 - **Pen:** rough strokes are converted to objects by the ink shape recognizer (line, circle, polygon). A tap selects; the barrel button opens the markup palette.
 - **Dragging:** free points drag at 60 fps with live dependents. Intersections keep continuity (no flipping). Degenerate states hide dependents until resolved.
-- **Teacher authoring:** lock objects, hide construction aids, choose what students may drag, set the validation policy and allowed theorems, write an answer key (stripped by **Export → Student version**).
+- **Teacher authoring:** lock objects, hide construction aids, choose what students may drag, set the validation policy and allowed theorems, write an answer key (stripped by **Export → Student version**). Answers, auto-check, guides and password protection are covered under *Teacher tools* below.
+
+#### Constrained (CAD) mode and the dimension tool (G6–G7)
+
+```
+┌ Diagram 1 ─ Constrained ── 0 DOF ✓ fully constrained ───── [Fit] [Dims ▾] ┐
+│                                                                            │
+│         D ┌──────────────── 8 cm ───────────────┐ C                        │
+│           │                                     │                          │
+│        5 cm                                     ⟂                          │
+│           │                                     │                          │
+│         A ●─────────────────────────────────────┘ B      ⚓ = fixed         │
+│ [⚓ fix][═ coincident][— horiz][| vert][∥][⟂][= equal][◯ tangent][⊙ conc]   │
+│ [↔ dimension] [∠ angle dim] [⌀ radius]                                     │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Constraints** are applied from the toolbar or by right-clicking two objects ("make parallel"). Each shows a small glyph next to its objects; click a glyph to select or delete it.
+- **Auto-constraints while drawing:** snapping to horizontal, vertical, coincident or on-curve *offers* the constraint; accepting it is one tap. Nothing is added silently.
+- **Dimension tool:**
+  1. click a segment, two points, a circle or two lines;
+  2. drag to place the dimension line;
+  3. type the value — `8 cm`, `30°`, or an expression such as `L/2` or `2x + 3`.
+  - Reference (driven) dimensions are shown in parentheses.
+- **Status bar:** DOF count and status, drawn with the usual CAD conventions. Movable geometry is drawn in the "free" color; fully constrained geometry is in normal ink. Redundant constraints get a warning listing them. A conflicting edit is refused, and the smallest conflicting set is highlighted.
+- **Scale that looks good:** real units in the diagram, **Fit** on load and on demand, an optional scale bar, and a "not to scale" flag for figures that are intentionally distorted.
+- **Hide or show dimensions** (`Dims ▾`): all, none or chosen. Each dimension can be shown as its value, as a name (`x`), or as `?`. Teachers hide the unknown in the student view; a hidden dimension still constrains.
+- **Live link to calculations:** a dimension `L` follows the notebook variable `L`. Change it, and the figure re-solves and every `m∠…` / `AB` measure downstream updates.
+- **Markup becomes enforceable:** tick marks, arcs, right-angle marks and parallel arrows can be **enforced** as constraints. That is what lets validation say ✗ (V4) on constrained figures.
+
+#### Teacher tools: answers, auto-check, guided answers, protection (G8–G10)
+
+- **Answer box:** select a region → **Set answer**. The kinds are:
+  - **value:** a quantity with tolerance; any compatible unit is accepted and converted, or one unit can be required;
+  - **expression:** equivalence;
+  - **multiple choice**;
+  - **proof:** the proof completes with every step ✓.
+  - Students press **Check**. They get ✓ / ✗ / "≈ check significant figures" / "your answer is a length, expected a force", and attempts are optionally limited.
+- **Guided answer:** a step-by-step solution with hints and diagram highlights. Released **always**, **after n attempts**, **after correct**, **with a release code**, or **never**. Students open one step at a time, and the file records how many steps they opened.
+- **Password lock:**
+  - The answer key and guides are **encrypted** with the teacher's password (Argon2id + XChaCha20-Poly1305).
+  - Locked content (problem, diagram, givens, answer settings) is **signed** with the teacher's key (Ed25519).
+  - Auto-check uses **salted slow-hash commitments**, so it works offline without the answer being readable.
+  - The UI is explicit about the limits:
+    - "Students can't read the key without the password."
+    - "Edits to locked content are **detected**, not prevented."
+    - "Multiple-choice and small whole-number answers can be found by trial and error."
+- **Student version export** can leave the key out entirely; checking then works from the commitments alone.
+- **Submit** freezes the student's answers with a snapshot, and later changes show up as post-submission edits.
 
 #### Given markup (G2)
 
@@ -864,7 +924,7 @@ The full data model, validation rules and conformance cases are in [SPEC-011](sp
 | V1 Form | "SAS" cited for `AM ≅ BM` (SAS concludes triangle congruence) | ✗ allowed |
 | V2 Premises & correspondence | SAS citing ∠C, which is not between the two sides used; CPCTC before any triangle congruence; "Given" on a statement that isn't a Given | ✗ allowed; names the missing or mismatched premise |
 | V3 Configuration | Student taps ∠1 and ∠2 and picks *Vertical Angles*, but they are a linear pair (shared arm), which the construction shows; *Alternate Interior Angles* where the angles are on the same side of the transversal | ✗ only on constructed figures; **?** on approximate ones |
-| V4 Truth in figure | `AB ≅ CD` but the lengths in the drawing differ by 30% | **?** in 1.0 ("looks false in your drawing"); ✗ once figures can enforce givens |
+| V4 Truth in figure | `AB ≅ CD` but the lengths in the drawing differ by 30% | ✗ on constrained figures that enforce the givens; **?** ("looks false in your drawing") on free or "not to scale" figures |
 | V5 Generic truth (v1.x) | A statement that is true only because of how this figure happens to be drawn | Random perturbations that respect the givens |
 
 - **Why click-to-insert makes validation reliable:** statements built by tapping carry exact object IDs, so the checker never guesses which `AB` is meant. Typed, unlinked names give **?** for V2/V3.
@@ -907,13 +967,14 @@ We design our own tool and UI, not a recreation of an existing product.
 
 | Track milestone | Weeks | Scope | Exit criteria |
 |-----------------|-------|-------|---------------|
-| **G-M1 Engine + sketch** | 16–26 (after M2's editor model is stable) | `lemma-geometry` construction DAG with all v1 object types; dragging with branch continuity; auto-labels; snapping and inference guides; pen shape conversion; markup tools; `geometry` region in the file format; vector export | SPEC-011 G1–G3 pass; 60 fps drag on a 200-object diagram; 5 teachers build 10 standard figures each, median < 2 min per figure |
+| **G-M1 Engine + sketch + constraints** | 16–**30** (after M2's editor model is stable) | `lemma-geometry` construction DAG with all v1 object types; dragging with branch continuity; auto-labels; snapping and inference guides; pen shape conversion; markup tools; **constraint solver + DOF analysis, constraint tools, dimension tool (values as math trees / notebook variables), Fit / scale bar / not-to-scale, show/hide dimensions, enforceable markup**; `geometry` region in the file format; vector export | SPEC-011 G1–G3, **G13–G18** pass; 60 fps drag on a 200-object diagram (**solve ≤ 4 ms per frame** for 100 constraints); 5 teachers build 10 standard figures each, median < 2 min per figure |
 | **G-M2 Linking + proofs** | 24–34 | `geo` reference atoms; click-to-insert with keyboard parity; notation profiles; `proof` region (two-column + generated paragraph); `theorems.toml` v1 (~70 entries, 2 profiles); reason dropdown; Given ↔ markup sync | G4, G5, G10–G12 pass; a 6-step benchmark proof takes ≥ 50% fewer keystrokes than typing it |
-| **G-M3 Validation + authoring** | 30–42 | V1–V3 validation and the hint ladder; teacher authoring (locks, policy, allowed theorems, answer keys, Student-version export); TikZ export; accessibility (descriptions, keyboard navigation) | G6–G9 pass; **0 false ✗** on 300 correct teacher-written proofs; ≥ 80% of seeded errors flagged |
+| **G-M3 Validation + authoring** | 30–42 | V1–V4 validation and the hint ladder; teacher authoring (locks, policy, allowed theorems, answer keys, Student-version export); **answer boxes + auto-check, guided answers with release rules, password sealing + signatures, Submit snapshots**; TikZ export; accessibility (descriptions, keyboard navigation) | G6–G9, **G19–G22** pass; **0 false ✗** on 300 correct teacher-written proofs; ≥ 80% of seeded errors flagged; an external security review of the protection model, with its stated limits confirmed |
 
 - **Without the extra engineer,** the whole track moves to 1.1 (≈ +10 weeks after 1.0) rather than delaying 1.0.
 - **Geometry cut lines (to 1.1, in order):** V3 configuration checks (keep V1–V2) → paragraph generation → TikZ export → circle/arc references.
-- **v1.x:** constraint solver (enforced givens, V4 ✗, V5), transformations, circle and quadrilateral theorem sets, compass-and-straightedge mode.
+- **v1.x:** V5 generic-truth sampling (if it doesn't make the 1.0 stretch), transformations, circle and quadrilateral theorem sets, compass-and-straightedge mode, required answer forms ("factored").
+- **Added geometry cut lines (v0.5, before the existing ones):** guided-answer release codes → enforceable markup → expression answers (value, choice and proof answers stay).
 
 **Out of MVP (explicit):** cloud sync and collaboration, macOS/Web/Android, ODEs and optimization, programming constructs (loops, if/else), engineering data libraries, Mathcad import, uncertainty propagation, **in-app AI chat panel, parametric/polar/implicit/3D plots**.
 
@@ -951,7 +1012,12 @@ We design our own tool and UI, not a recreation of an existing product.
 | **(v0.4)** Curriculum variation (theorem names, postulate vs theorem, notation) | High | Medium | Curriculum and notation profiles chosen per worksheet; our own wording |
 | **(v0.4)** Scope creep toward a full dynamic-geometry system | High | Medium | Fixed v1 object list; constraint solver and transformations are v1.x |
 | **(v0.4)** Degenerate constructions, intersection flips while dragging | Medium | Medium | Continuity rule, explicit undefined state, fuzzed drag tests |
-| **(v0.4)** Answers leak to students (keys in files, reason suggestions) | Medium | Medium | Separate key regions + Student-version export; "suggest reasons" off by default |
+| **(v0.4)** Answers leak to students (keys in files, reason suggestions) | Medium | Medium | Encrypted key regions (v0.5), Student-version export without keys; "suggest reasons" off by default |
+| **(v0.5)** Teachers expect a password to make files tamper-proof | High | Medium | Plain wording in the UI ("detected, not prevented"), signatures verified on collection, external security review |
+| **(v0.5)** Small answer spaces brute-forced through auto-check | Medium | Low–Medium | Slow hashing, attempt limits, a warning on multiple-choice/integer answers, Student version without keys |
+| **(v0.5)** Lost teacher password locks content forever | Medium | Medium | Printable recovery key at first lock; unsealed teacher master copy recommended |
+| **(v0.5)** Solver jumps or fails to converge while dragging | Medium | Medium | Minimal-change Levenberg–Marquardt from the current state, last-good-state fallback, fuzzed drag tests, per-frame time budget |
+| **(v0.5)** CAD concepts confuse students | Medium | Medium | Free mode is the student default; constraints offered, never imposed; DOF status in plain language |
 
 ### 3.2 Licensing considerations **[ARCH] [CPO]**
 

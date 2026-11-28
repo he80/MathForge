@@ -258,6 +258,10 @@ name = "lemma-format"
 version = "0.0.0"
 
 [[package]]
+name = "lemma-geometry"
+version = "0.0.0"
+
+[[package]]
 name = "lemma-layout"
 version = "0.0.0"
 
