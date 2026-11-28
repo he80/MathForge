@@ -4,6 +4,14 @@
 
 > **Status: pre-alpha (M0 — spikes).** Nothing is usable yet. "Lemma" is a codename.
 
+## Try it (no command line)
+
+1. **Double-click `Lemma Playground.html`** in this folder. It opens in your browser and works offline: the calculation engine is inside the file.
+2. Type lines like `F = 12.5 kN`, `A = 250 mm²`, `σ = F / A`, `σ to MPa`. Results update as you type. Use **Example** to load ready-made sheets, and **Help** for the syntax.
+3. After pulling new code, **double-click `Rebuild Playground.cmd`** to rebuild the file and open it. This needs Rust, Node.js and `wasm-bindgen` (see *Building*).
+
+The playground previews the calculation engine. It is not the notebook app yet: no handwriting, plots or geometry.
+
 ## What it will do
 
 - **Handwritten notebook** — pen input on grid / lined / blank pages, with recognition that turns handwriting into editable math, and handwritten equations that compute.
@@ -52,7 +60,9 @@ cargo test --workspace                      # Rust tests + conformance suite
 cargo run -p lemma-cli -- calc "12 psi to kPa"   # unit-aware calculator
 cargo build -p lemma-wasm --target wasm32-unknown-unknown --release
 
-cd app && npm ci && npm run dev             # UI dev server
+cargo install wasm-bindgen-cli --version 0.2.130   # once; must match Cargo.lock
+cd app && npm ci && npm run dev             # UI dev server (builds the engine first)
+npm run playground                          # writes "Lemma Playground.html" (single file)
 ```
 
 ## Contributing

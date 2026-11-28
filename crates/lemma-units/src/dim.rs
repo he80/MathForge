@@ -258,6 +258,41 @@ impl Dim {
     pub fn compatible(&self, o: &Dim) -> bool {
         self.exps[..7] == o.exps[..7]
     }
+
+    /// Plain-language name for messages: "a length", "a force", "a plain number", or the
+    /// dimension formula for anything uncommon ("a quantity of dimension L·T^-3").
+    pub fn describe(&self) -> String {
+        const NAMES: &[([i8; 8], &str)] = &[
+            ([0, 0, 0, 0, 0, 0, 0, 0], "a plain number"),
+            ([1, 0, 0, 0, 0, 0, 0, 0], "a length"),
+            ([0, 1, 0, 0, 0, 0, 0, 0], "a mass"),
+            ([0, 0, 1, 0, 0, 0, 0, 0], "a time"),
+            ([0, 0, 0, 1, 0, 0, 0, 0], "an electric current"),
+            ([0, 0, 0, 0, 1, 0, 0, 0], "a temperature"),
+            ([0, 0, 0, 0, 0, 1, 0, 0], "an amount of substance"),
+            ([0, 0, 0, 0, 0, 0, 1, 0], "a luminous intensity"),
+            ([0, 0, 0, 0, 0, 0, 0, 1], "an angle"),
+            ([2, 0, 0, 0, 0, 0, 0, 0], "an area"),
+            ([3, 0, 0, 0, 0, 0, 0, 0], "a volume"),
+            ([1, 0, -1, 0, 0, 0, 0, 0], "a velocity"),
+            ([1, 0, -2, 0, 0, 0, 0, 0], "an acceleration"),
+            ([0, 0, -1, 0, 0, 0, 0, 0], "a frequency"),
+            ([0, 0, -1, 0, 0, 0, 0, 1], "an angular velocity"),
+            ([1, 1, -2, 0, 0, 0, 0, 0], "a force"),
+            ([-1, 1, -2, 0, 0, 0, 0, 0], "a pressure or stress"),
+            ([2, 1, -2, 0, 0, 0, 0, 0], "an energy or torque"),
+            ([2, 1, -3, 0, 0, 0, 0, 0], "a power"),
+            ([-3, 1, 0, 0, 0, 0, 0, 0], "a density"),
+            ([2, 1, -3, -1, 0, 0, 0, 0], "a voltage"),
+            ([2, 1, -3, -2, 0, 0, 0, 0], "a resistance"),
+            ([0, 0, 1, 1, 0, 0, 0, 0], "an electric charge"),
+        ];
+        NAMES
+            .iter()
+            .find(|(d, _)| Dim::from_ints(*d) == *self)
+            .map(|(_, n)| n.to_string())
+            .unwrap_or_else(|| format!("a quantity of dimension {self}"))
+    }
 }
 
 impl fmt::Display for Dim {

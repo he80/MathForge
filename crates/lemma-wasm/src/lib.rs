@@ -1,6 +1,7 @@
-//! WebAssembly bindings for the Lemma core. The UI loads this in a Web Worker
-//! (BLUEPRINT §1.2). Keep this crate to binding code only; logic belongs in `lemma-core`.
+//! WebAssembly bindings for the Lemma core. The UI loads this in the browser (BLUEPRINT §1.2).
+//! Keep this crate to binding code only; logic belongs in `lemma-core`.
 
+use lemma_core::{LineKind, Settings, evaluate_sheet as core_sheet};
 use wasm_bindgen::prelude::*;
 
 /// Engine version string, shown in the app's About box.
@@ -9,15 +10,121 @@ pub fn engine_version() -> String {
     lemma_core::ENGINE_VERSION.to_string()
 }
 
-/// Evaluates one expression in linear notation (e.g. `12.5[kN]/250[mm²]`), optionally
-/// converting to `result_unit`. Returns the displayed result, or the diagnostics if there is none.
+fn settings(unit_system: &str, mode: &str) -> Settings {
+    Settings::from_pairs(&[
+        ("unitSystem".to_string(), unit_system.to_string()),
+        ("mode".to_string(), mode.to_string()),
+    ])
+    .unwrap_or_default()
+}
+
+/// Evaluates one expression in linear notation (e.g. `12.5 kN / 250 mm² to MPa`).
+/// Returns the displayed result, or the diagnostics if there is none.
 #[wasm_bindgen]
 pub fn evaluate(expression: &str, result_unit: Option<String>) -> String {
-    let results = lemma_core::evaluate_regions(
-        &[format!("{expression}=")],
-        result_unit.as_deref(),
-        &lemma_core::Settings::default(),
-    );
-    let r = &results[0];
+    let line = match result_unit {
+        Some(u) => format!("{expression} to {u}"),
+        None => expression.to_string(),
+    };
+    let lines = core_sheet(&line, &Settings::default());
+    let r = &lines[0].result;
     r.display.clone().unwrap_or_else(|| r.messages.join("\n"))
+}
+
+fn json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn json_list(out: &mut String, items: &[String]) {
+    out.push('[');
+    for (i, s) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        json_str(out, s);
+    }
+    out.push(']');
+}
+
+/// Evaluates a whole calc sheet (one region per line).
+///
+/// `unit_system` is `SI`, `SI-mm` or `US`; `mode` is `student` or `engineer`. Returns a JSON
+/// array with one object per input line:
+/// `{"kind": "define"|"evaluate"|"comment"|"empty"|"error", "display": string|null,
+///   "diagnostics": [code…], "messages": [text…]}`.
+#[wasm_bindgen]
+pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
+    let lines = core_sheet(source, &settings(unit_system, mode));
+    let mut out = String::from("[");
+    for (i, l) in lines.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let kind = match l.kind {
+            LineKind::Empty => "empty",
+            LineKind::Comment => "comment",
+            LineKind::Define => "define",
+            LineKind::Evaluate => "evaluate",
+            LineKind::Error => "error",
+        };
+        out.push_str("{\"kind\":\"");
+        out.push_str(kind);
+        out.push_str("\",\"display\":");
+        match &l.result.display {
+            Some(d) => json_str(&mut out, d),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"diagnostics\":");
+        json_list(&mut out, &l.result.diagnostics);
+        out.push_str(",\"messages\":");
+        json_list(&mut out, &l.result.messages);
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sheet_json() {
+        let json = evaluate_sheet(
+            "F = 12.5 kN\n# note\nF/(250 mm²) to MPa\n5 m + 3 s",
+            "SI",
+            "student",
+        );
+        assert!(
+            json.starts_with("[{\"kind\":\"define\",\"display\":\"12.5 kN\""),
+            "{json}"
+        );
+        assert!(json.contains("{\"kind\":\"comment\",\"display\":null"));
+        assert!(json.contains("\"display\":\"50 MPa\""));
+        assert!(json.contains("\"diagnostics\":[\"E-DIM-ADD\"]"));
+    }
+
+    #[test]
+    fn escapes_json() {
+        let mut s = String::new();
+        json_str(&mut s, "a\"b\\c\n");
+        assert_eq!(s, "\"a\\\"b\\\\c\\n\"");
+    }
+
+    #[test]
+    fn single_expression() {
+        assert_eq!(evaluate("12 psi", Some("kPa".into())), "≈ 82.74 kPa");
+    }
 }

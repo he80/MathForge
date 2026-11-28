@@ -8,10 +8,12 @@
 pub mod ast;
 pub mod eval;
 pub mod linear;
+pub mod sheet;
 
-pub use eval::{Mode, Settings, evaluate_regions};
+pub use eval::{Mode, Settings, evaluate_regions, evaluate_regions_with_units};
 pub use lemma_tree as tree;
 pub use lemma_units as units;
+pub use sheet::{LineKind, SheetLine, evaluate_sheet};
 
 /// Engine version, recorded in evaluation keys and `cache/results.json`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");

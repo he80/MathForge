@@ -214,7 +214,7 @@ impl Ctx<'_> {
             Some(Binding::Value(v)) => Ok(v.clone()),
             Some(Binding::Errored) => Err(d("E-UPSTREAM", format!("`{name}` has an error"))),
             None => match name {
-                "π" => Ok(Value::Q(Quantity::number(Number::pi()))),
+                "π" | "pi" => Ok(Value::Q(Quantity::number(Number::pi()))),
                 "e" => Ok(Value::Q(Quantity::number(Number::Float(
                     std::f64::consts::E,
                 )))),
@@ -263,7 +263,10 @@ impl Ctx<'_> {
         let fn_arg_err = || {
             d(
                 "E-DIM-FN-ARG",
-                format!("`{name}` needs a dimensionless argument, not `{}`", x.dim),
+                format!(
+                    "`{name}` needs a plain number (or an angle), not {}",
+                    x.dim.describe()
+                ),
             )
         };
         let float = |v: f64| Ok(Value::Q(Quantity::number(Number::Float(v))));
@@ -337,7 +340,11 @@ impl Ctx<'_> {
             if !left.dim.compatible(&right.dim) {
                 return Err(d(
                     "E-DIM-COMPARE",
-                    format!("cannot compare `{}` with `{}`", left.dim, right.dim),
+                    format!(
+                        "cannot compare {} with {}",
+                        left.dim.describe(),
+                        right.dim.describe()
+                    ),
                 ));
             }
             let ord = left
@@ -441,6 +448,19 @@ pub fn evaluate_regions(
     result_unit: Option<&str>,
     settings: &Settings,
 ) -> Vec<RegionResult> {
+    let mut units = vec![None; regions.len()];
+    if let Some(last) = units.last_mut() {
+        *last = result_unit.map(str::to_string);
+    }
+    evaluate_regions_with_units(regions, &units, settings)
+}
+
+/// Evaluates regions in reading order, each with its own optional result unit.
+pub fn evaluate_regions_with_units(
+    regions: &[String],
+    result_units: &[Option<String>],
+    settings: &Settings,
+) -> Vec<RegionResult> {
     let parsed: Vec<_> = regions.iter().map(|s| parse_region(s)).collect();
     let mut results = vec![RegionResult::default(); regions.len()];
     let mut env = Env::default();
@@ -474,11 +494,7 @@ pub fn evaluate_regions(
     }
 
     for (i, p) in parsed.iter().enumerate() {
-        let unit = if i + 1 == regions.len() {
-            result_unit
-        } else {
-            None
-        };
+        let unit = result_units.get(i).and_then(|u| u.as_deref());
         let mut cx = Ctx {
             settings,
             diags: Vec::new(),

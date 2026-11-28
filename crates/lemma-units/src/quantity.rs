@@ -63,10 +63,10 @@ impl Quantity {
             return Err(Diag::new(
                 "E-DIM-ADD",
                 format!(
-                    "cannot {} `{}` and `{}`",
+                    "cannot {} {} and {}",
                     if sub { "subtract" } else { "add" },
-                    self.dim,
-                    o.dim
+                    self.dim.describe(),
+                    o.dim.describe()
                 ),
             ));
         }
@@ -158,7 +158,10 @@ impl Quantity {
         if !e.dim.compatible(&Dim::DIMENSIONLESS) {
             return Err(Diag::new(
                 "E-DIM-POW-EXP",
-                format!("exponent must be dimensionless, not `{}`", e.dim),
+                format!(
+                    "an exponent must be a plain number, not {}",
+                    e.dim.describe()
+                ),
             ));
         }
         let domain = || {

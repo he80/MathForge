@@ -111,46 +111,16 @@ impl Command {
     }
 }
 
-fn is_number_like(s: &str) -> bool {
-    s.chars().any(|c| c.is_ascii_digit())
-        && s.chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-' | '−'))
-}
-
-fn is_unit_char(c: char) -> bool {
-    c.is_alphabetic() || c.is_ascii_digit() || "°Δ·*/^()⁻⁰¹²³⁴⁵⁶⁷⁸⁹_ ".contains(c)
-}
-
-/// Turns the convenience form `12 psi` (or `12psi`) into `12[psi]`. Anything else is passed
-/// through unchanged, so full expressions like `12[psi]·2` still work.
-fn bracket_units(s: &str) -> String {
-    let s = s.trim();
-    if s.contains('[') {
-        return s.to_string();
-    }
-    let split = s
-        .find(char::is_whitespace)
-        .or_else(|| s.find(|c: char| c.is_alphabetic() || c == '°'));
-    if let Some(i) = split {
-        let (num, rest) = s.split_at(i);
-        let rest = rest.trim();
-        if !rest.is_empty() && is_number_like(num) && rest.chars().all(is_unit_char) {
-            return format!("{num}[{rest}]");
-        }
-    }
-    s.to_string()
-}
-
-/// `lemma calc "12 psi to kPa"`: evaluates one expression, optionally converting the result.
+/// `lemma calc "12 psi to kPa"`: evaluates one expression with the same conveniences as the
+/// playground sheet (`12 psi`, `… to kPa`, `x = …`).
 fn calc(expression: &str) -> ExitCode {
-    let (lhs, unit) = match expression.rsplit_once(" to ") {
-        Some((l, u)) => (l, Some(u.trim())),
-        None => (expression, None),
-    };
-    let region = format!("{}=", bracket_units(lhs));
     let settings = lemma_core::Settings::default();
-    let results = lemma_core::evaluate_regions(&[region], unit, &settings);
-    let r = &results[0];
+    let lines = lemma_core::evaluate_sheet(expression.trim(), &settings);
+    let Some(line) = lines.first() else {
+        eprintln!("nothing to calculate");
+        return ExitCode::from(1);
+    };
+    let r = &line.result;
     for m in &r.messages {
         eprintln!("{m}");
     }
@@ -182,16 +152,6 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
-
-    #[test]
-    fn convenience_units() {
-        assert_eq!(bracket_units("12 psi"), "12[psi]");
-        assert_eq!(bracket_units("12psi"), "12[psi]");
-        assert_eq!(bracket_units("9.81 m/s²"), "9.81[m/s²]");
-        assert_eq!(bracket_units("12[psi]·2"), "12[psi]·2");
-        assert_eq!(bracket_units("2+3"), "2+3");
-        assert_eq!(bracket_units("sin(30°)"), "sin(30°)");
-    }
 
     #[test]
     fn cli_definition_is_valid() {

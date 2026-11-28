@@ -250,8 +250,10 @@ pub fn format_quantity(
             return Err(Diag::new(
                 "E-RESULT-UNIT-MISMATCH",
                 format!(
-                    "result has dimension `{}`, but `{}` has `{}`",
-                    q.dim, u.text, u.dim
+                    "the result is {}, but `{}` is {}",
+                    q.dim.describe(),
+                    u.text,
+                    u.dim.describe()
                 ),
             ));
         }

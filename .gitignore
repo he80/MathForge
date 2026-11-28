@@ -25,3 +25,7 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Generated engine bindings and the single-file playground (rebuild with "Rebuild Playground.cmd")
+/app/src/engine/pkg/
+/Lemma Playground.html

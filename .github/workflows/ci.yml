@@ -43,12 +43,10 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo build -p lemma-wasm --target wasm32-unknown-unknown --profile wasm-release
-      - name: WASM size budget (300 KB; spike S3)
+      - name: Raw WASM size (informational; the budget is enforced on the shipped file in the app job)
         run: |
           f=target/wasm32-unknown-unknown/wasm-release/lemma_wasm.wasm
-          size=$(stat -c%s "$f")
-          echo "lemma_wasm.wasm: $size bytes ($(gzip -9 -c "$f" | wc -c) gzipped)"
-          test "$size" -le 300000 || { echo "::error::WASM is $size bytes, over the 300000-byte budget"; exit 1; }
+          echo "raw lemma_wasm.wasm: $(stat -c%s "$f") bytes ($(gzip -9 -c "$f" | wc -c) gzipped)"
 
   deny:
     name: Dependency licenses & advisories
@@ -65,17 +63,29 @@ jobs:
       - uses: fsfe/reuse-action@v5
 
   app:
-    name: App (TypeScript)
+    name: App + single-file playground
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen CLI (must match Cargo.lock)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
       - uses: actions/setup-node@v5
         with:
           node-version: lts/*
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      - run: npm run build
+      - run: npm run playground
+      - name: Smoke test (opens the single file from file:// in headless Chrome)
+        run: node scripts/smoke-test.mjs /usr/bin/google-chrome
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lemma-playground
+          path: Lemma Playground.html
