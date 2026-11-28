@@ -1,0 +1,717 @@
+# Lemma built-in unit database — draft of the SPEC-003 format.
+#
+# Each [[unit]] has exactly one of:
+#   base = "L" | "M" | "T" | "I" | "Θ" | "N" | "J" | "A"   (a base unit of that dimension)
+#   def  = "<unit expression>"                            (in terms of units defined ABOVE)
+# Optional: factor (exact multiplier, "p/q" or decimal), shift (affine offset in SI units),
+# gauge (offset = notebook pressure reference), prefixable, deprecated, kind, aliases, source.
+#
+# Conversion to SI: SI = scale · x + shift. Definitions are exact unless they use `pi`.
+# In `def`, implicit products bind tighter than `·` and `/`: write "rad * pi / 180", not "pi/180 rad".
+
+# ---------------------------------------------------------------- prefixes (SI Brochure 2019, Table 7; 2022 additions)
+[[prefix]]
+symbol = "Q"
+name = "quetta"
+exp = 30
+[[prefix]]
+symbol = "R"
+name = "ronna"
+exp = 27
+[[prefix]]
+symbol = "Y"
+name = "yotta"
+exp = 24
+[[prefix]]
+symbol = "Z"
+name = "zetta"
+exp = 21
+[[prefix]]
+symbol = "E"
+name = "exa"
+exp = 18
+[[prefix]]
+symbol = "P"
+name = "peta"
+exp = 15
+[[prefix]]
+symbol = "T"
+name = "tera"
+exp = 12
+[[prefix]]
+symbol = "G"
+name = "giga"
+exp = 9
+[[prefix]]
+symbol = "M"
+name = "mega"
+exp = 6
+[[prefix]]
+symbol = "k"
+name = "kilo"
+exp = 3
+[[prefix]]
+symbol = "h"
+name = "hecto"
+exp = 2
+[[prefix]]
+symbol = "da"
+name = "deca"
+exp = 1
+[[prefix]]
+symbol = "d"
+name = "deci"
+exp = -1
+[[prefix]]
+symbol = "c"
+name = "centi"
+exp = -2
+[[prefix]]
+symbol = "m"
+name = "milli"
+exp = -3
+[[prefix]]
+symbol = "μ"
+name = "micro"
+exp = -6
+[[prefix]]
+symbol = "n"
+name = "nano"
+exp = -9
+[[prefix]]
+symbol = "p"
+name = "pico"
+exp = -12
+[[prefix]]
+symbol = "f"
+name = "femto"
+exp = -15
+[[prefix]]
+symbol = "a"
+name = "atto"
+exp = -18
+[[prefix]]
+symbol = "z"
+name = "zepto"
+exp = -21
+[[prefix]]
+symbol = "y"
+name = "yocto"
+exp = -24
+[[prefix]]
+symbol = "r"
+name = "ronto"
+exp = -27
+[[prefix]]
+symbol = "q"
+name = "quecto"
+exp = -30
+
+# ---------------------------------------------------------------- SI base units (SI Brochure 2019, Table 2)
+[[unit]]
+symbol = "m"
+name = "metre"
+base = "L"
+prefixable = true
+source = "SI Brochure 2019, Table 2"
+
+[[unit]]
+symbol = "g"
+name = "gram"
+base = "M"
+factor = "1/1000"
+prefixable = true
+source = "SI Brochure 2019, Table 2 (kilogram)"
+
+[[unit]]
+symbol = "s"
+name = "second"
+base = "T"
+prefixable = true
+source = "SI Brochure 2019, Table 2"
+
+[[unit]]
+symbol = "A"
+name = "ampere"
+base = "I"
+prefixable = true
+source = "SI Brochure 2019, Table 2"
+
+[[unit]]
+symbol = "K"
+name = "kelvin"
+base = "Θ"
+prefixable = true
+source = "SI Brochure 2019, Table 2"
+
+[[unit]]
+symbol = "mol"
+name = "mole"
+base = "N"
+prefixable = true
+source = "SI Brochure 2019, Table 2"
+
+[[unit]]
+symbol = "cd"
+name = "candela"
+base = "J"
+prefixable = true
+source = "SI Brochure 2019, Table 2"
+
+[[unit]]
+symbol = "rad"
+name = "radian"
+base = "A"
+prefixable = true
+source = "SI Brochure 2019, Table 4 (plane angle tracked as a quasi-dimension, SPEC-001 §6.5)"
+
+# ---------------------------------------------------------------- SI derived units (SI Brochure 2019, Table 4)
+[[unit]]
+symbol = "sr"
+name = "steradian"
+def = "rad²"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Hz"
+name = "hertz"
+def = "1/s"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "N"
+name = "newton"
+def = "kg·m/s²"
+prefixable = true
+kind = "force"
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Pa"
+name = "pascal"
+def = "N/m²"
+prefixable = true
+kind = "pressure"
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "J"
+name = "joule"
+def = "N·m"
+prefixable = true
+kind = "energy"
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "W"
+name = "watt"
+def = "J/s"
+prefixable = true
+kind = "power"
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "C"
+name = "coulomb"
+def = "A·s"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "V"
+name = "volt"
+def = "W/A"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "F"
+name = "farad"
+def = "C/V"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Ω"
+name = "ohm"
+aliases = ["ohm"]
+def = "V/A"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "S"
+name = "siemens"
+def = "A/V"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Wb"
+name = "weber"
+def = "V·s"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "T"
+name = "tesla"
+def = "Wb/m²"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "H"
+name = "henry"
+def = "Wb/A"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "lm"
+name = "lumen"
+def = "cd·sr"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "lx"
+name = "lux"
+def = "lm/m²"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Bq"
+name = "becquerel"
+def = "1/s"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Gy"
+name = "gray"
+def = "J/kg"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "Sv"
+name = "sievert"
+def = "J/kg"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "kat"
+name = "katal"
+def = "mol/s"
+prefixable = true
+source = "SI Brochure 2019, Table 4"
+
+[[unit]]
+symbol = "°C"
+name = "degree Celsius"
+aliases = ["degC"]
+def = "K"
+shift = "273.15"
+source = "SI Brochure 2019, Table 4"
+
+# ---------------------------------------------------------------- non-SI units accepted for use with the SI (SI Brochure 2019, Table 8)
+[[unit]]
+symbol = "min"
+name = "minute"
+def = "60 s"
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "h"
+name = "hour"
+aliases = ["hr"]
+def = "3600 s"
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "d"
+name = "day"
+aliases = ["day"]
+def = "86400 s"
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "deg"
+name = "degree"
+aliases = ["°"]
+def = "rad * pi / 180"
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "ha"
+name = "hectare"
+def = "10000 m²"
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "L"
+name = "litre"
+aliases = ["l"]
+def = "0.001 m³"
+prefixable = true
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "t"
+name = "tonne"
+aliases = ["tonne"]
+def = "1000 kg"
+prefixable = true
+source = "SI Brochure 2019, Table 8"
+
+[[unit]]
+symbol = "eV"
+name = "electronvolt"
+def = "1.602176634e-19 J"
+prefixable = true
+kind = "energy"
+source = "SI Brochure 2019, Table 8 (exact since 2019)"
+
+[[unit]]
+symbol = "bar"
+name = "bar"
+def = "100000 Pa"
+prefixable = true
+kind = "pressure"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "Wh"
+name = "watt hour"
+def = "3600 J"
+prefixable = true
+kind = "energy"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "rev"
+name = "revolution"
+def = "rad * 2 * pi"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "rpm"
+name = "revolution per minute"
+def = "rev/min"
+source = "NIST SP 811, B.8"
+
+# ---------------------------------------------------------------- US customary / Imperial (NIST SP 811, Appendix B)
+[[unit]]
+symbol = "in"
+name = "inch"
+aliases = ["inch"]
+def = "0.0254 m"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "ft"
+name = "foot"
+def = "12 in"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "yd"
+name = "yard"
+def = "3 ft"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "mi"
+name = "mile"
+def = "5280 ft"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "mil"
+name = "mil"
+def = "0.001 in"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "nmi"
+name = "nautical mile"
+def = "1852 m"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "ftUS"
+name = "US survey foot"
+def = "m * 1200 / 3937"
+deprecated = true
+source = "NIST SP 811, B.8; deprecated 2023-01-01"
+
+[[unit]]
+symbol = "Å"
+name = "ångström"
+aliases = ["angstrom"]
+def = "1e-10 m"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "acre"
+name = "acre"
+def = "43560 ft²"
+source = "NIST SP 811, B.8 (international acre, exact)"
+
+[[unit]]
+symbol = "galUS"
+name = "US gallon"
+def = "231 in³"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "galUK"
+name = "Imperial gallon"
+def = "4.54609 L"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "lb"
+name = "pound (avoirdupois)"
+aliases = ["lbm"]
+def = "0.45359237 kg"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "oz"
+name = "ounce (avoirdupois)"
+def = "lb / 16"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "tonUS"
+name = "short ton"
+def = "2000 lb"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "tonUK"
+name = "long ton"
+def = "2240 lb"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "lbf"
+name = "pound-force"
+def = "0.45359237 kg * 9.80665 m / s²"
+kind = "force"
+source = "NIST SP 811, B.8 (exact, standard gravity 9.80665 m/s²)"
+
+[[unit]]
+symbol = "kgf"
+name = "kilogram-force"
+aliases = ["kp"]
+def = "9.80665 N"
+kind = "force"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "kip"
+name = "kip"
+def = "1000 lbf"
+kind = "force"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "dyn"
+name = "dyne"
+def = "1e-5 N"
+kind = "force"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "slug"
+name = "slug"
+def = "lbf·s²/ft"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "psi"
+name = "pound-force per square inch"
+aliases = ["psia"]
+def = "lbf/in²"
+kind = "pressure"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "ksi"
+name = "kip per square inch"
+def = "1000 psi"
+kind = "pressure"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "psig"
+name = "psi gauge"
+def = "psi"
+gauge = true
+kind = "pressure"
+source = "gauge pressure relative to the notebook reference (SPEC-001 §6.3)"
+
+[[unit]]
+symbol = "barg"
+name = "bar gauge"
+def = "bar"
+gauge = true
+kind = "pressure"
+source = "gauge pressure relative to the notebook reference (SPEC-001 §6.3)"
+
+[[unit]]
+symbol = "atm"
+name = "standard atmosphere"
+def = "101325 Pa"
+kind = "pressure"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "Torr"
+name = "torr"
+aliases = ["torr"]
+def = "Pa * 101325 / 760"
+kind = "pressure"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "mmHg"
+name = "millimetre of mercury (conventional)"
+def = "133.322387415 Pa"
+kind = "pressure"
+source = "NIST SP 811, B.8 (conventional)"
+
+[[unit]]
+symbol = "inHg"
+name = "inch of mercury (conventional)"
+def = "25.4 mmHg"
+kind = "pressure"
+source = "NIST SP 811, B.8 (conventional)"
+
+[[unit]]
+symbol = "cal_IT"
+name = "calorie (International Table)"
+def = "4.1868 J"
+prefixable = true
+kind = "energy"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "cal_th"
+name = "calorie (thermochemical)"
+def = "4.184 J"
+prefixable = true
+kind = "energy"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "BTU_IT"
+name = "British thermal unit (International Table)"
+def = "1055.05585262 J"
+kind = "energy"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "BTU_th"
+name = "British thermal unit (thermochemical)"
+def = "J * 4.184 * 453.59237 * 5 / 9"
+kind = "energy"
+source = "NIST SP 811, B.8 (1 cal_th/(g·°F) × 1 lb × 1 °F)"
+
+[[unit]]
+symbol = "erg"
+name = "erg"
+def = "1e-7 J"
+kind = "energy"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "hp_mech"
+name = "horsepower (mechanical)"
+def = "550 ft * lbf / s"
+kind = "power"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "hp_metric"
+name = "horsepower (metric)"
+def = "735.49875 W"
+kind = "power"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "hp_e"
+name = "horsepower (electric)"
+def = "746 W"
+kind = "power"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "°F"
+name = "degree Fahrenheit"
+aliases = ["degF"]
+def = "K"
+factor = "5/9"
+shift = "45967/180"
+source = "NIST SP 811, B.8 (T/K = (t/°F + 459.67) / 1.8)"
+
+[[unit]]
+symbol = "°R"
+name = "degree Rankine"
+aliases = ["degR"]
+def = "K"
+factor = "5/9"
+source = "NIST SP 811, B.8 (exact)"
+
+[[unit]]
+symbol = "mph"
+name = "mile per hour"
+def = "mi/h"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "kn"
+name = "knot"
+aliases = ["knot"]
+def = "nmi/h"
+source = "NIST SP 811, B.8"
+
+[[unit]]
+symbol = "P"
+name = "poise"
+def = "0.1 Pa * s"
+prefixable = true
+source = "NIST SP 811, B.8 (exact)"
+
+# ---------------------------------------------------------------- ambiguous names (SPEC-001 §5.4 step 5)
+[[variant]]
+name = "gal"
+us = "galUS"
+options = ["galUS", "galUK"]
+
+[[variant]]
+name = "ton"
+us = "tonUS"
+options = ["tonUS", "tonUK", "t"]
+
+[[variant]]
+name = "BTU"
+us = "BTU_IT"
+options = ["BTU_IT", "BTU_th"]
+
+[[variant]]
+name = "hp"
+us = "hp_mech"
+options = ["hp_mech", "hp_metric", "hp_e"]
+
+[[variant]]
+name = "cal"
+us = "cal_th"
+options = ["cal_th", "cal_IT"]

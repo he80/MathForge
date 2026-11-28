@@ -808,7 +808,7 @@ Point    : zigzag-varint dx | zigzag-varint dy | [u16 pressure 0..4095] | [i8 ti
 
 ## 11. Conformance tests (first set)
 
-These run in CI against the reference core. Linear notation is used for readability: `:=` is `≔`, `[u]` is a `unit` template, `a/b` is a `frac`, `^` is a `sup`, `_x` is a literal `sub`, and `⟦…⟧` marks a solve block. Defaults: unit system `SI`, `sigFigs` 4, `exactDigits` 10.
+These run in CI against the reference core. Linear notation is used for readability: `:=` is `≔`, `[u]` is a `unit` template, `a/b` is a `frac`, `^` is a `sup`, `_x` is a literal `sub`, and `⟦…⟧` marks a solve block. Defaults: unit system `SI`, `sigFigs` 4, `exactDigits` 10, mode `student` (standard severities; Engineer-mode promotion per §7.8 is tested separately).
 
 | # | Input (regions in order) | Expected |
 |---|--------------------------|----------|

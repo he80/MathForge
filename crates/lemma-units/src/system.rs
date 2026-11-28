@@ -1,0 +1,406 @@
+//! Unit systems and result display (SPEC-001 §6.7, §7.7).
+
+use crate::Diag;
+use crate::db::{Unit, UnitContext, db};
+use crate::dim::{BaseDim, Dim};
+use crate::format::{Decimal, superscript, to_decimal};
+use crate::number::Number;
+use crate::quantity::Quantity;
+use num_traits::Zero;
+
+/// A notebook unit system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum System {
+    /// SI with engineering prefixes.
+    Si,
+    /// SI with millimetres and MPa (structural / mechanical).
+    SiMm,
+    /// US customary.
+    Us,
+}
+
+impl System {
+    /// Parses `SI`, `SI-mm` or `US`.
+    pub fn parse(s: &str) -> Option<System> {
+        Some(match s {
+            "SI" => System::Si,
+            "SI-mm" => System::SiMm,
+            "US" => System::Us,
+            _ => return None,
+        })
+    }
+}
+
+/// Display settings (§7.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayOptions {
+    /// Significant figures for rounded results.
+    pub sig_figs: u32,
+    /// Exact results terminating within this many digits are shown in full.
+    pub exact_digits: u32,
+}
+
+impl Default for DisplayOptions {
+    fn default() -> Self {
+        DisplayOptions {
+            sig_figs: 4,
+            exact_digits: 10,
+        }
+    }
+}
+
+struct Pref {
+    dim: [i8; 8],
+    unit: &'static str,
+    label: &'static str,
+    auto_prefix: bool,
+}
+
+const fn p(dim: [i8; 8], unit: &'static str, auto_prefix: bool) -> Pref {
+    Pref {
+        dim,
+        unit,
+        label: unit,
+        auto_prefix,
+    }
+}
+
+const fn labelled(dim: [i8; 8], unit: &'static str, label: &'static str) -> Pref {
+    Pref {
+        dim,
+        unit,
+        label,
+        auto_prefix: false,
+    }
+}
+
+const ENERGY: [i8; 8] = [2, 1, -2, 0, 0, 0, 0, 0];
+const TEMPERATURE: [i8; 8] = [0, 0, 0, 0, 1, 0, 0, 0];
+
+// Dimension order: [L, M, T, I, Θ, N, J, A].
+static SI: &[Pref] = &[
+    p([1, 0, 0, 0, 0, 0, 0, 0], "m", true),
+    p([0, 1, 0, 0, 0, 0, 0, 0], "kg", false),
+    p([0, 0, 1, 0, 0, 0, 0, 0], "s", false),
+    p([0, 0, 0, 1, 0, 0, 0, 0], "A", true),
+    p([0, 0, 0, 0, 0, 1, 0, 0], "mol", true),
+    p([0, 0, 0, 0, 0, 0, 1, 0], "cd", false),
+    p([0, 0, 0, 0, 0, 0, 0, 1], "rad", false),
+    p([0, 0, -1, 0, 0, 0, 0, 0], "Hz", true),
+    p([1, 1, -2, 0, 0, 0, 0, 0], "N", true),
+    p([-1, 1, -2, 0, 0, 0, 0, 0], "Pa", true),
+    p(ENERGY, "N·m", false),
+    p([2, 1, -3, 0, 0, 0, 0, 0], "W", true),
+    p([0, 0, 1, 1, 0, 0, 0, 0], "C", true),
+    p([2, 1, -3, -1, 0, 0, 0, 0], "V", true),
+    p([2, 1, -3, -2, 0, 0, 0, 0], "Ω", true),
+    p([-2, -1, 4, 2, 0, 0, 0, 0], "F", true),
+    p([2, 1, -2, -2, 0, 0, 0, 0], "H", true),
+    p([2, 1, -2, -1, 0, 0, 0, 0], "Wb", true),
+    p([0, 1, -2, -1, 0, 0, 0, 0], "T", true),
+    p([-2, -1, 3, 2, 0, 0, 0, 0], "S", true),
+    p([2, 0, 0, 0, 0, 0, 0, 0], "m²", false),
+    p([3, 0, 0, 0, 0, 0, 0, 0], "m³", false),
+    p([1, 0, -1, 0, 0, 0, 0, 0], "m/s", false),
+    p([1, 0, -2, 0, 0, 0, 0, 0], "m/s²", false),
+    p([-3, 1, 0, 0, 0, 0, 0, 0], "kg/m³", false),
+    p([-1, 1, -1, 0, 0, 0, 0, 0], "Pa·s", false),
+    p([0, 0, -1, 0, 0, 0, 0, 1], "rad/s", false),
+];
+
+static SI_MM: &[Pref] = &[
+    p([1, 0, 0, 0, 0, 0, 0, 0], "mm", false),
+    p([2, 0, 0, 0, 0, 0, 0, 0], "mm²", false),
+    p([3, 0, 0, 0, 0, 0, 0, 0], "mm³", false),
+    p([-1, 1, -2, 0, 0, 0, 0, 0], "MPa", false),
+    p(ENERGY, "N·mm", false),
+];
+
+static US: &[Pref] = &[
+    p([1, 0, 0, 0, 0, 0, 0, 0], "ft", false),
+    p([0, 1, 0, 0, 0, 0, 0, 0], "lb", false),
+    p([2, 0, 0, 0, 0, 0, 0, 0], "ft²", false),
+    p([3, 0, 0, 0, 0, 0, 0, 0], "ft³", false),
+    p([1, 0, -1, 0, 0, 0, 0, 0], "ft/s", false),
+    p([1, 0, -2, 0, 0, 0, 0, 0], "ft/s²", false),
+    p([1, 1, -2, 0, 0, 0, 0, 0], "lbf", false),
+    p([-1, 1, -2, 0, 0, 0, 0, 0], "psi", false),
+    p(ENERGY, "ft·lbf", false),
+    labelled([2, 1, -3, 0, 0, 0, 0, 0], "hp_mech", "hp"),
+    p([-3, 1, 0, 0, 0, 0, 0, 0], "lb/ft³", false),
+];
+
+fn energy_pref(system: System) -> Pref {
+    match system {
+        System::Us => labelled(ENERGY, "BTU_IT", "BTU"),
+        System::Si | System::SiMm => p(ENERGY, "J", true),
+    }
+}
+
+fn prefix_symbol(exp: i64) -> &'static str {
+    match exp {
+        15 => "P",
+        12 => "T",
+        9 => "G",
+        6 => "M",
+        3 => "k",
+        -3 => "m",
+        -6 => "μ",
+        -9 => "n",
+        -12 => "p",
+        -15 => "f",
+        _ => "",
+    }
+}
+
+/// Base-unit label for a dimension with no preferred unit (`kg·m/s³`, `1/(m·s)`).
+pub fn composite_label(dim: &Dim) -> String {
+    const ORDER: [(BaseDim, &str); 8] = [
+        (BaseDim::Mass, "kg"),
+        (BaseDim::Length, "m"),
+        (BaseDim::Time, "s"),
+        (BaseDim::Current, "A"),
+        (BaseDim::Temperature, "K"),
+        (BaseDim::Amount, "mol"),
+        (BaseDim::Luminous, "cd"),
+        (BaseDim::Angle, "rad"),
+    ];
+    let power = |sym: &str, num: i8, den: u8| match (num, den) {
+        (1, 1) => sym.to_string(),
+        (n, 1) => format!("{sym}{}", superscript(i64::from(n))),
+        (n, d) => format!("{sym}^({n}/{d})"),
+    };
+    let (mut top, mut bottom) = (Vec::new(), Vec::new());
+    for (b, sym) in ORDER {
+        let e = dim.exp(b);
+        if e.num() > 0 {
+            top.push(power(sym, e.num(), e.den()));
+        } else if e.num() < 0 {
+            bottom.push(power(sym, -e.num(), e.den()));
+        }
+    }
+    let top = if top.is_empty() {
+        "1".to_string()
+    } else {
+        top.join("·")
+    };
+    match bottom.len() {
+        0 => top,
+        1 => format!("{top}/{}", bottom[0]),
+        _ => format!("{top}/({})", bottom.join("·")),
+    }
+}
+
+fn decimal(x: &Number, opts: DisplayOptions) -> Result<Decimal, Diag> {
+    to_decimal(x, opts.sig_figs, opts.exact_digits)
+        .ok_or_else(|| Diag::new("E-DOMAIN", "result is not a finite number"))
+}
+
+fn render(
+    x: &Number,
+    label: &str,
+    auto_prefix: bool,
+    opts: DisplayOptions,
+) -> Result<String, Diag> {
+    let mut dec = decimal(x, opts)?;
+    let mut label = label.to_string();
+    if auto_prefix && !dec.digits.is_zero() {
+        let exp = (dec.magnitude().div_euclid(3) * 3).clamp(-15, 15);
+        dec = dec.shifted(exp);
+        label = format!("{}{label}", prefix_symbol(exp));
+    }
+    let approx = if dec.rounded { "≈ " } else { "" };
+    let num = dec.plain();
+    Ok(if label.is_empty() {
+        format!("{approx}{num}")
+    } else {
+        format!("{approx}{num} {label}")
+    })
+}
+
+fn known_unit(text: &str) -> Unit {
+    db().parse(text, &UnitContext::default(), &mut Vec::new())
+        .unwrap_or_else(|d| panic!("display unit `{text}` must resolve: {d}"))
+}
+
+/// Formats a quantity for display (§6.7).
+///
+/// With `result_unit`, converts to it (dimension must match, ignoring angle). Otherwise picks the
+/// notebook system's preferred unit for the dimension, falling back to SI, then to base units.
+pub fn format_quantity(
+    q: &Quantity,
+    result_unit: Option<&Unit>,
+    system: System,
+    opts: DisplayOptions,
+    diags: &mut Vec<Diag>,
+) -> Result<String, Diag> {
+    let to = |u: &Unit| -> Result<(Number, bool), Diag> {
+        let div = |v: &Number| {
+            v.divide(&u.scale)
+                .ok_or_else(|| Diag::new("E-DOMAIN", "unit has zero scale"))
+        };
+        match &u.shift {
+            Some(shift) if q.point => Ok((div(&q.value.minus(shift))?, false)),
+            Some(_) => Ok((div(&q.value)?, true)),
+            None => Ok((div(&q.value)?, false)),
+        }
+    };
+    if let Some(u) = result_unit {
+        if !q.dim.compatible(&u.dim) {
+            return Err(Diag::new(
+                "E-RESULT-UNIT-MISMATCH",
+                format!(
+                    "result has dimension `{}`, but `{}` has `{}`",
+                    q.dim, u.text, u.dim
+                ),
+            ));
+        }
+        let angle = BaseDim::Angle;
+        if q.dim.exp(angle) != u.dim.exp(angle) && !q.dim.exp(BaseDim::Time).is_zero() {
+            diags.push(Diag::new(
+                "W-ANGLE-HZ",
+                "converting between Hz and rad/s applies no factor of 2π",
+            ));
+        }
+        let (x, delta) = to(u)?;
+        let label = if delta {
+            format!("Δ{}", u.text)
+        } else {
+            u.text.clone()
+        };
+        return render(&x, &label, false, opts);
+    }
+    if q.dim == Dim::DIMENSIONLESS {
+        let dec = decimal(&q.value, opts)?;
+        let m = dec.magnitude();
+        let text = if !dec.digits.is_zero() && !(-3..6).contains(&m) {
+            dec.scientific()
+        } else {
+            dec.plain()
+        };
+        return Ok(format!("{}{text}", if dec.rounded { "≈ " } else { "" }));
+    }
+    if q.dim == Dim::from_ints(TEMPERATURE) {
+        if system == System::Us {
+            let (x, delta) = to(&known_unit("°F"))?;
+            return render(&x, if delta { "Δ°F" } else { "°F" }, false, opts);
+        }
+        return render(&q.value, "K", false, opts);
+    }
+    let table = match system {
+        System::Si => SI,
+        System::SiMm => SI_MM,
+        System::Us => US,
+    };
+    let energy = (q.dim == Dim::from_ints(ENERGY) && q.kind.as_deref() == Some("energy"))
+        .then(|| energy_pref(system));
+    let pref = energy.as_ref().or_else(|| {
+        table
+            .iter()
+            .chain(SI)
+            .find(|p| Dim::from_ints(p.dim) == q.dim)
+    });
+    match pref {
+        Some(p) => {
+            let (x, _) = to(&known_unit(p.unit))?;
+            render(&x, p.label, p.auto_prefix, opts)
+        }
+        None => render(&q.value, &composite_label(&q.dim), false, opts),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(x: &str, unit: &str) -> Quantity {
+        Quantity::of(&Number::parse(x).unwrap(), &known_unit(unit))
+    }
+
+    fn show(q: &Quantity, unit: Option<&str>, system: System) -> String {
+        let u = unit.map(known_unit);
+        format_quantity(
+            q,
+            u.as_ref(),
+            system,
+            DisplayOptions::default(),
+            &mut Vec::new(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn auto_prefix_and_preferred_units() {
+        assert_eq!(show(&q("50000000", "Pa"), None, System::Si), "50 MPa");
+        assert_eq!(show(&q("12.5", "kN"), None, System::Si), "12.5 kN");
+        assert_eq!(show(&q("0.0254", "m"), None, System::Si), "25.4 mm");
+        assert_eq!(show(&q("9", "m²"), None, System::Si), "9 m²");
+        assert_eq!(show(&q("98.0665", "N"), None, System::Si), "98.0665 N");
+        assert_eq!(show(&q("50", "MPa"), None, System::SiMm), "50 MPa");
+        assert_eq!(show(&q("1", "kWh"), None, System::Si), "3.6 MJ");
+        assert_eq!(show(&q("1", "N·m"), None, System::Si), "1 N·m");
+    }
+
+    #[test]
+    fn explicit_result_units() {
+        assert_eq!(show(&q("1", "in"), Some("mm"), System::Si), "25.4 mm");
+        assert_eq!(show(&q("1", "lbf"), Some("N"), System::Si), "≈ 4.448 N");
+        assert_eq!(show(&q("20", "°C"), Some("K"), System::Si), "293.15 K");
+        assert_eq!(show(&q("68", "°F"), Some("°C"), System::Si), "20 °C");
+        assert_eq!(
+            show(&q("10", "psig"), Some("kPa"), System::Si),
+            "≈ 170.3 kPa"
+        );
+        let delta = q("30", "°C").minus(&q("20", "°C")).unwrap();
+        assert_eq!(show(&delta, Some("°C"), System::Si), "10 Δ°C");
+        assert_eq!(show(&delta, Some("K"), System::Si), "10 K");
+    }
+
+    #[test]
+    fn mismatch_and_angle_warnings() {
+        let err = format_quantity(
+            &q("1", "m"),
+            Some(&known_unit("s")),
+            System::Si,
+            DisplayOptions::default(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "E-RESULT-UNIT-MISMATCH");
+        let mut diags = Vec::new();
+        let s = format_quantity(
+            &q("1", "Hz"),
+            Some(&known_unit("rad/s")),
+            System::Si,
+            DisplayOptions::default(),
+            &mut diags,
+        )
+        .unwrap();
+        assert_eq!(s, "1 rad/s");
+        assert_eq!(diags[0].code, "W-ANGLE-HZ");
+    }
+
+    #[test]
+    fn temperatures_in_each_system() {
+        assert_eq!(show(&q("20", "°C"), None, System::Si), "293.15 K");
+        assert_eq!(show(&q("20", "°C"), None, System::Us), "68 °F");
+        let delta = q("30", "°C").minus(&q("20", "°C")).unwrap();
+        assert_eq!(show(&delta, None, System::Us), "18 Δ°F");
+    }
+
+    #[test]
+    fn composite_and_dimensionless() {
+        let jerk = Dim::from_ints([1, 0, -3, 0, 0, 0, 0, 0]);
+        assert_eq!(composite_label(&jerk), "m/s³");
+        assert_eq!(
+            composite_label(&Dim::from_ints([-1, 0, -1, 0, 0, 0, 0, 0])),
+            "1/(m·s)"
+        );
+        let n = Quantity::number(Number::int(2_000_000));
+        assert_eq!(show(&n, None, System::Si), "2×10⁶");
+        assert_eq!(
+            show(&Quantity::number(Number::int(2000)), None, System::Si),
+            "2000"
+        );
+    }
+}

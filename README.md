@@ -23,9 +23,9 @@
 
 ```
 crates/
-  lemma-units/    dimensions, units, quantities          (in progress)
-  lemma-tree/     math tree, JSON encoding, Splice ops     (in progress)
-  lemma-core/     document model + evaluation pipeline     (stub)
+  lemma-units/    dimensions, units, unit DB, display     (working)
+  lemma-tree/     math tree, JSON encoding, Splice ops     (working)
+  lemma-core/     evaluator (prototype) + document model   (in progress)
   lemma-format/   .lemma file format                       (stub)
   lemma-layout/   math layout (OpenType MATH)              (stub)
   lemma-plot/     plot sampling + scenes                   (stub)
@@ -33,7 +33,7 @@ crates/
   lemma-export/   PDF / DOCX / LaTeX export                (stub)
   lemma-text/     linear syntax + .lemma.md                (stub)
   lemma-mcp/      MCP server                               (stub)
-  lemma-cli/      the `lemma` binary                       (stub)
+  lemma-cli/      the `lemma` binary (`calc` works)        (in progress)
   lemma-wasm/     WebAssembly bindings for the UI
 app/              TypeScript UI (Vite + React)
 tests/conformance/  data-driven SPEC conformance suite
@@ -48,7 +48,7 @@ Requirements: [Rust](https://rustup.rs) (the toolchain in `rust-toolchain.toml` 
 
 ```sh
 cargo test --workspace                      # Rust tests + conformance suite
-cargo run -p lemma-cli -- --help            # the CLI
+cargo run -p lemma-cli -- calc "12 psi to kPa"   # unit-aware calculator
 cargo build -p lemma-wasm --target wasm32-unknown-unknown --release
 
 cd app && npm ci && npm run dev             # UI dev server

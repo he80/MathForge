@@ -70,6 +70,9 @@ pub struct Suite {
     pub spec: String,
     /// Status of cases that don't set one.
     pub default_status: Status,
+    /// Settings applied to every case (a case's own `settings` override them).
+    #[serde(default)]
+    pub default_settings: BTreeMap<String, String>,
     /// The cases.
     #[serde(rename = "case")]
     pub cases: Vec<Case>,
@@ -115,9 +118,11 @@ pub enum Outcome {
     NotImplemented,
 }
 
-/// Runs one case against the engine.
-pub fn run_case(case: &Case) -> Outcome {
-    let settings: Vec<(String, String)> = case.settings.clone().into_iter().collect();
+/// Runs one case against the engine, with the suite's default settings under the case's own.
+pub fn run_case(suite: &Suite, case: &Case) -> Outcome {
+    let mut merged = suite.default_settings.clone();
+    merged.extend(case.settings.clone());
+    let settings: Vec<(String, String)> = merged.into_iter().collect();
     match evaluate_case(&case.regions, case.result_unit.as_deref(), &settings) {
         CaseOutcome::NotImplemented => Outcome::NotImplemented,
         CaseOutcome::Evaluated(results) => compare(case, &results),
@@ -167,7 +172,7 @@ pub fn run_suite(suite: &Suite) -> Report {
     let mut report = Report::default();
     for case in &suite.cases {
         let status = case.status.unwrap_or(suite.default_status);
-        match (status, run_case(case)) {
+        match (status, run_case(suite, case)) {
             (Status::Required, Outcome::Pass) => report.passed += 1,
             (Status::Required, Outcome::Fail(why)) => {
                 report

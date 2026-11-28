@@ -1,0 +1,508 @@
+//! **Temporary** parser for the conformance suite's linear test notation
+//! (`F:=12.5[kN]`, `sin 2x=`). It exists so the evaluator can be exercised before the real
+//! pipeline lands: linear text → math tree (`lemma-text`, SPEC-008) → tree parser (SPEC-001 §5).
+//!
+//! It follows the SPEC-001 §5.3 precedence table: postfix > power > unary minus > implicit
+//! product > explicit `·` `/` > `+ −` > relations.
+
+use crate::ast::{Expr, Region, RelOp};
+
+/// A parse diagnostic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseError {
+    /// `E-PARSE` or a sub-code such as `E-PARSE-TRAILING-OP`.
+    pub code: &'static str,
+    /// Message.
+    pub message: String,
+}
+
+fn perr(code: &'static str, message: impl Into<String>) -> ParseError {
+    ParseError {
+        code,
+        message: message.into(),
+    }
+}
+
+/// Built-in prefix function names (SPEC-001 §5.1 rule 3).
+pub const BUILTIN_FUNCTIONS: &[&str] = &[
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "ln", "log", "exp",
+    "sqrt", "abs",
+];
+
+/// True if `name` is a reserved built-in function name.
+pub fn is_builtin_fn(name: &str) -> bool {
+    BUILTIN_FUNCTIONS.contains(&name)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Tok {
+    Num(String),
+    Ident(String),
+    Unit(String),
+    Plus,
+    Minus,
+    Times,
+    Slash,
+    Caret,
+    PowLit(i64),
+    LParen,
+    RParen,
+    Comma,
+    Bang,
+    Percent,
+    Degree,
+    Sqrt,
+    Rel(RelOp),
+    Eval,
+    Define,
+    Global,
+}
+
+fn sup_digit(c: char) -> Option<i64> {
+    "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|d| d == c).map(|p| p as i64)
+}
+
+fn is_ident_char(c: char) -> bool {
+    (c.is_alphabetic() && c != 'π') || c.is_ascii_digit() || c == '′'
+}
+
+fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let collect = |a: usize, b: usize| cs[a..b].iter().collect::<String>();
+    while i < cs.len() {
+        let c = cs[i];
+        let next = cs.get(i + 1).copied();
+        if c.is_whitespace() {
+            i += 1;
+        } else if c.is_ascii_digit() || (c == '.' && next.is_some_and(|n| n.is_ascii_digit())) {
+            let start = i;
+            while i < cs.len() && (cs[i].is_ascii_digit() || cs[i] == '.') {
+                i += 1;
+            }
+            if i < cs.len() && (cs[i] == 'e' || cs[i] == 'E') {
+                let mut j = i + 1;
+                if j < cs.len() && matches!(cs[j], '+' | '-' | '−') {
+                    j += 1;
+                }
+                if j < cs.len() && cs[j].is_ascii_digit() {
+                    while j < cs.len() && cs[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                    i = j;
+                }
+            }
+            out.push(Tok::Num(collect(start, i).replace('−', "-")));
+        } else if c == 'π' {
+            out.push(Tok::Ident("π".into()));
+            i += 1;
+        } else if c.is_alphabetic() {
+            let start = i;
+            while i < cs.len() && is_ident_char(cs[i]) {
+                i += 1;
+            }
+            let mut name = collect(start, i);
+            if cs.get(i) == Some(&'_') {
+                let sub_start = i + 1;
+                let mut j = sub_start;
+                while j < cs.len() && (cs[j].is_alphanumeric()) {
+                    j += 1;
+                }
+                if j == sub_start {
+                    return Err(perr("E-PARSE", "empty subscript"));
+                }
+                name = format!("{name}_{}", collect(sub_start, j));
+                i = j;
+            }
+            out.push(Tok::Ident(name));
+        } else if c == '[' {
+            let mut depth = 0;
+            let mut j = i;
+            loop {
+                match cs.get(j) {
+                    Some('[') => depth += 1,
+                    Some(']') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    None => return Err(perr("E-PARSE", "unclosed `[`")),
+                    _ => {}
+                }
+                j += 1;
+            }
+            out.push(Tok::Unit(collect(i + 1, j)));
+            i = j + 1;
+        } else if c == '⁻' || sup_digit(c).is_some() {
+            let negative = c == '⁻';
+            if negative {
+                i += 1;
+            }
+            let start = i;
+            let mut v: i64 = 0;
+            while let Some(d) = cs.get(i).copied().and_then(sup_digit) {
+                v = v
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(d))
+                    .ok_or_else(|| perr("E-PARSE", "exponent too large"))?;
+                i += 1;
+            }
+            if i == start {
+                return Err(perr("E-PARSE", "superscript minus without digits"));
+            }
+            out.push(Tok::PowLit(if negative { -v } else { v }));
+        } else {
+            let (tok, width) = match (c, next) {
+                (':', Some('=')) => (Tok::Define, 2),
+                ('<', Some('=')) => (Tok::Rel(RelOp::Le), 2),
+                ('>', Some('=')) => (Tok::Rel(RelOp::Ge), 2),
+                ('≔', _) => (Tok::Define, 1),
+                ('≡', _) => (Tok::Global, 1),
+                ('<', _) => (Tok::Rel(RelOp::Lt), 1),
+                ('>', _) => (Tok::Rel(RelOp::Gt), 1),
+                ('≤', _) => (Tok::Rel(RelOp::Le), 1),
+                ('≥', _) => (Tok::Rel(RelOp::Ge), 1),
+                ('≠', _) => (Tok::Rel(RelOp::Ne), 1),
+                ('⩵', _) => (Tok::Rel(RelOp::Eq), 1),
+                ('=', _) => (Tok::Eval, 1),
+                ('+', _) => (Tok::Plus, 1),
+                ('-' | '−', _) => (Tok::Minus, 1),
+                ('·' | '×' | '*' | '⋅', _) => (Tok::Times, 1),
+                ('/' | '÷', _) => (Tok::Slash, 1),
+                ('^', _) => (Tok::Caret, 1),
+                ('(', _) => (Tok::LParen, 1),
+                (')', _) => (Tok::RParen, 1),
+                (',', _) => (Tok::Comma, 1),
+                ('!', _) => (Tok::Bang, 1),
+                ('%', _) => (Tok::Percent, 1),
+                ('°', _) => (Tok::Degree, 1),
+                ('√', _) => (Tok::Sqrt, 1),
+                _ => return Err(perr("E-PARSE", format!("unsupported character `{c}`"))),
+            };
+            out.push(tok);
+            i += width;
+        }
+    }
+    Ok(out)
+}
+
+struct Parser {
+    toks: Vec<Tok>,
+    pos: usize,
+}
+
+const BP_REL: u8 = 10;
+const BP_ADD: u8 = 20;
+const BP_MUL: u8 = 30;
+const BP_IMPLICIT: u8 = 40;
+const BP_UNARY: u8 = 45;
+const BP_POW: u8 = 60;
+const BP_POSTFIX: u8 = 70;
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos)
+    }
+
+    fn eat(&mut self, t: &Tok) -> bool {
+        if self.peek() == Some(t) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn starts_operand(t: &Tok) -> bool {
+        matches!(t, Tok::Num(_) | Tok::Ident(_) | Tok::LParen | Tok::Sqrt)
+    }
+
+    fn expr(&mut self, min_bp: u8) -> Result<Expr, ParseError> {
+        let mut lhs = self.nud()?;
+        while let Some(t) = self.peek().cloned() {
+            let b = Box::new;
+            lhs = match t {
+                Tok::Bang | Tok::Percent | Tok::Degree | Tok::Unit(_) if BP_POSTFIX >= min_bp => {
+                    self.pos += 1;
+                    match t {
+                        Tok::Bang => Expr::Factorial(b(lhs)),
+                        Tok::Percent => Expr::Percent(b(lhs)),
+                        Tok::Degree => Expr::Degree(b(lhs)),
+                        Tok::Unit(u) => Expr::WithUnit(b(lhs), u),
+                        _ => unreachable!(),
+                    }
+                }
+                Tok::PowLit(n) if BP_POW + 1 >= min_bp => {
+                    self.pos += 1;
+                    Expr::PowLit(b(lhs), n)
+                }
+                Tok::Caret if BP_POW + 1 >= min_bp => {
+                    self.pos += 1;
+                    Expr::Pow(b(lhs), b(self.expr(BP_POW)?))
+                }
+                Tok::Plus | Tok::Minus if BP_ADD >= min_bp => {
+                    self.pos += 1;
+                    let rhs = b(self.expr(BP_ADD + 1)?);
+                    if t == Tok::Plus {
+                        Expr::Add(b(lhs), rhs)
+                    } else {
+                        Expr::Sub(b(lhs), rhs)
+                    }
+                }
+                Tok::Times | Tok::Slash if BP_MUL >= min_bp => {
+                    self.pos += 1;
+                    let rhs = b(self.expr(BP_MUL + 1)?);
+                    if t == Tok::Times {
+                        Expr::Mul(b(lhs), rhs)
+                    } else {
+                        Expr::Div(b(lhs), rhs)
+                    }
+                }
+                Tok::Rel(_) if BP_REL >= min_bp => {
+                    let mut chain = Vec::new();
+                    while let Some(Tok::Rel(op)) = self.peek().cloned() {
+                        self.pos += 1;
+                        chain.push((op, self.expr(BP_REL + 1)?));
+                    }
+                    Expr::Compare(b(lhs), chain)
+                }
+                ref t if Self::starts_operand(t) && BP_IMPLICIT >= min_bp => {
+                    Expr::Mul(b(lhs), b(self.expr(BP_IMPLICIT + 1)?))
+                }
+                _ => break,
+            };
+        }
+        Ok(lhs)
+    }
+
+    fn nud(&mut self) -> Result<Expr, ParseError> {
+        let Some(t) = self.toks.get(self.pos).cloned() else {
+            return Err(if self.pos > 0 {
+                perr("E-PARSE-TRAILING-OP", "expression ends with an operator")
+            } else {
+                perr("E-PARSE", "empty expression")
+            });
+        };
+        self.pos += 1;
+        match t {
+            Tok::Num(s) => Ok(Expr::Num(s)),
+            Tok::Ident(name) => {
+                let call = self.peek() == Some(&Tok::LParen);
+                if is_builtin_fn(&name) {
+                    let args = if call {
+                        self.args()?
+                    } else {
+                        vec![self.fn_arg()?]
+                    };
+                    Ok(Expr::Call(name, args))
+                } else if call {
+                    Ok(Expr::ApplyOrMul(name, self.args()?))
+                } else {
+                    Ok(Expr::Ident(name))
+                }
+            }
+            Tok::LParen => {
+                let e = self.expr(0)?;
+                if !self.eat(&Tok::RParen) {
+                    return Err(perr("E-PARSE", "expected `)`"));
+                }
+                Ok(e)
+            }
+            Tok::Minus => Ok(Expr::Neg(Box::new(self.expr(BP_UNARY)?))),
+            Tok::Plus => self.expr(BP_UNARY),
+            Tok::Sqrt => Ok(Expr::Sqrt(Box::new(self.expr(BP_POW)?))),
+            other => Err(perr("E-PARSE", format!("unexpected {other:?}"))),
+        }
+    }
+
+    fn args(&mut self) -> Result<Vec<Expr>, ParseError> {
+        self.eat(&Tok::LParen);
+        let mut args = Vec::new();
+        if self.eat(&Tok::RParen) {
+            return Ok(args);
+        }
+        loop {
+            args.push(self.expr(0)?);
+            if self.eat(&Tok::RParen) {
+                return Ok(args);
+            }
+            if !self.eat(&Tok::Comma) {
+                return Err(perr("E-PARSE", "expected `,` or `)` in argument list"));
+            }
+        }
+    }
+
+    /// Argument of a prefix function without parentheses (§5.5 rule 4): the following
+    /// implicit-product chain, stopping at another function name.
+    fn fn_arg(&mut self) -> Result<Expr, ParseError> {
+        let mut arg = self.expr(BP_UNARY)?;
+        while let Some(t) = self.peek() {
+            let more = matches!(t, Tok::Num(_) | Tok::LParen | Tok::Sqrt)
+                || matches!(t, Tok::Ident(n) if !is_builtin_fn(n));
+            if !more {
+                break;
+            }
+            arg = Expr::Mul(Box::new(arg), Box::new(self.expr(BP_UNARY)?));
+        }
+        Ok(arg)
+    }
+}
+
+fn parse_expr_tokens(toks: Vec<Tok>) -> Result<Expr, ParseError> {
+    if toks.is_empty() {
+        return Err(perr("E-PARSE-EMPTY-SLOT", "missing expression"));
+    }
+    let mut p = Parser { toks, pos: 0 };
+    let e = p.expr(0)?;
+    match p.peek() {
+        None => Ok(e),
+        Some(Tok::Eval | Tok::Define | Tok::Global) => Err(perr(
+            "E-PARSE-NESTED-ASSIGN",
+            "`=`, `:=` and `≡` are only allowed at the top level",
+        )),
+        Some(t) => Err(perr("E-PARSE", format!("unexpected {t:?}"))),
+    }
+}
+
+fn parse_lhs(toks: &[Tok]) -> Result<(String, Option<Vec<String>>), ParseError> {
+    let bad = || perr("E-PARSE", "left-hand side must be a name or `f(x, …)`");
+    match toks {
+        [Tok::Ident(n)] => Ok((n.clone(), None)),
+        [Tok::Ident(n), Tok::LParen, rest @ .., Tok::RParen] => {
+            let mut params = Vec::new();
+            for (i, t) in rest.iter().enumerate() {
+                match (i % 2, t) {
+                    (0, Tok::Ident(p)) => params.push(p.clone()),
+                    (1, Tok::Comma) => {}
+                    _ => return Err(bad()),
+                }
+            }
+            if params.is_empty() || rest.len() % 2 == 0 {
+                return Err(bad());
+            }
+            Ok((n.clone(), Some(params)))
+        }
+        _ => Err(bad()),
+    }
+}
+
+/// Parses one region in linear test notation.
+pub fn parse_region(s: &str) -> Result<Region, ParseError> {
+    let toks = lex(s)?;
+    if let Some(i) = toks
+        .iter()
+        .position(|t| matches!(t, Tok::Define | Tok::Global))
+    {
+        let global = toks[i] == Tok::Global;
+        let (name, params) = parse_lhs(&toks[..i])?;
+        let mut rhs = toks[i + 1..].to_vec();
+        let show = rhs.last() == Some(&Tok::Eval);
+        if show {
+            rhs.pop();
+        }
+        let expr = parse_expr_tokens(rhs)?;
+        return if global {
+            if params.is_some() {
+                return Err(perr(
+                    "E-PARSE",
+                    "global function definitions are not supported",
+                ));
+            }
+            Ok(Region::Global { name, expr, show })
+        } else {
+            Ok(Region::Define {
+                name,
+                params,
+                expr,
+                show,
+            })
+        };
+    }
+    let mut toks = toks;
+    let eval = toks.last() == Some(&Tok::Eval);
+    if eval {
+        toks.pop();
+    }
+    let expr = parse_expr_tokens(toks)?;
+    Ok(if eval {
+        Region::Evaluate(expr)
+    } else {
+        Region::Display(expr)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Expr::*;
+
+    fn e(s: &str) -> Expr {
+        match parse_region(s).unwrap() {
+            Region::Evaluate(e) | Region::Display(e) => e,
+            r => panic!("unexpected {r:?}"),
+        }
+    }
+
+    fn num(s: &str) -> Box<Expr> {
+        Box::new(Num(s.into()))
+    }
+
+    fn id(s: &str) -> Box<Expr> {
+        Box::new(Ident(s.into()))
+    }
+
+    #[test]
+    fn precedence() {
+        assert_eq!(e("−2²"), Neg(Box::new(PowLit(num("2"), 2))));
+        assert_eq!(e("2^3^2"), Pow(num("2"), Box::new(Pow(num("3"), num("2")))));
+        assert_eq!(e("2x"), Mul(num("2"), id("x")));
+        assert_eq!(e("1+2·3"), Add(num("1"), Box::new(Mul(num("2"), num("3")))));
+        assert_eq!(
+            e("2·20[°C]"),
+            Mul(num("2"), Box::new(WithUnit(num("20"), "°C".into())))
+        );
+    }
+
+    #[test]
+    fn prefix_functions() {
+        assert_eq!(
+            e("sin 2x"),
+            Call("sin".into(), vec![Mul(num("2"), id("x"))])
+        );
+        assert_eq!(
+            e("sin x cos x"),
+            Mul(
+                Box::new(Call("sin".into(), vec![Ident("x".into())])),
+                Box::new(Call("cos".into(), vec![Ident("x".into())]))
+            )
+        );
+        assert_eq!(e("sin x²"), Call("sin".into(), vec![PowLit(id("x"), 2)]));
+    }
+
+    #[test]
+    fn regions() {
+        assert!(matches!(
+            parse_region("x:=5[m]=").unwrap(),
+            Region::Define { show: true, .. }
+        ));
+        assert!(matches!(
+            parse_region("f(x, y):=x+y").unwrap(),
+            Region::Define { params: Some(p), .. } if p == ["x", "y"]
+        ));
+        assert!(matches!(
+            parse_region("g_n≡9.80665[m/s²]").unwrap(),
+            Region::Global { .. }
+        ));
+        assert_eq!(
+            parse_region("p:=3+").unwrap_err().code,
+            "E-PARSE-TRAILING-OP"
+        );
+        assert_eq!(
+            parse_region("a=b=").unwrap_err().code,
+            "E-PARSE-NESTED-ASSIGN"
+        );
+        assert!(parse_region("⟦x; x⩵2⟧").is_err());
+    }
+}

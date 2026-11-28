@@ -8,12 +8,15 @@
 #   _x      literal subscript (g_n); in ∫ Σ the _lo ^hi are bounds
 #   ⟦unknowns; constraints⟧   solve block; `x ← 1` gives a guess
 #
-# Defaults: unit system SI, sigFigs 4, exactDigits 10.
+# Defaults: unit system SI, sigFigs 4, exactDigits 10, mode student (standard severities;
+# Engineer-mode promotion is tested in lemma-core).
 # `at` = index of the region whose result is checked (default: last).
-# All cases start as expected-fail; promote to `status = "required"` as the engine lands.
+# Cases are required by default. Cases needing features not built yet are marked
+# `status = "expected-fail"`; remove the marker in the change that makes them pass.
 
 spec = "SPEC-001"
-default_status = "expected-fail"
+default_status = "required"
+default_settings = { mode = "student" }
 
 [[case]]
 id = "001"
@@ -220,6 +223,7 @@ expect = "5.437"
 
 [[case]]
 id = "033"
+status = "expected-fail"
 title = "complex magnitude"
 regions = ["|3+4i|="]
 expect = "5"
@@ -232,6 +236,7 @@ expect = "4"
 
 [[case]]
 id = "035"
+status = "expected-fail"
 title = "square root of a negative is complex"
 regions = ["√(−4)="]
 expect = "2i"
@@ -275,12 +280,14 @@ expect = "−0.3784"
 
 [[case]]
 id = "042"
+status = "expected-fail"
 title = "matrix inverse is exact"
 regions = ["[[1,2],[3,4]]^−1="]
 expect = "[[−2, 1], [1.5, −0.5]]"
 
 [[case]]
 id = "043"
+status = "expected-fail"
 title = "element-wise dimension error"
 regions = ["[1[m], 2[s]] + [1[m], 1[m]]="]
 diagnostics = [{ code = "E-DIM-ADD" }]
@@ -288,36 +295,42 @@ note = "reported at element 2"
 
 [[case]]
 id = "044"
+status = "expected-fail"
 title = "definite integral"
 regions = ["∫_0^1 x² dx="]
 expect = "0.3333"
 
 [[case]]
 id = "045"
+status = "expected-fail"
 title = "integral carries units"
 regions = ["∫_0^{2[s]} 3[m/s²]·t dt="]
 expect = "6 m"
 
 [[case]]
 id = "046"
+status = "expected-fail"
 title = "derivative at a point"
 regions = ["x:=2", "d/dx(x³)="]
 expect = "12"
 
 [[case]]
 id = "047"
+status = "expected-fail"
 title = "finite sum"
 regions = ["Σ_{k=1}^{10} k="]
 expect = "55"
 
 [[case]]
 id = "048"
+status = "expected-fail"
 title = "solve block with a guess"
 regions = ["⟦x ← 1; x²⩵2⟧", "x="]
 expect = "1.414"
 
 [[case]]
 id = "049"
+status = "expected-fail"
 title = "solve block infers the unknown's dimension"
 regions = ["F:=10[N]", "m:=2[kg]", "⟦a; F⩵m·a⟧", "a="]
 expect = "5 m/s²"

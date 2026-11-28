@@ -1,9 +1,15 @@
 //! Lemma core: document model, reading order (SPEC-001 §3), and the evaluation pipeline
 //! `tree → AST → resolve → typecheck → evaluate → format` (SPEC-001 §7).
 //!
-//! The evaluator does not exist yet. [`evaluate_case`] is the entry point the conformance
-//! suite calls; it reports [`CaseOutcome::NotImplemented`] until M3 replaces it.
+//! Current state (spike S3): a working evaluator over the semantic AST ([`ast`], [`eval`]) with
+//! the full units engine, fed by a **temporary** linear-notation parser ([`linear`]) until the
+//! math-tree parser lands.
 
+pub mod ast;
+pub mod eval;
+pub mod linear;
+
+pub use eval::{Mode, Settings, evaluate_regions};
 pub use lemma_tree as tree;
 pub use lemma_units as units;
 
@@ -15,8 +21,10 @@ pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct RegionResult {
     /// Formatted result as displayed (e.g. `"50 MPa"`, `"≈ 0.3333"`), if the region has one.
     pub display: Option<String>,
-    /// Diagnostic codes raised on this region (e.g. `"E-DIM-ADD"`).
+    /// Diagnostic codes raised on this region (e.g. `"E-DIM-ADD"`), each once.
     pub diagnostics: Vec<String>,
+    /// Human-readable messages, parallel to `diagnostics` (`"E-DIM-ADD: cannot add …"`).
+    pub messages: Vec<String>,
 }
 
 /// Outcome of evaluating a conformance case.
@@ -32,12 +40,23 @@ pub enum CaseOutcome {
 ///
 /// * `regions`: one string per region, in reading order.
 /// * `result_unit`: requested result unit for the last region, if any.
-/// * `settings`: notebook setting overrides (e.g. `unitSystem = "US"`).
+/// * `settings`: notebook setting overrides (see [`Settings::from_pairs`]).
 pub fn evaluate_case(
     regions: &[String],
     result_unit: Option<&str>,
     settings: &[(String, String)],
 ) -> CaseOutcome {
-    let _ = (regions, result_unit, settings);
-    CaseOutcome::NotImplemented
+    match Settings::from_pairs(settings) {
+        Ok(s) => CaseOutcome::Evaluated(evaluate_regions(regions, result_unit, &s)),
+        Err(message) => CaseOutcome::Evaluated(
+            regions
+                .iter()
+                .map(|_| RegionResult {
+                    display: None,
+                    diagnostics: vec!["E-SETTINGS".to_string()],
+                    messages: vec![format!("E-SETTINGS: {message}")],
+                })
+                .collect(),
+        ),
+    }
 }
