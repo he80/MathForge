@@ -4,4 +4,4 @@ One report per M0 spike (`S1-ink-latency.md` … `S8-cli-mcp.md`), written again
 
 | Spike | Report | Status |
 |-------|--------|--------|
-| S3 Units & dimension core | [S3-units.md](S3-units.md) | partially complete — design confirmed, WASM size threshold missed |
+| S3 Units & dimension core | [S3-units.md](S3-units.md), [Pint cross-check](S3-pint-crosscheck.md) | ✅ complete — all thresholds met |

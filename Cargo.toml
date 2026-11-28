@@ -37,6 +37,7 @@ num-bigint = "0.4"
 num-rational = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
+proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -48,3 +49,10 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# The WebAssembly engine shipped to the UI. Size budget is enforced in CI (BLUEPRINT §1.2).
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+panic = "abort"
+strip = true

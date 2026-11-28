@@ -3,59 +3,42 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
-use serde::Deserialize;
-
 use crate::Diag;
 use crate::dim::{BaseDim, Dim};
 use crate::number::{Number, pow10};
 use crate::uexpr::{UExpr, parse_unit_expr};
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DbFile {
-    #[serde(rename = "prefix")]
-    prefixes: Vec<PrefixEntry>,
-    #[serde(rename = "unit")]
-    units: Vec<UnitEntry>,
-    #[serde(rename = "variant", default)]
-    variants: Vec<VariantEntry>,
+// `units.toml` is compiled into these tables by `build.rs`, so no TOML parser ships at runtime.
+pub(crate) struct RawPrefix {
+    pub symbol: &'static str,
+    pub name: &'static str,
+    pub exp: i64,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PrefixEntry {
-    symbol: String,
-    name: String,
-    exp: i64,
+pub(crate) struct RawUnit {
+    pub symbol: &'static str,
+    pub name: &'static str,
+    pub aliases: &'static [&'static str],
+    pub base: Option<&'static str>,
+    pub def: Option<&'static str>,
+    pub factor: Option<&'static str>,
+    pub shift: Option<&'static str>,
+    pub gauge: bool,
+    pub prefixable: bool,
+    pub deprecated: bool,
+    pub kind: Option<&'static str>,
+    pub source: Option<&'static str>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UnitEntry {
-    symbol: String,
-    name: String,
-    #[serde(default)]
-    aliases: Vec<String>,
-    base: Option<String>,
-    def: Option<String>,
-    factor: Option<String>,
-    shift: Option<String>,
-    #[serde(default)]
-    gauge: bool,
-    #[serde(default)]
-    prefixable: bool,
-    #[serde(default)]
-    deprecated: bool,
-    kind: Option<String>,
-    source: Option<String>,
+pub(crate) struct RawVariant {
+    pub name: &'static str,
+    pub us: &'static str,
+    pub options: &'static [&'static str],
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VariantEntry {
-    name: String,
-    us: String,
-    options: Vec<String>,
+mod raw {
+    use super::{RawPrefix, RawUnit, RawVariant};
+    include!(concat!(env!("OUT_DIR"), "/units_data.rs"));
 }
 
 /// Affine offset of a unit.
@@ -181,7 +164,8 @@ pub struct UnitDb {
 pub fn db() -> &'static UnitDb {
     static DB: OnceLock<UnitDb> = OnceLock::new();
     DB.get_or_init(|| {
-        UnitDb::load(include_str!("units.toml")).expect("built-in unit database must load")
+        UnitDb::from_raw(raw::PREFIXES, raw::UNITS, raw::VARIANTS)
+            .expect("built-in unit database must load")
     })
 }
 
@@ -200,15 +184,18 @@ fn parse_base(s: &str) -> Option<BaseDim> {
 }
 
 impl UnitDb {
-    /// Loads a database from TOML. Definitions may only refer to units defined earlier.
-    pub fn load(src: &str) -> Result<UnitDb, String> {
-        let file: DbFile = toml::from_str(src).map_err(|e| e.to_string())?;
-        let mut prefixes: Vec<Prefix> = file
-            .prefixes
-            .into_iter()
+    /// Builds the database from the compiled tables. Definitions may only refer to units
+    /// defined earlier.
+    fn from_raw(
+        raw_prefixes: &[RawPrefix],
+        raw_units: &[RawUnit],
+        raw_variants: &[RawVariant],
+    ) -> Result<UnitDb, String> {
+        let mut prefixes: Vec<Prefix> = raw_prefixes
+            .iter()
             .map(|p| Prefix {
-                symbol: p.symbol,
-                name: p.name,
+                symbol: p.symbol.to_string(),
+                name: p.name.to_string(),
                 exp: p.exp,
             })
             .collect();
@@ -221,9 +208,9 @@ impl UnitDb {
             variants: HashMap::new(),
         };
         let ctx = UnitContext::default();
-        for u in file.units {
+        for u in raw_units {
             let err = |m: String| format!("unit `{}`: {m}", u.symbol);
-            let (mut scale, dim) = match (&u.base, &u.def) {
+            let (mut scale, dim) = match (u.base, u.def) {
                 (Some(b), None) => {
                     let b = parse_base(b).ok_or_else(|| err(format!("unknown base `{b}`")))?;
                     (Number::int(1), Dim::base(b))
@@ -237,11 +224,11 @@ impl UnitDb {
                 }
                 _ => return Err(err("needs exactly one of `base` or `def`".into())),
             };
-            if let Some(f) = &u.factor {
+            if let Some(f) = u.factor {
                 let f = Number::parse(f).ok_or_else(|| err(format!("bad factor `{f}`")))?;
                 scale = scale.times(&f);
             }
-            let shift = match (&u.shift, u.gauge) {
+            let shift = match (u.shift, u.gauge) {
                 (None, false) => Shift::None,
                 (Some(s), false) => {
                     Shift::Fixed(Number::parse(s).ok_or_else(|| err(format!("bad shift `{s}`")))?)
@@ -250,38 +237,38 @@ impl UnitDb {
                 (Some(_), true) => return Err(err("`shift` and `gauge` are exclusive".into())),
             };
             let idx = db.units.len();
-            for name in std::iter::once(&u.symbol).chain(&u.aliases) {
-                if db.index.insert(name.clone(), idx).is_some() {
+            for name in std::iter::once(&u.symbol).chain(u.aliases) {
+                if db.index.insert(name.to_string(), idx).is_some() {
                     return Err(err(format!("duplicate symbol `{name}`")));
                 }
             }
             db.units.push(UnitDef {
-                symbol: u.symbol,
-                name: u.name,
+                symbol: u.symbol.to_string(),
+                name: u.name.to_string(),
                 scale,
                 dim,
                 shift,
                 prefixable: u.prefixable,
                 deprecated: u.deprecated,
-                kind: u.kind,
-                source: u.source,
+                kind: u.kind.map(str::to_string),
+                source: u.source.map(str::to_string),
             });
         }
-        for v in file.variants {
+        for v in raw_variants {
             for o in v.options.iter().chain(std::iter::once(&v.us)) {
-                if !db.index.contains_key(o) {
+                if !db.index.contains_key(*o) {
                     return Err(format!("variant `{}` refers to unknown unit `{o}`", v.name));
                 }
             }
-            if db.index.contains_key(&v.name) {
+            if db.index.contains_key(v.name) {
                 return Err(format!("variant name `{}` is also a unit symbol", v.name));
             }
             db.variants.insert(
-                v.name.clone(),
+                v.name.to_string(),
                 Variant {
-                    name: v.name,
-                    us: v.us,
-                    options: v.options,
+                    name: v.name.to_string(),
+                    us: v.us.to_string(),
+                    options: v.options.iter().map(|o| o.to_string()).collect(),
                 },
             );
         }

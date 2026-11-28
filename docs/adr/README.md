@@ -5,3 +5,4 @@ One file per decision: `NNNN-short-title.md`, copied from [0000-template.md](000
 | ADR | Decision | Status |
 |-----|----------|--------|
 | [0001](0001-license-mit-apache.md) | License first-party code as MIT OR Apache-2.0 | accepted |
+| [0002](0002-units-engine.md) | Own units engine; exact conversions; build-time unit database | accepted |
