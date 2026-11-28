@@ -1,0 +1,904 @@
+# Math Notebook & Engineering Solver Suite — Kickoff Blueprint
+
+> Codename **Lemma** (placeholder). File extension `.lemma` (placeholder).
+> Status: Draft v0.3 — scope update: live dependencies, dual solver modes, inline plotting, offline publication exports, handwrite-to-solve, AI integration (CLI + MCP). See §0.1. Date: 2026-11-27.
+> **Licensing: free and open source.** Code is `MIT OR Apache-2.0`; docs and unit data are CC BY 4.0; handwriting model weights are released openly. No paid tiers.
+> Detailed specs: [SPEC-001 Math Document Model](specs/SPEC-001-math-document-model.md).
+> Owners are tagged per section: **[CPO]** Product · **[ARCH]** Systems Architect · **[MATH]** CAS/Units Lead · **[ML]** Handwriting Lead · **[UX]** Design Lead · **[QA]** QA & Domain Specialist.
+
+---
+
+## 0. Decisions at a Glance
+
+| # | Decision | Choice | Owner |
+|---|----------|--------|-------|
+| D1 | 3 apps vs 1 platform | **One modular app.** All modules (Ink, Math Entry, Calc, Symbolic) are included and free. Modules organize the code; they don't gate features | CPO |
+| D2 | Core language | **Rust** core, compiled to **WASM** and run inside the UI process on every platform | ARCH |
+| D3 | UI | **TypeScript** UI (React for app chrome; custom renderers for pages, ink and plots). Math *layout* is computed in the Rust core (D14) and drawn by the UI | ARCH/UX |
+| D4 | Windows shell | **Tauri 2 on WebView2** (Chromium), with native Rust services for file I/O, HWR and symbolic math | ARCH |
+| D5 | Ink latency | Chromium **Delegated Ink Trails** + `getPredictedEvents()` + desynchronized canvas; native overlay is the fallback if the M0 latency gate fails | ARCH/UX |
+| D6 | Math editor | **Build our own** structured (tree) editor. MathLive is only a reference and spike | UX/ARCH |
+| D7 | Units & numeric engine | **Build our own** in Rust: dimension type checker, exact-rational conversion factors, reactive dependency graph | MATH |
+| D8 | Symbolic CAS | Pluggable `SymbolicBackend`. **SymPy sidecar** for v1 (BSD, broad coverage). **Giac** (GPL-3) is an optional plugin, distributed separately. Symbolica is excluded (not open source) | MATH |
+| D9 | Handwriting math | `InkRecognizer` interface. v1 engine is **our own open model (ONNX) with published weights**. Commercial engines (MyScript, Mathpix) can't be bundled; at most they're optional bring-your-own-key plugins | ML |
+| D10 | File format | **Single-file ZIP container** with JSON documents, binary stroke streams, semantic math AST and cached render/results. Fully documented and versioned | ARCH |
+| D11 | Sync | Offline-first. Stable IDs and an op-log from day 1; **CRDT (Loro / Yrs / Automerge) chosen at the sync milestone**, not in the MVP critical path | ARCH |
+| D12 | MVP build order | Notebook + raw ink → **keyboard math → live units/solver → HWR conversion**. HWR needs the semantic math model as its target, so it lands after it; ML work starts in M0 | CPO |
+| D13 | License (**confirmed**) | First-party code `MIT OR Apache-2.0`. Everything free. No telemetry by default. GPL components only as optional, separately distributed plugins | CPO/ARCH |
+| D14 | Math layout location | **Rust core** (`lemma-layout`: OpenType `MATH` table + rustybuzz shaping). The UI draws positioned glyphs. Screen, PDF, DOCX fallbacks, CLI and MCP previews are identical | ARCH |
+| D15 | Export pipeline | One **Export IR** in core. Writers: **PDF** via embedded **Typst** (Apache-2.0), **DOCX** with native **OMML** equations, **LaTeX** with `siunitx`, plus Markdown/HTML. All headless and offline | ARCH |
+| D16 | Solver modes | `student` / `engineer` notebook setting. Modes change **presentation and diagnostic strictness only — never values** | MATH/UX |
+| D17 | Step-by-step engine | Own rule-based `lemma-steps` (Rust) with **verification of every step**; SymPy `integral_steps` for integrals. Unverified steps are never shown | MATH |
+| D18 | Plotting | Own sampler + scene builder in core (adaptive, discontinuity-aware, unit-aware axes). UI renders the scene with Canvas2D for interaction; exporters render the same scene as SVG/PDF | MATH/UX |
+| D19 | AI integration | **`lemma` CLI + MCP server** (`lemma mcp`) on the headless core. AI drafts, the engine computes. AI edits are reviewable, undoable transactions. No bundled model, no cloud call | ARCH/CPO |
+
+### 0.1 Scope update v0.3 — what changed and the new trade-offs
+
+| # | New requirement | Designed in | Main trade-off or risk it introduces |
+|---|-----------------|-------------|--------------------------------------|
+| R1 | Live variable dependencies (spreadsheet-like recalc in a readable document) | §2.3 *Live dependency UX* | The reactive DAG was already planned. New: per-keystroke recalc, change highlighting, an inputs panel, value scrubbing. **Trade-off:** instant feedback vs heavy work (solves, plots, symbolic) → those go async, show "stale" briefly, and are debounced |
+| R2 | Dual solver modes (Student steps / Engineer results) | §2.4 | The **step engine is a new, large component**, and a wrong step does more harm than no step. Mitigation: every step is verified, coverage is deliberately limited, and anything uncovered falls back to "steps not available". Rule: **modes never change values** |
+| R3 | Inline interactive 2D plotting | §2.5 | Building our own sampler/renderer (units, identical exports, headless CLI) is more work than a charting library. Sampling must handle asymptotes, gaps and aliasing correctly |
+| R4 | 100% offline + PDF/LaTeX/DOCX exports | §1.4, §1.5 | **Architectural change:** math layout moves from TS into the Rust core (D14) so screen and every export look identical and the CLI can render headlessly. Adds a large dependency (Typst, 0.x API → pinned and wrapped). DOCX/OMML can't express everything → per-construct image fallback |
+| R5 | Handwrite-to-solve bridge | §2.1 *Handwrite-to-solve* | Mostly UX on top of SPEC-001 (keep-ink regions are already ordinary math regions). **Risk:** a misrecognized symbol produces a confident wrong answer → confidence gating and an always-visible "interpreted as" line |
+| R6 | AI integration: CLI + MCP | §1.6 | Forces a clean headless core (a benefit). **New risks:** prompt injection through shared notebooks, and plausible-but-wrong AI-authored equations → review queue, "AI-drafted" badges, scoped access. Stays optional, so the offline promise holds |
+| — | Schedule | §3 | +4 weeks to 1.0 (≈ week 42) at the same team size, with explicit cut lines if late. M0 gains spikes S7 (export + layout) and S8 (CLI + MCP) |
+
+---
+
+## 1. Product Strategy & Architecture
+
+### 1.1 One platform, not three apps **[CPO]**
+
+The three products in the brief are not a linear ladder:
+
+- **P1 (Handwriting)** and **P2 (Keyboard)** are *two input methods* for the same document.
+- **P3 (Solver)** is a *capability layered on the math model* that both inputs produce.
+- Recognized handwriting is only useful if it lands in the same semantic math model that P2 edits and P3 computes.
+
+Three separate apps would mean three document models, three file formats and constant conversion between them. Users would also hit a wall when a student who handwrites wants to compute something.
+
+**Recommendation:** one codebase and one file format, split into feature **modules**:
+
+| Module | Contents | Brief mapping |
+|--------|----------|---------------|
+| `core` | Notebooks, pages, templates, text, raw ink capture, PDF export | Shared |
+| `ink-recognition` | Math and text HWR, ink→math conversion, ink search | P1 |
+| `math-entry` | Structured math editor, palettes, slash commands, LaTeX in/out | P2 |
+| `calc` | Live evaluation, units, dimension checking, numeric solve, plots | P3 |
+| `symbolic` | Symbolic simplify, solve, diff and integrate via the CAS backend | P3+ |
+
+**Everything is free.** Modules are a code-organization boundary, not a paywall. Each one registers its commands, panels and region types through a module registry. Modules are still useful:
+
+- An admin policy or **exam mode** can turn modules off (e.g., solver off during a test; see §4).
+- Contributors can work on one module without touching the others.
+- Builds can leave out heavy parts (e.g., a "lite" web build without the symbolic engine).
+- Cached results and typeset math are stored in the file, so any viewer, even one without the engine (a web preview, an exporter), can show a worksheet.
+
+#### Open-source model
+
+| Topic | Decision |
+|-------|----------|
+| Code license | `MIT OR Apache-2.0` (the Rust norm) for all first-party code. Permissive, so schools, universities and companies can deploy it freely and embed parts (e.g., the units engine) elsewhere. Apache-2.0 adds a patent grant |
+| Alternative considered | GPL-3.0 keeps forks open and allows linking Giac directly, but discourages embedding and institutional reuse. Revisit only if proprietary forks become a real problem |
+| Docs, unit database, examples | CC BY 4.0 |
+| HWR model weights | Open license (Apache-2.0 or CC BY). Training data must therefore allow redistributing the weights (§2.1) |
+| Telemetry | None by default. Opt-in crash reports only |
+| Governance | Public repo from M1. RFC process for format and spec changes (`docs/specs/`). CONTRIBUTING, Code of Conduct, DCO sign-off, REUSE/SPDX headers |
+| Trademark | Register the project name and publish a trademark policy, so forks can't pass themselves off as the official app |
+| Funding (no paid features) | Open-source and education grants (e.g., NLnet), GitHub Sponsors or Open Collective, university and industry sponsorship |
+| Code signing | A free open-source signing program (e.g., SignPath Foundation) for Windows binaries |
+
+### 1.2 Cross-platform tech stack **[ARCH]**
+
+#### Options considered
+
+| Option | Ink latency (Win) | Code reuse → Mac / Web / Android | Math editor effort | CAS / numerics fit | Verdict |
+|--------|-------------------|----------------------------------|--------------------|--------------------|---------|
+| **A. Rust core (WASM) + TS UI in Tauri/WebView2** | Good: Delegated Ink Trails, prediction, desync canvas. Must be proven in M0 | **Highest**: the web UI *is* the web product; core runs identically everywhere | Medium (DOM/Canvas layout) | Rust numerics are excellent; symbolic via sidecar | **Chosen** |
+| B. C++ core + Qt 6 (QML) | Very good (native tablet events) | Good for desktop and Android; Qt for WASM is heavy and immature for a product web app | High (custom QML math layout) | C++ CAS options (SymEngine, Giac) | Strong runner-up. LGPL obligations or a costly commercial license |
+| C. Rust core + native UI per OS (WinUI 3 / SwiftUI / Compose / Web) | Best (DirectInk) | **Lowest**: four UIs, four math editors | 4× | Good | Too expensive for a startup |
+| D. Flutter + Rust core (FFI) | Good | Good, but the web build is weak for text and editing | High (no mature math editing) | Good | Text and IME editing in Flutter is a known pain point |
+| E. Electron + Rust (napi) | Same as A | Same as A, with identical Chromium on macOS | Same as A | Same as A | **Fallback shell for macOS** if WebKit causes trouble |
+| F. .NET / Avalonia | Good on Windows | Avalonia WASM is limited; Android OK | High | Weak .NET CAS ecosystem | No |
+
+#### Why A
+
+1. **Determinism across platforms.** The Rust core is compiled to WASM and runs inside the WebView on desktop, web and Android. The same file computes bit-identical results everywhere. This is a selling point for engineers. To get it, use a pure-Rust `libm`, not the platform math library.
+2. **The web product comes almost free**: same UI and core, with a different host.
+3. **The native layer stays thin.** It only does what WASM cannot: file system, GPU ML inference, the symbolic sidecar, OS integration (pen buttons, file associations, licensing).
+4. **Escape hatches.** If WebView ink latency fails the M0 gate, a native ink surface (DirectComposition + `Windows.UI.Input.Inking` / Win2D) is composited over the WebView. Only the ink layer is native.
+
+#### Architecture layers
+
+```
+┌───────────────────────── UI (TypeScript) ─────────────────────────┐
+│ App chrome (React) │ Page renderer │ Math editor │ Ink renderer   │
+│ Command palette    │ Plots         │ Palettes    │ Gesture engine │
+└───────────────▲───────────────────────────────────────────────────┘
+                │  typed bindings (wasm-bindgen, generated TS types)
+┌───────────────┴─────────── lemma-core (Rust → WASM, in a Worker) ─┐
+│ doc model + op log + undo │ math tree + parsers (linear, LaTeX)   │
+│ units/dimension checker   │ evaluator + reactive dependency DAG   │
+│ numeric solvers           │ steps engine (Student mode)           │
+│ math layout (OpenType)    │ plot sampler + scene builder          │
+│ file + text formats       │ export IR → PDF / DOCX / LaTeX        │
+│ module registry           │ AI provenance + review queue          │
+└───────────────▲───────────────────────────────────────────────────┘
+                │  host service interface (async, message-based)
+┌───────────────┴──────────────── Host services (per platform) ─────┐
+│ Windows/macOS: Tauri (Rust) │ Web: browser APIs + cloud │ Android  │
+│  • filesystem, autosave, file assoc.  • HWR (ONNX Runtime: DirectML│
+│  • symbolic sidecar (SymPy)            / CoreML / NNAPI / WebGPU)  │
+│  • low-latency ink (optional)          • updates, opt-in crash rep.│
+│  • export (Typst PDF, DOCX, LaTeX)     • named-pipe IPC (CLI / MCP)│
+└───────────────────────────────────────────────────────────────────┘
+```
+
+**Headless core (new in v0.3).** The same Rust crates also build **natively**, with no UI, into the `lemma` CLI. The CLI evaluates, checks, exports and serves MCP. The desktop app and the CLI share one engine, so a result computed by an AI client or in CI is bit-identical to what the user sees (SPEC-001 property P4).
+
+```
+ AI clients (Claude Desktop / Claude Code / IDEs / local-LLM apps)
+          │ MCP (stdio, or 127.0.0.1 + token)
+          ▼
+ ┌──────── lemma CLI (native, headless) ───────┐  attach   ┌──── Desktop app ────┐
+ │ lemma check | eval | set | sweep | export    │◄─────────►│ named pipe endpoint │
+ │ lemma mcp   (MCP server)                     │  live     │ review queue (UI)   │
+ │ core crates: tree, units, eval, layout,      │  edits    └─────────────────────┘
+ │ plot, steps, export, format                  │
+ └──────────────────────────────────────────────┘
+          │ headless mode: reads/writes .lemma files directly (atomic save)
+```
+
+**Threading.** Core runs in a Web Worker so long computations never block typing or ink. The UI holds a read-only projection of document state and sends ops. The worker can cancel computations.
+
+**Windows specifics.**
+- x64 **and ARM64** builds from day 1. Snapdragon X and Surface Pro 11 pen devices are a key student segment.
+- MSIX + Store distribution, winget, and a signed EXE/MSI for schools and enterprise.
+- Code signing through a free open-source signing program (also limits antivirus false positives on the sidecar).
+- WebView2 Evergreen runtime (preinstalled on Windows 11), with a bootstrapper for Windows 10.
+
+#### Recommended stack
+
+| Concern | Choice | License |
+|---------|--------|---------|
+| Core language | Rust (stable), `wasm32-unknown-unknown` + native | — |
+| Bindings | `wasm-bindgen`, `tsify` (TS types from Rust); `uniffi` for any future native Android/Swift needs | MIT/Apache |
+| Shell | Tauri 2 | MIT/Apache |
+| UI | TypeScript, React (chrome), custom DOM + Canvas2D/WebGPU renderers | MIT |
+| Math fonts | STIX Two Math (OFL), Latin Modern Math (GUST) — both have an OpenType `MATH` table | Free |
+| Linear algebra | `faer` | MIT |
+| Bignum / rationals | `dashu` or `num-rational` (avoid GPL/LGPL GMP in WASM) | MIT/Apache |
+| ODE (v1.x) | Own RK45 / BDF in Rust, or SUNDIALS natively | BSD-3 |
+| Symbolic | SymPy in a bundled CPython sidecar (desktop); Pyodide in a Worker (web) | BSD-3 / MPL-2 |
+| ML inference | ONNX Runtime | MIT |
+| Math accessibility | MathCAT (math → speech/braille, Rust) | MIT |
+| Stroke outlines | perfect-freehand algorithm (port to TS or Rust) | MIT |
+| CRDT (later) | Loro / Yrs / Automerge — decided at the sync milestone | MIT |
+| Math layout & shaping | Own `lemma-layout` on `rustybuzz` + `ttf-parser` (OpenType `MATH`) | MIT/Apache |
+| PDF | `typst` compiler embedded as a library (+ `svg2pdf` for plot/ink scenes) | Apache-2.0 / MIT-Apache |
+| DOCX | Own OOXML writer (WordprocessingML + OMML), zip via `zip` crate | MIT |
+| Export validation (CI) | `tectonic` (compiles exported LaTeX), Open XML SDK validator (DOCX), LibreOffice headless (render check), veraPDF (PDF/A) | MIT / MIT / MPL / GPL (CI only, not shipped) |
+| CLI | `clap` | MIT/Apache |
+| MCP server | Official MCP Rust SDK (`rmcp`), stdio + local streamable HTTP | MIT/Apache (verify at pin time) |
+
+### 1.3 File format: `.lemma` **[ARCH]**
+
+Requirements: open and documented, single file (so OneDrive, Dropbox and email work), offline-first, diff-friendly internals, readable without our engine, forward-compatible.
+
+**Container:** ZIP (like OOXML or EPUB). Text parts are stored deflated and binary stroke streams are stored as-is.
+
+```
+notebook.lemma
+├── mimetype                      "application/vnd.lemma+zip" (first, uncompressed)
+├── manifest.json                 format version, app version, page order, module requirements
+├── pages/
+│   ├── 01J9…Z.json               page: template, size, regions (flow + absolute), ink refs
+│   └── …
+├── ink/
+│   └── 01J9…Z.strokes            binary stroke stream per page (see below)
+├── math/
+│   └── defs.json                 optional shared definitions / imported modules
+├── cache/                        safe to delete; rebuilt on open
+│   ├── results.json              last computed values + engine version + input hashes
+│   ├── render/…svg               typeset snapshots for viewers without the engine
+│   └── hwr.json                  recognition candidates (n-best) per ink group
+├── assets/                       images, imported PDFs, attachments (content-addressed by SHA-256)
+├── thumbnails/
+└── oplog/                        (optional, later) op log for sync/merge
+```
+
+**Region JSON** (a math region has a semantic AST plus presentation hints):
+
+```json
+{
+  "id": "01J9R5…",
+  "kind": "math",
+  "anchor": { "type": "flow", "after": "01J9R4…" },
+  "tree": ["F", {"k": "sub", "lit": true, "s": ["net"]}, "≔m·a"],
+  "cache": { "ast": ["Define", "F_net", ["Multiply", "m", "a"]], "latex": "F_{\\mathrm{net}} \\coloneqq m \\cdot a" },
+  "display": { "resultUnit": "kN", "format": { "notation": "engineering", "sigFigs": 4 } },
+  "origin": { "type": "ink", "strokeGroup": "01J9R2…", "confidence": 0.94 }
+}
+```
+
+- **Source of truth is the editor tree** (`tree`): the structure the user typed or wrote, which can include incomplete input. Recognized ink, typed math and pasted LaTeX all produce this tree. The semantic AST (MathJSON-style, extended with `Quantity`, `Unit`, `Define`, `Evaluate`, `SolveBlock`, …) is derived from the tree by a versioned, deterministic parser and cached. See [SPEC-001 §4](specs/SPEC-001-math-document-model.md) for why.
+- **Units:** stored as canonical unit expressions (`["Divide","m",["Power","s",2]]`), never as pre-converted numbers. The file records what the user wrote.
+- **Stroke stream (binary):** header (version, units = 1/100 mm, tool table). Each stroke: ULID, tool/brush index, color, base width, flags (highlighter, eraser), then points as **delta-encoded zig-zag varints**: `dx, dy, pressure(u12), tiltX(i8), tiltY(i8), dt(ms)`. About 5–8 bytes per point, so a dense page of 20k points is roughly 150 KB. Raw points are kept; smoothing happens at render time, so recognition and future renderers get the original signal. Export to **InkML** for interoperability.
+- **Versioning:** `formatVersion` follows semver. Unknown fields and parts must be preserved on save (round-trip safety). Migrations are pure Rust functions with tests. A JSON Schema is published in the repo.
+- **Safety:** atomic save (write temp → fsync → rename), plus a rolling autosave journal and crash recovery. ZIP writes are capped and verified on re-open in debug builds.
+
+**Interop.**
+- **Export:** see §1.4.
+- **Text form:** `.lemma.md` (§1.6) for git diffs and AI clients.
+- **Import:** PDF (for annotation), images, LaTeX paste, MathML, Word equations, `.lemma.md`. Later: Mathcad Prime `.mcdx` (zipped XML) and SMath `.sm` (XML), best effort.
+- **New region kind:** `plot` (§2.5). New settings: `mode`, `secondaryUnitSystem` (§2.4). New provenance: `origin.type: "ai"` (§1.6). Details in SPEC-001 Draft 0.3.
+
+### 1.4 Export pipeline (PDF, LaTeX, DOCX) **[ARCH]**
+
+All exports are produced by the **core**, not the UI. That makes them headless (CLI, MCP, CI), offline and deterministic.
+
+```
+notebook ─► Export IR (core)                          ┌─► PDF     (Typst, embedded; PDF/A-2b option)
+            blocks: heading · text · math · result ·  ├─► DOCX    (WordprocessingML + native OMML equations)
+            steps · plot · table · ink · image ·      ├─► LaTeX   (.tex + figures/, amsmath + siunitx)
+            page-break; each math block carries its   └─► MD / HTML / SVG / PNG
+            tree, laid-out glyph runs and value+unit
+```
+
+| Element | PDF | DOCX | LaTeX |
+|---------|-----|------|-------|
+| Typed math | Our layout as vector glyphs (identical to screen) | **Native OMML**, editable in Word | `amsmath` source from the tree |
+| Quantities & units | As on screen | OMML with upright unit runs | `\qty{12.5}{\kilo\newton}` (`siunitx`) |
+| Results (`=` value, `≈`) | As on screen | OMML | `\qty{…}{…}`, `\approx` |
+| Student steps / calc-report substitution lines | Derivation block | OMML equation array | `align*` |
+| Plots | Vector (scene → SVG → PDF) | SVG + PNG fallback | Vector PDF figure + `\includegraphics` |
+| Ink | Vector paths | SVG + PNG fallback | Vector PDF figure |
+| Flow pages | Paginated by Typst (headers, footers, page numbers, TOC) | Native paragraphs and styles | `\section` / paragraphs |
+| Canvas pages | **Page-faithful** absolute placement | Regions in reading order + ink as figures (Word absolute positioning is too fragile) | Same as DOCX |
+| Anything a format can't express | — | Image with LaTeX alt text, logged in an export report | Image fallback, logged |
+
+**Export profiles:**
+- **As shown**: what's on screen.
+- **Calc report**: inputs table first, substitution lines on, diagnostics appendix, "checked by" block.
+- **Student**: steps expanded.
+- **Clean**: results only.
+
+Every profile can include or exclude ink, disabled regions and AI-drafted regions that haven't been accepted.
+
+**Quality gates (CI):**
+- Golden-file tests. Output is byte-deterministic, with timestamps fixed from the notebook's revision.
+- Every exported `.tex` must compile with `tectonic`, with no edits.
+- Every `.docx` must pass the Open XML SDK validator and render in LibreOffice headless; the render is compared against PDF output for missing elements.
+- PDF/A output is checked with veraPDF.
+
+**Trade-offs:**
+
+| Choice | Why | Cost |
+|--------|-----|------|
+| Typst embedded for PDF | Headless, offline, excellent pagination/typography, Rust-native, Apache-2.0 | Large dependency, 0.x API churn → pinned, behind a `PdfBackend` trait |
+| *Rejected:* WebView2 `PrintToPdf` | WYSIWYG and cheap | Not headless (breaks CLI/MCP/CI), platform-specific |
+| Native OMML in DOCX | Users can edit equations in Word, which is what reviewers and teachers expect | Lossy for some constructs → logged image fallback |
+| Math layout in Rust (D14) | One layout for screen, export and AI previews | Re-scopes S2; adds ~0.5–1 MB WASM for shaping (fonts were shipped anyway) |
+
+### 1.5 Offline guarantee **[ARCH] [QA]**
+
+- **No feature needs a network.** Everything ships locally: core, SymPy sidecar, HWR model, fonts, unit DB, templates, help docs, exporters.
+- **The only network paths are:**
+  - update check (asked once at first run, default off for school/admin installs);
+  - opt-in crash reports;
+  - optional plugins (cloud HWR). AI clients are separate programs that connect to us locally.
+- **An "Offline mode" switch** hard-disables all of the above. Admin policy can lock it on.
+- **CI air-gap job:** the full test suite and the export corpus run on a VM with outbound traffic blocked and logged. **Any outbound connection attempt fails the build.**
+- **Portable:**
+  - `.lemma` is one self-contained file (assets embedded).
+  - Exports embed their fonts.
+  - A **portable app mode** (`portable.flag` next to the exe) keeps settings beside the app, so it can run from a USB stick in exam halls and labs.
+
+### 1.6 AI integration: CLI & MCP **[ARCH] [CPO]**
+
+**Principle: AI drafts, the engine computes.**
+- Every number shown to the user, or returned to an AI, comes from the engine.
+- AI-authored content is marked until a human accepts it.
+- AI is **optional and external**. We ship no model and make no cloud calls, so the offline promise holds.
+
+#### `lemma` CLI (native, headless; same crates as the app)
+
+| Command | Purpose |
+|---------|---------|
+| `lemma check sheet.lemma` | Parse + dimension-check + evaluate. Non-zero exit on errors → **CI for calc packages** |
+| `lemma eval sheet.lemma [--json]` | Print every result (value, unit, diagnostics) |
+| `lemma set sheet.lemma L="3.0 m" [--eval] [-o out.lemma]` | What-if: override inputs without opening the app |
+| `lemma sweep sheet.lemma --param L=2m..4m:0.5m --out δ_max --csv` | Parameter studies |
+| `lemma export sheet.lemma --to pdf\|docx\|tex\|md\|html [--profile calc-report]` | Headless export (§1.4) |
+| `lemma calc "12 psi to kPa"` / `lemma repl` | Quick unit-aware calculator |
+| `lemma convert notes.lemma.md -o notes.lemma` (and back) | Text form ↔ notebook |
+| `lemma diff a.lemma b.lemma` | **Semantic diff**: changed definitions, changed results |
+| `lemma mcp [--read-only] [--root <dir>…] [--attach]` | Start the MCP server |
+
+#### MCP server (`lemma mcp`)
+
+Transport is stdio by default. Optionally it serves local streamable HTTP on `127.0.0.1` with a random token. There are two modes:
+- **Headless:** works on files under the allowed roots, with atomic saves.
+- **Attached:** if the desktop app is running, connects through a per-user named pipe. Edits appear live in the open document, and the user watches them happen.
+
+| Tool | Does | Writes? |
+|------|------|---------|
+| `notebook_list` / `notebook_read` | List notebooks; read one as `.lemma.md` text **plus** structured results and diagnostics | No |
+| `evaluate` | Evaluate an expression **in the scope of a position** in a notebook, or standalone. Returns value, unit, exactness, diagnostics | No |
+| `check_units` / `convert_units` | Dimension-check an expression; convert a quantity | No |
+| `solve` | Solve equations with units (same engine as solve blocks) | No |
+| `explain_steps` | Student-mode steps for a region or expression (verified steps only) | No |
+| `render` | PNG/SVG of a region, plot or page (for vision-capable clients) | No |
+| `region_insert` / `region_update` / `region_delete` | Edit math/text in linear syntax | **Yes** |
+| `set_variable` | Change an input; returns every dependent result that changed | **Yes** |
+| `plot_create` | Add a plot of given functions/ranges | **Yes** |
+| `recognize_ink` | Run HWR on a stroke group; returns candidates | No |
+| `export` | Export to PDF/DOCX/LaTeX into an allowed folder | **Yes** (file) |
+
+- **Resources:** `lemma://notebook/{id}`, `…/page/{n}`, `lemma://units` (unit DB), `lemma://functions` (built-ins).
+- **Prompts:** "Check this calc package", "Convert handwritten page to a calc sheet", "Build a parameter study".
+
+#### Text form `.lemma.md` (LLM-friendly, git-friendly)
+
+Flow pages round-trip losslessly. Canvas pages carry positions as attributes; ink is referenced, not inlined. The linear syntax becomes SPEC-008.
+
+````markdown
+---
+lemma: 0.3
+units: SI-mm
+mode: engineer
+---
+# Cantilever, end load
+
+L := 2.5 m
+P := 10 kN
+E := 200 GPa
+I := 8.33e6 mm^4
+
+w(x) := P*x^2*(3*L - x)/(6*E*I)
+δ_max := w(L) = ? mm
+
+```plot
+y: w(x) [mm]
+x: 0 .. L [m]
+```
+````
+
+#### Safety
+
+- **Every AI write is a transaction** with actor `ai:<client>`. Affected regions get `origin: {type: "ai", accepted: false}` and an **"AI-drafted" badge**.
+- **Review queue** in the app: accept or reject per change, with a diff. Unaccepted regions are excluded from the "Calc report" export by default.
+- **Scoped access:** only the allowed roots or the open documents. There is a `--read-only` mode. No shell, network or arbitrary-file tools.
+- **Prompt injection:** notebook text is returned in clearly delimited data fields, never as instructions. Destructive tools (delete page, overwrite an export) require `confirm: true` and, when attached, an in-app prompt. Shared or downloaded notebooks open MCP access **read-only** until the user trusts them.
+- The model never needs to do arithmetic: `evaluate` and `set_variable` return structured, unit-carrying results.
+
+**Not in MVP:** an in-app chat panel. Post-1.0 it can use a bring-your-own endpoint (a local OpenAI-compatible server such as Ollama, or an API key), off by default.
+
+---
+
+## 2. Technical Deep-Dives
+
+### 2.1 Handwriting & Math OCR (P1) **[ML] [UX]**
+
+#### Page model
+
+- Templates are **procedural, not images**: `{type: grid, spacing: 5mm, color, majorEvery: 5}`, lined (college / wide / engineering pad with a 5×5 back grid), dot, blank, isometric, Cornell. Custom PDF or image backgrounds are allowed.
+- Page sizes: A4, Letter, engineering pad, or **infinite canvas** mode.
+- Ink sits on a page-coordinate layer. Typed regions on ink pages use absolute anchors. Flow pages, for keyboard work, can carry ink anchored to blocks.
+
+#### Ink capture pipeline (Windows, WebView2)
+
+1. **Input:** Pointer Events with `pointerType === "pen"`. Use `getCoalescedEvents()` for full digitizer rate (often 133–240 Hz) and read `pressure`, `tiltX/Y`, `twist`, and button and eraser state.
+2. **Low latency:**
+   - `navigator.ink.requestPresenter()` (Delegated Ink Trails, Chromium/Windows): the OS compositor draws the newest segment ahead of our frame.
+   - `getPredictedEvents()` for 1-frame prediction; predicted points are drawn and then replaced.
+   - Canvas `{desynchronized: true}` for the live stroke layer, and an OffscreenCanvas worker for committed strokes.
+3. **Latency budget:** app-attributable latency ≤ 1 frame (16.7 ms at 60 Hz). Measured end-to-end with a 240 fps camera harness on the reference devices (Surface Pro, Wacom One, a Snapdragon X tablet).
+4. **Palm rejection:** while a pen is in range or hovering, touch is ignored on the canvas. Optional "pen-only drawing" mode, where touch only pans and zooms.
+5. **Smoothing (render only):**
+   - One-Euro filter for jitter at low speed.
+   - Centripetal Catmull-Rom interpolation.
+   - Pressure → width with a per-pen calibration curve.
+   - Outline polygon generated perfect-freehand style, with tapered ends.
+6. **Tools:** pen, highlighter, stroke eraser, pixel eraser (splits strokes), lasso (move, scale, recolor, convert), shape assist (hold at the end of a stroke → snap to line, arrow, circle or rectangle; essential for free-body diagrams and axes), ruler, and a pen barrel button mapped to the eraser.
+
+#### Recognition architecture
+
+```
+strokes ─► stroke grouping (spatial-temporal clustering into lines/zones)
+        ─► zone classifier: text | math | drawing        (small CNN/Transformer)
+        ─► recognizer:  text → OS engine or ours;  math → math HWR
+        ─► n-best structured output + stroke↔symbol alignment
+        ─► semantic parse → AST candidates
+        ─► context rescoring (document variables, units, previous lines)
+        ─► UI: ghost preview → accept / correct
+```
+
+**Math HWR options:**
+
+| Option | Offline | Math quality | Platforms | Cost / licensing | Role |
+|--------|---------|--------------|-----------|------------------|------|
+| MyScript iink SDK | Yes | Excellent, mature | Win, Mac, Android, iOS (web is cloud) | Commercial, proprietary | **Not bundled** (can't be redistributed in an open-source app). Used only as a quality benchmark |
+| Mathpix API (strokes) | No | Excellent | Any (HTTP) | Paid per request | Optional plugin, off by default; users bring their own API key |
+| Windows Math Input Control (legacy) | Yes | Fair | Windows only | Free | Not a foundation (legacy, not portable) |
+| OS text recognizers (Windows `InkRecognizer`, Android ML Kit Digital Ink) | Yes | Text only | Per OS | Free | **Use for handwritten prose** where available |
+| **In-house open model (ONNX)** | Yes | Target: competitive on our domain | Everywhere ONNX Runtime runs, including WebGPU/WASM | Training compute + openly licensed data | **The v1 engine.** Weights published openly |
+
+**In-house model plan:**
+
+- **Architecture:** online HMER. A Transformer encoder over resampled point features (`x, y, Δx, Δy, pen-up, time`) feeds an autoregressive decoder that emits a **structure-aware token sequence** (LaTeX subset → AST). Add an auxiliary **alignment head** that maps output symbols to stroke indices; the per-symbol correction UI needs this. Baseline alternative: rasterize the strokes and use an offline image encoder (CoMER/BTTR family), then ensemble.
+- **Data:** CROHME, Google MathWriting, plus synthetic data (LaTeX corpora of engineering formulas rendered by stitching per-symbol strokes from donor writers, with augmentation).
+  - **Licensing gate:** the weights will be published, so every training dataset's license must allow that. Several academic HME datasets are research-only or non-commercial; check each one, CROHME and MathWriting included. Restricted datasets may be used for **benchmarking only**.
+  - **Community data drive:** an in-app, opt-in "donate your handwriting" flow (CC0 or CC BY) and a contributor writing app. Openly licensed donor strokes also feed the synthetic generator.
+- **Domain vocabulary:** engineering units (kN, MPa, °C, Ω, μ), subscripted names (`F_net`, `σ_y`), Greek, vectors, matrices, integrals and derivatives.
+- **Deployment:** int8-quantized, ≤ 30 MB, p95 ≤ 150 ms per expression on a mid-range laptop CPU. ONNX Runtime with DirectML on Windows, CoreML on Mac, NNAPI on Android, WebGPU or WASM-SIMD on web.
+- **Metrics:** expression recognition rate (ExpRate), ExpRate with ≤ 1 error, symbol error rate, and *time-to-correct* (a UX metric — what users actually feel).
+
+**Context-aware rescoring (our differentiator).** The recognizer's n-best list is rescored against the document's scope:
+
+- if `σ_y` is defined above, prefer `σ_y` over `o_y`;
+- after a number, prefer unit tokens (`5 m`, not `5m` as an identifier);
+- prefer dimensionally consistent readings.
+
+This fixes the classic confusions: `x/×`, `1/l/|`, `0/O`, `5/S`, `z/2`, `t/+`, `u/μ`, `v/ν`.
+
+**Conversion UX:**
+
+- **Live mode:** a ghost typeset preview fades in under the handwriting. Tap to accept.
+- **Keep-ink mode (default for students):** handwriting stays visible and the recognized semantic AST is attached invisibly. Handwritten equations can then be **computed in place**: write `= ` and the result appears in a handwriting-styled font.
+- **Replace mode:** ink becomes a typeset math region (original strokes are kept in history).
+- **Correction:** tap a symbol to see its alternatives (n-best per symbol) or re-write over it. Scratch-out deletes. A caret gesture inserts.
+- **Search:** recognized text and math are indexed, so handwritten notes become searchable.
+
+#### Handwrite-to-solve bridge (P1 → P3) — new in v0.3
+
+There's no new data model: a recognized ink group *is* a math region (`origin.type: "ink"`, `presentation: "ink"`, SPEC-001 §2.5). It joins the dependency graph like typed math. The bridge is UX plus safety gating:
+
+1. **Write definitions** (`F = 12.5 kN`, `A = 250 mm²`). As soon as a group parses, it is live. `=` after an undefined name becomes `≔`, as with typing.
+2. **Write `σ = F/A =`.** The result appears to the right in a handwriting-styled font, with units, and **updates live** when any input changes, whether typed or handwritten.
+3. **Solve:** lasso several handwritten equations → **"Solve for…"** → pick unknowns. This creates a solve block whose constraints are those ink regions.
+4. **"Convert to digital"** at any time → editable typed math. Region IDs and definitions are kept, so dependents stay bound and undo works.
+
+**Safety:**
+- An **"interpreted as"** typeset line sits under each live ink region (toggle; always shown in Student mode and on hover).
+- **Confidence gating:** a region is *not evaluated* until confirmed (one tap) if either:
+  - any symbol's calibrated confidence is < τ (initial τ = 0.85, tuned on the S5 benchmark); or
+  - the top-2 recognition candidates would give different results.
+- Units in ink are rescored against the unit DB; ambiguous `m` gets the same chip as typing.
+
+**Latency target:** pen-up → recognized → evaluated → shown in ≤ 1 s p95.
+
+### 2.2 Frictionless Keyboard Math Entry (P2) **[UX] [ARCH]**
+
+**Principle:** *type linear, see 2D instantly, never fight the cursor.* The editor is a structured tree editor (like Mathcad Prime or MathType). It is not a LaTeX textbox and not a free-text parser.
+
+#### Editor model
+
+- The tree is made of rows (`Row` = sequence of atoms) and templates (`Frac(num,den)`, `Sup`, `Sub`, `Sqrt(index?, radicand)`, `Matrix(r×c)`, `BigOp(sum|int|prod, lower, upper, body)`, `Fenced`, `Quantity(number, unit)`).
+- **Caret = (row path, index).** Every op is invertible (needed for undo and sync). The editor model lives in core (Rust) and is exposed to the UI through ops, so HWR, paste and typing all mutate the same tree.
+- **Layout** is TeX-style, computed in the Rust core (`lemma-layout`, D14) from OpenType `MATH` constants (STIX Two). The UI draws the resulting glyph runs, and the exporters, CLI and MCP previews use the same output.
+
+#### Input rules (the "feels like typing text" set)
+
+| Typed | Result | Notes |
+|-------|--------|-------|
+| `a+b/` | `a + b/□` | Fraction captures the **previous operand** only |
+| `(a+b)/` | `(a+b)/□` → parens dropped | Fenced group becomes the numerator |
+| `^` / `_` | Superscript / subscript slot | `→` or `Space` exits |
+| `x_net` | `x_net` (literal subscript = part of the name) | Distinct from an **index** `x[2` → `x₂` element access (Mathcad's literal-vs-index split, made visible) |
+| `sqrt`, `root3` | √□, ∛□ | Auto-converts at a word boundary |
+| `alpha`, `Delta`, `mu` | α, Δ, μ | **Backspace immediately after** reverts to the text |
+| `\alpha`, `\frac` | LaTeX commands accepted | For LaTeX users |
+| `Ctrl+G` then a letter | Greek of that letter (`a`→α, `D`→Δ) | Mathcad muscle memory |
+| `<=` `>=` `!=` `+-` `->` `~=` `inf` | ≤ ≥ ≠ ± → ≈ ∞ | |
+| `*` | `·` (configurable: ·, ×, or implicit) | |
+| `int`, `sum`, `lim`, `d/dx` | Templates with Tab-navigable slots | |
+| `[[1,2],[3,4]]` or `Ctrl+M` → `3x3` | Matrix | Tab/Shift+Tab between cells; `Ctrl+Enter` adds a row, `Ctrl+Shift+Enter` adds a column |
+| `5 kN` / `5'kN` | Quantity with unit token | See the unit rules below |
+| `:=` or `:` | Definition | `=` evaluates; `->` evaluates symbolically |
+| `Tab` | Next empty placeholder | |
+| `Ctrl+K` | **Command palette**: fuzzy search over every symbol, template, unit and command by name ("nabla", "partial", "approx", "newton meter") | |
+| `/` at the start of a block | **Slash commands**: `/matrix 3x3`, `/plot`, `/table`, `/solve`, `/units`, `/text`, `/page grid` | |
+
+#### Text vs math
+
+- Notebooks contain **blocks** (math, text, plot, table, image, ink).
+- In an empty block, typing defaults to **math**. Typing a word followed by a space (`The `) converts the block to text, as Mathcad does.
+- `Ctrl+T` / `Ctrl+E` toggle explicitly. Inside text, `$…$` creates inline math.
+
+#### Identifiers and implicit multiplication
+
+- Identifiers are **multi-letter** (`Re`, `Nu`, `F_net`); engineers need this.
+- `xy` is the identifier `xy` unless `xy` is undefined while `x` and `y` are both defined. In that case a dotted underline offers "x·y?" and one keystroke accepts.
+- `2x` means `2·x`. Function application requires known function names or parentheses (`sin x`, `f(x)`).
+- Typography follows ISO 80000-2: variables italic, units upright, constants (e, i, π) upright.
+
+#### Units in the editor
+
+- After a number, `Space` or `'` enters **unit context**: autocomplete lists units, and when the expected dimension is known (a placeholder `F = ? ` in a force context) it is filtered by that dimension.
+- Units render upright and in a distinct color, so they are visibly not variables.
+- Ambiguity: if a variable `m` is defined and the user types `2 m`, a chip asks "meter or variable m?" The choice is remembered per document.
+
+**Discoverability.** A collapsible **symbol palette** (Greek, operators, relations, calculus, matrices, units by dimension) shows the keyboard shortcut on hover, so mouse users learn to type. An optional on-screen keypad serves touch devices.
+
+**Clipboard.** Copy as LaTeX, MathML, Unicode plain text (`F = m·a`) or image. Paste parses LaTeX, MathML, AsciiMath and Word equations.
+
+**Accessibility.**
+- Every region exposes speech via MathCAT ("F sub net equals m times a").
+- The editor is fully keyboard-navigable, including region-to-region.
+- High-contrast themes, and a WCAG 2.1 AA target for app chrome.
+
+### 2.3 Unit-Aware Solver Engine (P3) **[MATH]**
+
+#### Value model
+
+```rust
+enum Number  { Exact(BigRational), Float(f64), Complex(Complex<f64>) }   // promote exact→float on transcendental ops
+struct Dim   { exps: [Rational8; 9] }   // L, M, T, I, Θ, N, J  + angle (quasi), + count/info (extensible)
+struct Quantity { value: Number, dim: Dim }   // value stored in coherent SI
+struct Unit  { scale: BigRational, offset: Option<BigRational>, dim: Dim, symbol, kind: Absolute|Delta }
+enum Value   { Quantity, Bool, String, Matrix<Quantity per element>, Function, Range, Error }
+```
+
+- **Conversion factors are exact rationals** wherever the definition is exact (`in = 254/10000 m`, `lbf = 0.45359237 kg × 9.80665 m/s²`). Compound conversions compose exactly, and only the final result is rounded to f64. This removes a whole class of accumulated conversion error.
+- **Rational exponents** (`√(m²) = m`, `Hz^½` in noise-density units).
+- **Matrices carry a dimension per element.** Heterogeneous unit matrices occur in engineering (state vectors, stiffness matrices with mixed DOFs).
+
+#### Unit database
+
+- Data-driven (`units.toml`), generated from **NIST SP 811 Appendix B** and **ISO 80000**, and cross-checked against QUDT and Pint definitions.
+- Includes SI prefixes, SI, US customary and Imperial units, CGS, and named derived units.
+- Explicit variants where real-world confusion exists:
+  - BTU (IT vs thermochemical), calorie (IT / th / food kcal), horsepower (mechanical / metric / electric)
+  - ton (short / long / metric, plus ton of refrigeration), gallon (US / Imperial)
+  - US survey foot (flagged deprecated since 2023)
+  - psi vs psia/psig, kgf, slug, poundal
+- Physical constants from **CODATA 2022**, with uncertainty stored.
+- User-defined units: `furlong := 201.168 m`.
+
+#### Hard semantic cases (decided up front)
+
+| Case | Rule |
+|------|------|
+| Temperature °C / °F | Absolute vs **Δ** units. abs − abs = Δ; abs + Δ = abs; abs + abs → error; inside compound units (`J/(kg·°C)`) treated as Δ. `20 °C` converts to `293.15 K`; `Δ20 °C` converts to `20 K` |
+| Gauge pressure | `psig`/`barg` are absolute-offset units against a configurable atmospheric reference (default 101.325 kPa), with a warning badge |
+| Angles | Radian is dimensionless in SI but tracked as a **quasi-dimension**. `sin(5 m)` → error; `sin(30)` with no unit → warn "radians assumed"; `deg` is a unit; `rpm` vs `rad/s` converts correctly |
+| Torque vs energy | Both are N·m = J. Display defaults to N·m when derived from force × length; user override allowed |
+| Hz vs rad/s vs Bq | Not auto-substituted for each other; display follows provenance |
+| Transcendental args | `exp`, `ln`, `sin`, etc. require dimensionless arguments → error otherwise. `ln(p/p0)` is fine |
+| Non-integer powers | `x^0.5` allowed if the resulting exponents are rational with small denominators; otherwise error |
+| Logarithmic units (dB, Np) | Out of MVP scope |
+
+#### Dimension checking as a static type system
+
+Before any numbers exist, a **type-check pass** infers dimensions over the AST:
+
+- Dimensions propagate through operators and through user functions (polymorphic: `f(x) := x²` is generic over dimensions).
+- For solve blocks, unknowns get dimensions by **unification** against the equations. In `F = m·a` with F in N and m in kg, `a` is inferred as m/s².
+- Errors appear **as you type** with a precise message: "Cannot add `kg·m/s²` (force) to `m/s` (velocity) in `E := m·v² + v`."
+- Students get immediate feedback on dimensional mistakes. Engineers get a safety net.
+
+#### Evaluation semantics & live recalculation
+
+- **Order:** worksheet reading order, as in Mathcad (flow order; on free canvases, top-to-bottom then left-to-right with a y-tolerance band). Redefinition is allowed. Each definition is a versioned SSA node (`x#1`, `x#2`), so the graph is acyclic by construction.
+- **Global definitions** (`≡`) are available for constants used above their definition.
+- **Reactive DAG:**
+  - nodes = regions;
+  - edges = symbol uses resolved to the nearest preceding SSA definition;
+  - on edit, the region is reparsed, its edges diffed, dirty descendants marked and recomputed in topological order;
+  - results are memoized by input hash.
+- Each region shows a status: ✓ fresh, ⟳ computing, ⚠ warning, ✕ error, ◌ stale (waiting on a slow upstream).
+- **Budget:** a 500-region worksheet recomputes incrementally in < 50 ms for typical numeric edits.
+- Anything slower than 100 ms (symbolic, large solves) runs async and can be cancelled. It never blocks typing.
+
+#### Live dependency UX (R1) — "a spreadsheet that reads like a calc document"
+
+- **Recalc on every edit** that leaves the tree parseable. While a value is mid-typing (`3.`), dependents keep their last good values, greyed.
+- **Scheduling:**
+  - `instant`-class work recomputes inside the frame budget;
+  - `heavy`/`external` work is debounced 150 ms after the last keystroke and is cancellable;
+  - plots render a fast preview first, then refine.
+- **Visible change:** results that changed flash briefly (respects reduced-motion). A "7 values changed" pill jumps through them.
+- **Inputs panel:** lists every top-level definition with a literal value (`L := 2.5 m`) as an editable field. **Alt+drag or Ctrl+wheel on any number scrubs it** with live updates, and an optional slider has a min/max. This is the what-if workflow engineers use spreadsheets for.
+- **Dependency highlighting:** select a definition to highlight its uses (downstream) and its inputs (upstream), with margin arrows. **"Why this value?"** shows the chain of definitions that produced a result.
+- If an input's unit changes (2.5 m → 98 in), dependents keep their chosen display units.
+- **Budget:** a top-of-sheet input change → all dependents recomputed and repainted in **≤ 100 ms p95** on a 500-region sheet. Plot previews within the same 100 ms; full refinement ≤ 500 ms.
+
+#### Numeric solvers (owned in Rust)
+
+| Problem | Method |
+|---------|--------|
+| Scalar root | Brent (bracketed), falling back to safeguarded Newton from a guess |
+| Polynomial roots | Companion-matrix eigenvalues (faer) + Newton polish |
+| Linear systems | LU with partial pivoting, QR for least squares; report the condition-number estimate |
+| Nonlinear systems (solve blocks) | Newton with line search → **Levenberg–Marquardt** fallback. Analytic Jacobian via symbolic diff when available, else forward-mode AD on the AST |
+| Definite integrals | Adaptive Gauss–Kronrod (G7K15); tanh-sinh for endpoint singularities |
+| Derivatives (numeric) | Forward-mode AD (exact to rounding), not finite differences |
+| ODEs (v1.x) | Dormand–Prince RK45; BDF for stiff systems |
+| Optimization (v1.x) | minimize/maximize with constraints (SLSQP-style) |
+
+**Unit-aware conditioning.** Before solving, unknowns are **nondimensionalized** by the scale of their guess or units. A system mixing MPa and mm would otherwise be badly scaled in SI; this is a real accuracy win that a units-unaware solver cannot make.
+
+#### Symbolic path
+
+- `SymbolicBackend` trait: `simplify`, `expand`, `factor`, `solve`, `diff`, `integrate`, `limit`, `series`, `substitute`.
+- **Units are stripped before symbolic manipulation.** The expression is dimension-checked by the type system first, converted to coherent SI, manipulated unit-free, and the result's dimension is re-attached from type inference. This avoids the classic "units as symbols" mess, where `m` the meter collides with `m` the mass.
+- **v1 backend: SymPy sidecar.**
+  - Bundled CPython (embeddable distribution, not PyInstaller, to reduce antivirus false positives), started lazily and kept warm.
+  - Talks JSON-RPC over stdio, exchanging ASTs as MathJSON ↔ SymPy `srepr`.
+  - Per-call timeout (default 5 s) with "simplify further" retry.
+  - Web uses Pyodide in a Worker (lazy ~10–20 MB download), or a server endpoint.
+- **Later:** benchmark Giac (needs a commercial license — GPL-3 otherwise) and Symbolica (source-available, commercial license) on our test corpus, then pick based on speed, coverage and license cost.
+
+#### Results display
+
+- Significant figures or fixed decimals, engineering notation aligned to SI prefixes (`12.5 kN`, not `1.25×10⁴ N`), complex form, and fractions for exact results.
+- A **unit placeholder** after `=` lets the user type the result unit (`F = 12.5 kN`); it is checked for dimensional compatibility.
+- `≈` is shown when a displayed result is rounded from an exact one.
+
+### 2.4 Dual solver modes: Student & Engineer (R2) **[MATH] [UX]**
+
+`settings.mode` is set per notebook and can be overridden per region. **Hard rule: a mode never changes a computed value.** It changes what is shown and how strict the diagnostics are. Strict mode can *withhold* a value by turning a warning into an error, but never alters one.
+
+| Aspect | Student mode | Engineer mode |
+|--------|--------------|---------------|
+| Step-by-step derivations | Shown (expandable) under supported results | Hidden; "Show steps" on demand |
+| Substitution line (`σ = F/A = 12.5 kN / 250 mm² = 50 MPa`) | On | Off on screen; on in the "Calc report" export |
+| Unit-conversion working | Shown as a factor-label chain (`12 in × 25.4 mm/in = 304.8 mm`) | Silent conversion |
+| Dual units | Off | **On:** secondary system in parentheses, e.g. `50 MPa (7.252 ksi)` (`settings.secondaryUnitSystem`) |
+| Diagnostics | Standard severities, with explanations and concept links | **Strict:** `W-AFFINE-SCALE`, `W-ANGLE-HZ`, `W-AMBIGUOUS-SLASH`, `W-UNIT-DEPRECATED`, `W-SOLVE-DEFAULT-GUESS` → **errors**; `I-ANGLE-RAD-ASSUMED`, `I-UNIT-VARIANT` → warnings. Terse messages with codes |
+| "Check my work" | On | Off (available) |
+| Exam mode (admin/teacher) | Steps, symbolic and "check my work" **disabled**; numeric evaluation and units configurable | n/a |
+
+#### Steps engine (`lemma-steps`, Rust)
+
+- **Input:** semantic AST + operation (solve for x, simplify, differentiate, evaluate-with-substitution, convert units).
+- **Output:** `Step { rule, explanation (i18n key + params), before: tree, after: tree, highlight: path range }`. Rendered as a derivation block; exportable (§1.4).
+- **Rule library v1:**
+
+| Area | Coverage |
+|------|----------|
+| Equations | Linear (collect terms, inverse operations on both sides); quadratic (factor when roots are rational, otherwise the quadratic formula with discriminant); 2×2 and 3×3 linear systems (substitution / elimination); isolate a variable in a product/quotient formula (`σ = F/A`, solve for A) |
+| Algebra | Fraction arithmetic and common denominators, expand, collect like terms, simple factoring, exponent and log laws |
+| Calculus | Derivatives: power, product, quotient, chain, trig, exp/log rules (recursive trace). Integrals via SymPy `integral_steps`, mapped into our step format and labelled as backend-sourced |
+| Units | Factor-label conversion chains; dimensional-consistency explanation ("N/mm² is MPa because…") |
+| Substitution | Values with units substituted, then the result |
+
+- **Verification:** every step's before/after is checked for equivalence. The check is symbolic (`simplify(before − after) = 0` via the backend) where available, and **always numeric**: 5 random points in the domain plus a dimension check. If any step fails, the whole derivation is suppressed and "steps not available" is shown. **Unverified steps are never displayed.**
+- **"Check my work":** the student writes their own steps as consecutive lines. The engine checks each consecutive pair for equivalence and marks the **first** incorrect line, without revealing the answer.
+
+### 2.5 Inline 2D graphing & plotting (R3) **[MATH] [UX]**
+
+**Creation.**
+- Typing a function definition, `w(x) ≔ …`, inserts a plot **directly beneath** it automatically. The setting "Auto-plot new functions" is on by default; Ctrl+Z removes the plot.
+- Typing `y = sin(x)` where `y` and `x` are undefined is converted by the editor into `y(x) ≔ sin(x)` (Backspace reverts) and plotted. SPEC-001 §5.6.
+- Other ways to create plots: `/plot`, or dragging a function name onto an existing plot to add a trace.
+
+**Default x-range (stored as an expression, so it stays live):**
+- If the body uses a defined variable with the same dimension as `x`, the range is `0 ‥ L`. For the beam formula `w(x) ≔ P·x²·(3L − x)/(6·E·I)`, the plot spans the beam and **follows `L`** when it changes.
+- Otherwise: angle → `0 ‥ 2π`; dimensionless → `−10 ‥ 10`.
+
+**Plot region (file):**
+
+```json
+{
+  "id": "01JE…", "kind": "plot",
+  "anchor": { "flow": "a3" },
+  "traces": [
+    { "y": ["w(x)"], "x": "x", "style": { "color": 0, "dash": "solid" } }
+  ],
+  "x": { "range": ["0‥L"], "unit": ["m"], "scale": "linear" },
+  "y": { "range": "auto", "unit": ["mm"], "scale": "linear", "invert": true },
+  "markers": [ { "at": ["L"], "label": "δ_max" } ],
+  "refLines": [ { "axis": "y", "value": ["L/250"], "label": "limit L/250" } ],
+  "view": null
+}
+```
+
+Range, marker and reference-line fields are **math trees** (here in linear shorthand), so they take part in dependency tracking like any expression. Plot samples are derived and cached (`cache/`), never stored as source.
+
+**v1 trace types:**
+- function `y(x)`, multiple traces;
+- data from vectors or tables;
+- markers;
+- horizontal and vertical reference lines (allowable stress, deflection limit);
+- **log axes** (Bode plots, S-N curves);
+- secondary y-axis.
+
+**v1.x:** parametric, polar, implicit `f(x,y)=0`, contour, 3D.
+
+**Units on axes:**
+- Each axis has a display unit (default from the unit system with auto-prefix; user-changeable, e.g. MPa vs ksi).
+- All traces on one axis must share a dimension; otherwise `E-PLOT-DIM-MISMATCH`, with a "move to secondary axis" fix.
+
+**Sampling (core):**
+- Compile the body once to a fast f64 closure. Plots use float arithmetic, not exact; they are visual.
+- Start with 200 uniform points. Subdivide adaptively where the screen-space turning angle exceeds 5° or values become non-finite. Cap at 4,000 points per trace.
+- **Discontinuities** (jump + sign change, e.g. `tan x`, `1/x`, `floor`) break the polyline; no false vertical connectors.
+- **Domain gaps** (`√` of a negative) are drawn as gaps.
+- **Aliasing** (oscillation faster than the resolution, `sin(1/x)` near 0) → `W-PLOT-ALIASING`.
+- Ticks use 1-2-5 "nice numbers" in the axis display unit.
+
+**Interaction:**
+- Pan and zoom (wheel, pinch, pen); hover readout with units; a trace cursor that snaps to the curve.
+- Click to drop a labelled marker, optionally "Create definition" → `x₁ ≔ 1.25 m`.
+- Drag axis ends to edit the stored range; double-click resets.
+- Zoom resamples at the new resolution. The stored `view` is separate from the default range.
+
+**Live:** a plot is a DAG node like any region. A dependency change resamples it (preview first, refine after).
+
+**Rendering:**
+- Core emits a **scene** (polylines, ticks, labels as laid-out glyphs).
+- The UI draws it with Canvas2D at 60 fps (cached transform while panning, then resample).
+- Exporters render **the same scene** to SVG/PDF.
+- Colorblind-safe palette, with dash patterns also distinguishing traces for black-and-white printing.
+- Every plot has an auto-generated text description and a data-table view (accessibility).
+
+**Trade-off:** building our own instead of using uPlot/Plotly costs about 6–8 engineer-weeks. In exchange we get units on axes, determinism, identical export output, and headless rendering for CLI/MCP.
+
+---
+
+## 3. Phased Roadmap (Windows MVP)
+
+**Assumed team:** 2 Rust core, 2 front-end/editor, 1 math/numerics, 1 ML, 1 designer, 1 QA/domain, plus the PM/founder (or equivalent contributor time). About 9 months to a public 1.0 at full-time capacity. With mostly part-time volunteers, expect 1.5–2× longer. Milestones overlap.
+
+*v0.3 changes are in **bold**. Net effect: +4 weeks to 1.0 (≈ week 42) at the same team size.*
+
+| Milestone | Weeks | Scope | Exit criteria (measurable) |
+|-----------|-------|-------|----------------------------|
+| **M0 — Spikes & gates** | 0–**5** | (1) WebView2 ink latency spike with Delegated Ink Trails; (2) editor prototype covering fractions, scripts and matrices; (3) units core + dimension checker prototype; (4) SymPy sidecar packaging; (5) HWR: dataset license audit, baseline own model, launch the community data drive; (6) file format v0 per SPEC-001; **(7) export + Rust math layout spike; (8) CLI + MCP spike** | Ink: app-attributable latency ≤ 16.7 ms p95 on 3 reference devices, **or** decide the native overlay. Editor: 50 scripted expression-entry tasks with zero "stuck cursor" states. Sidecar: cold start < 1.5 s, installer delta < 40 MB. HWR: baseline ExpRate measured on an engineering test set; v1 target fixed. **Export: one sample notebook → PDF, DOCX (opens in Word and LibreOffice with editable equations) and LaTeX (compiles with tectonic). Layout ≤ 1 ms per typical formula in WASM. MCP: an MCP client reads a notebook and evaluates an expression with units** |
+| **M1 — Notebook foundation** | 3–12 | Doc model + op log + undo/redo, pages and templates, text blocks, **raw ink capture/render/erase/lasso**, `.lemma` v1 with autosave and recovery, MSIX + signed installer, auto-update, opt-in crash reporting, ARM64 build, **public repo + CI + contributor docs**, **headless core + `lemma` CLI skeleton (`check`, `eval`, `export pdf`), core-native PDF export, offline-mode switch + air-gap CI job, portable mode** | 1,000-page stress notebook opens in < 2 s; zero data loss in 10k-iteration kill-during-save test; ink tools usable for a full lecture; **air-gap CI job green with 0 outbound connection attempts** |
+| **M2 — Keyboard math (P2)** | 8–18 | Structured editor, all input rules in §2.2, palette, Ctrl+K, slash commands, LaTeX/MathML copy-paste, unit tokens (display + conversion only), MathCAT speech, **`lemma-layout` in production, LaTeX export, `.lemma.md` text form (read/write)** | **Private alpha** (30 students + 10 engineers). Median time to enter a 20-expression benchmark sheet ≤ 1.5× a LaTeX expert and ≤ 0.7× Word equation editor. **Exported LaTeX of the benchmark sheet compiles with no edits** |
+| **M3 — Live calc + units + plots (P3 core)** | 14–**28** | Evaluator, reactive DAG, dimension type checker, unit DB v1, numeric solvers (scalar, linear, nonlinear solve blocks, integrals), result formatting, **live-dependency UX (§2.3), Engineer mode (strict severities, dual units), inline plots v1 (§2.5), DOCX export, headless MCP server v1 (read/evaluate/check/convert/solve/insert/export)** | 100% pass on the units golden corpus; 200 engineering reference worksheets match their references within tolerance. **A top-input change updates all dependents ≤ 100 ms p95 on a 500-region sheet. The plot sampler passes the discontinuity corpus (tan, 1/x, floor, √ gaps; sin(1/x) warns). DOCX passes the Open XML validator and renders in Word + LibreOffice.** **Closed beta** |
+| **M4 — Handwriting + handwrite-to-solve (P1→P3)** | 18–**34** (ML from week 0) | Stroke grouping, math/text zone classifier, own math HWR model integration, keep-ink/replace/live modes, per-symbol correction, context rescoring, text HWR via Windows recognizer, ink search, **handwrite-to-solve bridge (§2.1): live evaluation in ink, lasso → solve block, "interpreted as", confidence gating** | ExpRate ≥ target set in M0 on held-out *engineering* set; median time-to-correct an error < 3 s; p95 recognition latency < 300 ms. **Pen-up → result ≤ 1 s p95; 0 evaluations of below-threshold recognitions without confirmation (audit log)** |
+| **M5 — Symbolic + Student mode + hardening → 1.0** | **28–42** | SymPy backend (simplify, solve, diff, integrate), explicit-substitution "calc report" view, **Student mode: `lemma-steps` v1 + "check my work" + exam mode, MCP attach-to-running-app + review queue, export profiles + PDF/A**, open-source 1.0 release work (dependency license audit, signed builds, winget/Store listing), onboarding, templates, performance pass, accessibility audit, docs | Zero P0/P1 bugs; crash-free sessions ≥ 99.5%; accuracy suite green; external domain review signed off. **0 unverified steps displayed across a 1,000-problem corpus; steps available for ≥ 90% of problems in the v1 coverage list.** **Public 1.0 on Windows (~week 42)** |
+
+**Cut lines if the schedule slips** (in this order; each moves to 1.1):
+1. MCP attach-to-running-app (headless MCP stays).
+2. DOCX export (PDF + LaTeX stay).
+3. Secondary-axis, log-axis and data-trace plots (function plots stay).
+4. Step coverage reduced to equations, derivatives and unit chains.
+
+**Out of MVP (explicit):** cloud sync and collaboration, macOS/Web/Android, ODEs and optimization, programming constructs (loops, if/else), engineering data libraries, Mathcad import, uncertainty propagation, **in-app AI chat panel, parametric/polar/implicit/3D plots**.
+
+**Post-1.0 sequence:**
+1. **macOS** (Tauri; Electron fallback). Mostly packaging plus pen/trackpad input.
+2. **Web** (same UI, core in WASM, Pyodide/cloud symbolic, cloud HWR or WebGPU model). This milestone also adds sync with the CRDT.
+3. **Android** (WebView shell; native low-latency ink via `androidx.graphics` front-buffered rendering if WebView latency is insufficient).
+
+### 3.1 Key technical risks **[ARCH] [MATH] [ML]**
+
+| Risk | Likelihood | Impact | Mitigation |
+|------|------------|--------|------------|
+| WebView ink latency or feel is not good enough | Medium | High (P1 credibility) | M0 gate; native DirectComposition overlay as a pre-designed fallback; ink layer isolated behind an interface |
+| Structured math editor complexity (cursor and selection edge cases) | High | High | Own the model in Rust; fuzz random keystroke sequences (tree stays valid, undo is exact inverse); scripted UX benchmarks |
+| HWR accuracy on engineering notation | Medium | High | Context rescoring; domain synthetic data; vendor fallback; keep-ink mode makes errors non-destructive |
+| No commercial HWR fallback (open model only) | Medium | High | Keep-ink mode makes misrecognition harmless; label HWR "beta" until it meets the accuracy gate; optional bring-your-own-key cloud plugin |
+| Maintainer capacity / funding | Medium | High | Narrow MVP; grants; strong contributor onboarding; modules with named owners; specs written down so contributors can work independently |
+| Numerical wrong answer used in a real design | Low | **Severe** (trust, safety) | §3.3 accuracy program; dimension checks; visible assumptions (radians assumed, gauge reference); calc-report substitution view so humans can verify; the license's no-warranty clause plus clear in-app guidance that results must be checked |
+| Scope creep toward "Mathcad parity" | High | High | Each milestone has explicit out-of-scope lists; PM owns cuts |
+| Sidecar Python: size, antivirus false positives, startup | Medium | Medium | Embeddable CPython, code signing, lazy start, backend trait allows a swap |
+| Unit ambiguity annoys users (m = meter or mass?) | High | Medium | Distinct unit styling, disambiguation chips, per-document memory, usability tests in M2 |
+| Large-worksheet performance | Medium | Medium | Incremental DAG, memoization, Worker isolation, perf CI with budgets |
+| File corruption / data loss | Low | Severe | Atomic saves, journal, recovery, round-trip corpus in CI |
+| **(v0.3)** A wrong derivation step shown to a student | Medium | High (trust, learning harm) | Every step verified symbolically + numerically; suppress the whole derivation on any failure; limited, tested coverage list |
+| **(v0.3)** Steps engine scope creep ("show steps for everything") | High | High | Fixed v1 coverage list (§2.4); "steps not available" is an acceptable answer; cut line 4 |
+| **(v0.3)** Live recalc makes the UI janky on big sheets | Medium | Medium | Cost classes, debounce for heavy work, preview-then-refine plots, perf CI with the 100 ms budget |
+| **(v0.3)** Plot misleads (false connectors at asymptotes, aliasing) | Medium | Medium | Discontinuity-aware sampler, aliasing warning, test corpus of pathological functions |
+| **(v0.3)** Export fidelity across three formats | High | Medium | One Export IR; logged per-construct fallbacks; tectonic / Open XML SDK / LibreOffice / veraPDF gates in CI |
+| **(v0.3)** Typst dependency churn (0.x) | Medium | Medium | Pin the version; `PdfBackend` trait; golden PDFs catch regressions on upgrade |
+| **(v0.3)** Handwrite-to-solve gives confident wrong answers | Medium | High | Confidence gating, top-2 disagreement check, "interpreted as" line, Student mode always shows the interpretation |
+| **(v0.3)** Prompt injection via shared notebooks driving an AI client | Medium | High | Notebook text returned as delimited data; shared files read-only over MCP until trusted; review queue; no shell/network tools; destructive ops need confirmation |
+| **(v0.3)** AI writes plausible but wrong equations | High | Medium | "AI-drafted" badges, unaccepted regions excluded from calc reports, dimension checking catches a large class of errors, `lemma check` in CI |
+| **(v0.3)** Schedule growth from six new requirements | High | Medium | +4 weeks budgeted; explicit cut lines (§3) |
+
+### 3.2 Licensing considerations **[ARCH] [CPO]**
+
+**Outbound license**
+- First-party code is `MIT OR Apache-2.0`.
+- Contributions come in under the same license (inbound = outbound) with DCO sign-off, so there is no CLA.
+- Every file carries an SPDX header (REUSE-compliant).
+
+**Dependency policy (enforced in CI)**
+
+| License class | Allowed where |
+|---------------|---------------|
+| MIT, BSD, Apache-2.0, ISC, Zlib, OFL (fonts), GUST (fonts) | Anywhere |
+| MPL-2.0 (e.g., Pyodide) | Anywhere, unmodified, or with modified files published |
+| LGPL (e.g., GMP/MPFR, Qt) | Native builds only, dynamically linked. Avoided in WASM by using pure-Rust bignum |
+| GPL-3 (e.g., Giac, Maxima) | **Never linked into the core.** Only as an optional plugin, distributed separately and running as its own process over JSON-RPC. That separation is generally treated as not forming a combined work; confirm with an open-source legal clinic (e.g., the Software Freedom Conservancy) before shipping |
+| Proprietary SDKs (MyScript) / paid APIs (Mathpix) | Never bundled. Optional user-installed plugins with the user's own key |
+
+**Data and services**
+- **ML training data:** each dataset's license must allow publishing the trained weights. Every dataset is tracked in `DATA_LICENSES.md`, with a model card for each released model.
+- **Unit and constant data:** NIST publications are US-government works (public domain in the US). QUDT (CC BY 4.0) and Pint (BSD) are used for cross-checking, with attribution.
+- **Student privacy:** FERPA (US), GDPR (EU), and COPPA if under 13. Processing is on-device by default, there is no telemetry, and any cloud plugin is opt-in and disclosed.
+
+**Automation:** `cargo-deny` (licenses + security advisories) and `license-checker` (npm) run in CI and fail on disallowed licenses. A third-party notices file is generated with `cargo-about`.
+
+### 3.3 QA & testing strategy **[QA] [MATH]**
+
+**Numerical accuracy & unit safety (highest priority)**
+
+1. **Units golden corpus:** every unit in the DB is checked against NIST SP 811 factors at relative tolerance 1e-15, or exact equality for exact definitions. Also covers prefix × unit combinations, affine round-trips (°F ↔ °C ↔ K) and Δ semantics.
+2. **Property-based tests (proptest):**
+   - conversion round-trips;
+   - dimension algebra laws (associativity, inverses);
+   - `eval(simplify(e)) ≈ eval(e)` at random points (symbolic vs numeric differential testing);
+   - `d/dx ∫ f = f` numerically;
+   - AD Jacobian vs finite differences.
+3. **Reference datasets:** NIST StRD (linear and nonlinear regression certified values), CODATA constants, integral and root test suites with known closed forms, ill-conditioned systems (Hilbert matrices) to verify that condition warnings fire.
+4. **Engineering reference worksheets:** 200 worked problems from statics, mechanics of materials, thermodynamics, fluids, heat transfer, circuits and controls. Answers are cross-checked in at least two independent tools (e.g., SMath plus SymPy/hand calculation). The domain specialist signs off on each.
+5. **Negative corpus:** dimensionally wrong expressions that **must** error, and ambiguous ones that **must** warn. A missed error is a P0 bug.
+6. **Display correctness:** rounding modes, sig-fig rules, engineering notation, locale decimal separators. `0.1+0.2` must display `0.3`.
+
+**Editor & HWR**
+
+- Editor: fuzzing of keystroke and op sequences (tree invariants, undo/redo inverse, serialization round-trip), golden layout snapshots (SVG diff), and keystroke benchmarks.
+- HWR: held-out test sets by device (Surface Pen, Wacom, finger, mouse) and by writer population, a regression gate on ExpRate per release, and latency benchmarks in CI on reference hardware.
+
+**File format & platform**
+
+- Round-trip corpus (every version ever shipped must open), corruption injection, kill-during-save, and large-file stress.
+- Windows matrix: Windows 10 22H2 and Windows 11 (x64 + ARM64), 100/150/200% DPI, multi-monitor DPI changes, pen + touch + mouse.
+
+**Usability**
+
+- Monthly moderated sessions with students (homework, lecture notes) and engineers (calc packages).
+- Instrumented (opt-in) metrics: time-to-first-calculation, correction rate, unit-error encounters.
+
+---
+
+## 4. Strategic Recommendations & Missing Pieces
+
+Ranked by expected impact for the target users.
+
+**High impact for engineers**
+1. **Calc-report view with explicit substitution.** `σ = F/A = (12.5 kN)/(250 mm²) = 50 MPa`, auto-generated. Engineers submit calculations for checking; this is the single most-requested Mathcad-class feature. It also teaches students.
+2. **2D plots with unit-aware axes** — *now in scope (§2.5).* Function plots, data plots, parametric plots, with axis units chosen by the user (plot in MPa vs mm).
+3. **Tables with per-column units** + CSV/Excel import. Engineers live in tabulated data.
+4. **Reusable calc modules:** include another worksheet's definitions (`include "beam-formulas.lemma"`) with versioning. This makes firm-internal libraries possible.
+5. **Audit trail:** version history, worksheet diff (semantic diff of definitions and results), region locking/protection, and "checked by" sign-off metadata.
+6. **Engineering data libraries** (post-1.0): material properties, steam tables (IAPWS-IF97), standard sections — each value with a cited source.
+7. **Uncertainty propagation** (`5.0 ± 0.1 mm`), first-order linear propagation. Strong for lab courses and metrology.
+8. **Locale-aware numbers:** decimal comma, plus argument separator `;` in those locales. Critical for EU engineering markets and often done badly.
+
+**High impact for students**
+
+9. **PDF import + annotation with ink.** Students handwrite on lecture slides and problem sets. This is likely the #1 daily-use driver for P1.
+10. **Exam / practice mode:** an instructor-shareable setting that disables solver and symbolic features (only notation and units remain). This turns academic-integrity concern into an adoption argument for schools.
+11. **Step-by-step for symbolic solve** and "check my work" — *now in scope (§2.4)*: the user writes their own steps and the engine verifies each line's equivalence. This is pedagogically valuable and avoids being only an answer machine.
+12. **Handwritten math that computes** (keep-ink mode with `=`) — *now in scope (§2.1 handwrite-to-solve)*. A memorable demo that no mainstream notebook does well.
+
+**Platform & polish**
+
+13. **Search across ink, text and math**, including structural search ("where did I use `σ_y`?").
+14. **Diagram tools for free-body diagrams and circuits:** shape snapping, arrows, labels that bind to variables.
+15. **Pen ergonomics:** pressure curve calibration, hover cursor preview, barrel-button mapping, left-handed layout, zoom-to-write box for writing small.
+16. **Deployment for schools and firms:** MSI/Intune and winget packages, plus an admin policy file (disable modules, set the default unit system, set exam mode). No telemetry, so data-protection reviews are short.
+17. **AI assistant, used carefully** — *now in scope as CLI + MCP (§1.6); in-app chat is post-1.0.* An LLM may *draft* (natural language → worksheet skeleton, or explain a step). The **engine computes and verifies** every number, and the UI marks any LLM-drafted region until a human accepts it. Never present LLM arithmetic as results.
+18. **Interop credibility:** Mathcad `.mcdx` / SMath `.sm` import (best effort) lowers switching cost for the engineers we most want.
+
+---
+
+## 5. Next Artifact
+
+> ✅ Draft written: [SPEC-001 — Math Document Model](specs/SPEC-001-math-document-model.md).
+
+**Write `docs/specs/SPEC-001-math-document-model.md` first.**
+
+Every pillar converges on one thing: the **semantic math document model**. HWR produces it, the keyboard editor edits it, the solver evaluates it, the file format stores it and every exporter reads it. If it is wrong, all four teams build on sand. A PRD matters too, but MVP scope is mostly settled in §3; the model spec is what unblocks M0 engineering.
+
+Proposed outline:
+
+1. Region & block model (flow vs absolute anchors, IDs, ordering rules)
+2. Math AST: node catalog (MathJSON-based + extensions), canonical forms, invariants
+3. Lexical rules: identifiers, literal vs index subscripts, implicit multiplication, unit tokens, disambiguation
+4. Dimension system: base dims, rational exponents, Δ/absolute units, angles, type-inference rules, error catalog
+5. Evaluation semantics: reading order, SSA redefinition, global defs, DAG invalidation, async/cancel, caching keys
+6. Editor op set: the invertible operations (insert, delete, wrap-in-template, unwrap, move) shared by typing, HWR and paste
+7. Serialization: `.lemma` parts, JSON Schema, stroke binary layout, versioning and migration policy
+8. Conformance test list: the first 100 expressions that must parse, type-check and evaluate identically
+
+Alongside it, a 1-page **M0 spike plan** gives each spike an owner, hypothesis, measurement method and go/no-go threshold.
