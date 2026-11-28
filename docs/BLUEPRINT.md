@@ -3,7 +3,8 @@
 > Codename **Lemma** (placeholder). File extension `.lemma` (placeholder).
 > Status: Draft v0.3 — scope update: live dependencies, dual solver modes, inline plotting, offline publication exports, handwrite-to-solve, AI integration (CLI + MCP). See §0.1. Date: 2026-11-27.
 > **Licensing: free and open source.** Code is `MIT OR Apache-2.0`; docs and unit data are CC BY 4.0; handwriting model weights are released openly. No paid tiers.
-> Detailed specs: [SPEC-001 Math Document Model](specs/SPEC-001-math-document-model.md).
+> Detailed specs: [SPEC-001 Math Document Model](specs/SPEC-001-math-document-model.md), [SPEC-011 Geometry Diagrams & Proofs](specs/SPEC-011-geometry-and-proofs.md).
+> v0.4 (2026-11-28): adds the Interactive Geometry Sketch & Proof module (§0.2, §2.6).
 > Owners are tagged per section: **[CPO]** Product · **[ARCH]** Systems Architect · **[MATH]** CAS/Units Lead · **[ML]** Handwriting Lead · **[UX]** Design Lead · **[QA]** QA & Domain Specialist.
 
 ---
@@ -31,6 +32,10 @@
 | D17 | Step-by-step engine | Own rule-based `lemma-steps` (Rust) with **verification of every step**; SymPy `integral_steps` for integrals. Unverified steps are never shown | MATH |
 | D18 | Plotting | Own sampler + scene builder in core (adaptive, discontinuity-aware, unit-aware axes). UI renders the scene with Canvas2D for interaction; exporters render the same scene as SVG/PDF | MATH/UX |
 | D19 | AI integration | **`lemma` CLI + MCP server** (`lemma mcp`) on the headless core. AI drafts, the engine computes. AI edits are reviewable, undoable transactions. No bundled model, no cloud call | ARCH/CPO |
+| D20 | Geometry engine | Own `lemma-geometry` in the Rust core: construction DAG, robust predicates, same scene renderer as plots | MATH |
+| D21 | Diagram ↔ math link | `geo` reference atoms that point to diagram objects by **ID** (labels render live), never by label text | ARCH |
+| D22 | Proofs | Structured `proof` region (Given / Prove / steps / reasons / premises). The theorem library is data (`theorems.toml`, CC BY) with curriculum profiles | MATH/QA |
+| D23 | Proof validation | Five levels (form, premises, configuration, truth in figure, generic truth); **never a false ✗**; V1–V3 in 1.0 | MATH |
 
 ### 0.1 Scope update v0.3 — what changed and the new trade-offs
 
@@ -43,6 +48,17 @@
 | R5 | Handwrite-to-solve bridge | §2.1 *Handwrite-to-solve* | Mostly UX on top of SPEC-001 (keep-ink regions are already ordinary math regions). **Risk:** a misrecognized symbol produces a confident wrong answer → confidence gating and an always-visible "interpreted as" line |
 | R6 | AI integration: CLI + MCP | §1.6 | Forces a clean headless core (a benefit). **New risks:** prompt injection through shared notebooks, and plausible-but-wrong AI-authored equations → review queue, "AI-drafted" badges, scoped access. Stays optional, so the offline promise holds |
 | — | Schedule | §3 | +4 weeks to 1.0 (≈ week 42) at the same team size, with explicit cut lines if late. M0 gains spikes S7 (export + layout) and S8 (CLI + MCP) |
+
+### 0.2 Scope update v0.4 — Interactive Geometry Sketch & Proof module
+
+| # | New requirement | Designed in | Main trade-off or risk it introduces |
+|---|-----------------|-------------|--------------------------------------|
+| G1 | Easy geometry sketch tool with auto-labels; teachers embed diagrams in worksheets | §2.6, SPEC-011 §2, §8 | **Own construction engine** instead of embedding an existing dynamic-geometry library. More work, but stable IDs, headless export and license compatibility require it |
+| G2 | Given-data markup (ticks, arcs, right-angle squares, parallel arrows, highlights) | SPEC-011 §3 | Markup is stored as **facts**, so it syncs with the proof's Given list. In 1.0 facts are *asserted*, not enforced on the figure (constraint solver in v1.x), which limits how strongly a figure can be checked |
+| G3 | Click-to-insert references (tap `AB`, type `=`, tap `CD`) | SPEC-011 §4 | **New `geo` atom in the math tree (SPEC-001 change).** The insertion context decides between segment form and length form; ambiguity is handled by cycling and a chooser, never by guessing silently |
+| G4 | Given/Prove proof blocks, two-column default, paragraph option | SPEC-011 §5 | Two-column proofs are structured and checkable. **Free-form paragraph proofs are not validated.** Switching back from free prose loses one side, and the UI asks |
+| G5 | Smart reason/theorem dropdown + validation | SPEC-011 §6–7 | The theorem library has to cope with curriculum variation (names, postulate vs theorem). Validation must never give a false ✗, so hand-drawn figures often get **?** instead of a verdict |
+| — | Schedule | §3 | A parallel geometry track. It needs **+1 engineer** to keep 1.0 at about week 42; otherwise geometry ships in 1.1 (≈ +10 weeks) |
 
 ---
 
@@ -124,6 +140,7 @@ Three separate apps would mean three document models, three file formats and con
 │ math layout (OpenType)    │ plot sampler + scene builder          │
 │ file + text formats       │ export IR → PDF / DOCX / LaTeX        │
 │ module registry           │ AI provenance + review queue          │
+│ geometry engine + proofs  │ theorem library + proof checker       │
 └───────────────▲───────────────────────────────────────────────────┘
                 │  host service interface (async, message-based)
 ┌───────────────┴──────────────── Host services (per platform) ─────┐
@@ -181,6 +198,7 @@ Three separate apps would mean three document models, three file formats and con
 | Export validation (CI) | `tectonic` (compiles exported LaTeX), Open XML SDK validator (DOCX), LibreOffice headless (render check), veraPDF (PDF/A) | MIT / MIT / MPL / GPL (CI only, not shipped) |
 | CLI | `clap` | MIT/Apache |
 | MCP server | Official MCP Rust SDK (`rmcp`), stdio + local streamable HTTP | MIT/Apache (verify at pin time) |
+| Geometry engine | Own `lemma-geometry` (construction DAG); robust orientation predicates (`robust` crate) | MIT/Apache |
 
 ### 1.3 File format: `.lemma` **[ARCH]**
 
@@ -256,6 +274,8 @@ notebook ─► Export IR (core)                          ┌─► PDF     (Typ
 | Ink | Vector paths | SVG + PNG fallback | Vector PDF figure |
 | Flow pages | Paginated by Typst (headers, footers, page numbers, TOC) | Native paragraphs and styles | `\section` / paragraphs |
 | Canvas pages | **Page-faithful** absolute placement | Regions in reading order + ink as figures (Word absolute positioning is too fragile) | Same as DOCX |
+| Geometry diagrams + markup | Vector (same scene as screen) | SVG + PNG fallback | **TikZ** (editable) or vector PDF figure |
+| Two-column proofs | Table | Word table, statements as OMML | `tabular` |
 | Anything a format can't express | — | Image with LaTeX alt text, logged in an export report | Image fallback, logged |
 
 **Export profiles:**
@@ -335,6 +355,7 @@ Transport is stdio by default. Optionally it serves local streamable HTTP on `12
 | `plot_create` | Add a plot of given functions/ranges | **Yes** |
 | `recognize_ink` | Run HWR on a stroke group; returns candidates | No |
 | `export` | Export to PDF/DOCX/LaTeX into an allowed folder | **Yes** (file) |
+| `geometry_read` / `proof_check` | A diagram as constructions + facts + text description; run proof validation (§2.6) | No |
 
 - **Resources:** `lemma://notebook/{id}`, `…/page/{n}`, `lemma://units` (unit DB), `lemma://functions` (built-ins).
 - **Prompts:** "Check this calc package", "Convert handwritten page to a calc sheet", "Build a parameter study".
@@ -737,6 +758,128 @@ Range, marker and reference-line fields are **math trees** (here in linear short
 
 **Trade-off:** building our own instead of using uPlot/Plotly costs about 6–8 engineer-weeks. In exchange we get units on axes, determinism, identical export output, and headless rendering for CLI/MCP.
 
+### 2.6 Geometry sketch & proof module (G1–G5) **[MATH] [UX] [QA]**
+
+The full data model, validation rules and conformance cases are in [SPEC-011](specs/SPEC-011-geometry-and-proofs.md). This section covers the product and UX design.
+
+**Where it lives.**
+- Two new region kinds: `geometry` (an interactive diagram) and `proof` (Given / Prove + steps), linked by ID.
+- A teacher's **problem block** groups text + diagram + proof skeleton.
+- Proof checking is a Student-mode feature and is disabled in exam mode.
+
+#### Layout
+
+```
+┌ Problem 3 ────────────────────────────────────────────────────────────────┐
+│ Given: M is the midpoint of AB; AC ≅ BC.     Prove: △AMC ≅ △BMC             │
+├────────────────────────────────┬──────────────────────────────────────────┤
+│              C                 │  #  Statement        Reason            │  │
+│             ╱│╲                │  1  M is midpt of AB  Given ▾          ✓  │
+│          ╲ ╱ │ ╲ ╱             │  2  AM ≅ BM           Def. of midpoint ▾✓  │
+│           ╱  │  ╲              │      uses: 1                              │
+│          ╱   │   ╲             │  3  CM ≅ CM           Reflexive Prop. ▾ ✓  │
+│       A ╱────┼────╲ B          │  4  △AMC ≅ △BMC▌      SSS ▾             ?  │
+│           |  M  |              │      uses: Given 2, 2, 3                  │
+│                                │  [+ step]  [¶ paragraph]  [Check proof]   │
+│ ▸ • ╱ → ↔ △ ○ ⊥ ∥ ·M ∠½ │ ⫶ ⌒ ∟ ⇉ ▒ │ A↔P                              │
+└────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+- **Wide screens:** diagram on the left, proof on the right. The diagram stays pinned while a long proof scrolls.
+- **Portrait / narrow:** the diagram goes on top and is collapsible; a floating mini-diagram appears once it scrolls out of view, so click-to-insert keeps working.
+
+#### Sketch tool (G1)
+
+- **Toolbar** (appears when the diagram has focus; single-key shortcuts):
+  - Select/Move `V` · Point `P` · Segment `S` · Ray `R` · Line `L` · Polygon `G` · Circle `C`
+  - Perpendicular `⇧P` · Parallel `⇧L` · Midpoint `M` · Angle bisector `B` · Angle `A`
+  - Markup: Ticks `T`, Arcs `⇧A`, Right angle `Q`, Parallel arrows `⇧R`, Highlight `H` · Rename `F2`
+- **Construction is tap-tap:** a segment is two points (existing or new); a perpendicular is a line, then a point; a midpoint is two points or a segment.
+- **Auto-labels:** `A, B, C …` in creation order, skipping used letters. Rename with `F2` or by double-tapping a label. A rename updates every reference everywhere (D21).
+- **Snapping:** to points, objects (gliders), intersections and an optional grid.
+  - **Inference guides** show a dashed "⊥ / ∥ / midpoint" hint when you are close.
+  - A guide never creates a hidden constraint; a **"Make perpendicular"** chip converts it into a real construction.
+- **Pen:** rough strokes are converted to objects by the ink shape recognizer (line, circle, polygon). A tap selects; the barrel button opens the markup palette.
+- **Dragging:** free points drag at 60 fps with live dependents. Intersections keep continuity (no flipping). Degenerate states hide dependents until resolved.
+- **Teacher authoring:** lock objects, hide construction aids, choose what students may drag, set the validation policy and allowed theorems, write an answer key (stripped by **Export → Student version**).
+
+#### Given markup (G2)
+
+- **Ticks:** with the Ticks tool, tap a segment for one tick, then tap the matching segment for the same count. Press `T` again for the next group (two ticks).
+- **Arcs, right-angle squares and parallel arrows** work the same way on angles and lines.
+- **Each fact-bearing mark shows a small "+ Given" chip.** Accepting it adds `AB ≅ CD` to the proof's Given list, and adding a Given offers to mark the diagram (two-way sync).
+- **Colors are only for emphasis;** meaning is always carried by mark counts (accessibility).
+
+#### Click-to-insert (G3)
+
+- **Hover** (mouse or pen) highlights an element and previews what would be inserted (`insert AB`).
+- **A tap inserts a `geo` reference at the caret** of the active solution line or proof cell, without moving focus.
+- **Context decides the form:**
+  - after `≅`, `∥`, `⊥`, or at the start of a proof statement → the figure (segment `AB` with overline);
+  - after `=` or in a calculation → the measure (`AB`, `m∠ABC`).
+- **Shift-tap** cycles candidates (segment → line → endpoint); a long-press opens a chooser with previews. Taps in crowded spots always show the chooser instead of guessing.
+- **Links work both ways:** hovering a reference in the solution highlights its object on the diagram.
+- **Keyboard parity:** typing `AB` offers a "link to Diagram 1" chip. `Alt+Arrow` walks objects and `Enter` inserts.
+- **Live measures:** `m∠ABC =` in an ordinary math region evaluates from the diagram and updates while dragging. With diagram units set, lengths are quantities.
+
+#### Proofs (G4)
+
+- **Given and Prove** headers sit at the top; the Prove statement is built with click-to-insert like any other line.
+- **Two-column table** (default):
+  - `Enter` adds a row, and `Tab` moves to the Reason cell.
+  - Under each reason, **"uses"** chips list the premises. They are auto-filled from matching earlier lines, and you can click to change them; hovering highlights them in the proof and on the diagram.
+  - Each row gets a status badge after **Check proof** (or live, by teacher policy).
+- **¶ Paragraph:** generates prose from the steps ("Since M is the midpoint of AB, AM ≅ BM by the Definition of Midpoint. …").
+  - It stays linked to the structured steps until the student edits it freely. From then on it is an unvalidated free-form paragraph, and switching back asks which version to keep.
+
+#### Reason dropdown (G5)
+
+```
+┌ Reason ─────────────── 🔍 vert ─┐
+│ GIVEN                            │
+│   AC ≅ BC                        │
+│ ANGLES                           │
+│ ▸ Vertical Angles Theorem        │
+│     vertical angles are ≅        │
+│ RECENT                           │
+│   Definition of Midpoint         │
+└──────────────────────────────────┘
+```
+
+- **Organization:**
+  - Fuzzy search over names and aliases; collapsible categories.
+  - Given items come first, shown by their statements; then recently used reasons.
+  - Each entry has a one-line statement and a tiny schematic.
+- **Contents:** about 70 v1 entries:
+  - properties of equality and congruence; definitions; postulates;
+  - angle theorems; parallel-line theorems and converses;
+  - SSS / SAS / ASA / AAS / HL, CPCTC; triangle theorems; similarity.
+- **Curriculum profiles** (`us-hs-common`, `uk-gcse`, `generic`) set names and the postulate-vs-theorem split. All wording is our own.
+- **"Suggest reasons"** (ranks theorems that fit the statement) is **off by default**, so the dropdown doesn't give away answers. Teachers can turn it on.
+
+#### Smart validation (Student mode)
+
+| Level | Example catch | Verdict rules |
+|-------|---------------|---------------|
+| V1 Form | "SAS" cited for `AM ≅ BM` (SAS concludes triangle congruence) | ✗ allowed |
+| V2 Premises & correspondence | SAS citing ∠C, which is not between the two sides used; CPCTC before any triangle congruence; "Given" on a statement that isn't a Given | ✗ allowed; names the missing or mismatched premise |
+| V3 Configuration | Student taps ∠1 and ∠2 and picks *Vertical Angles*, but they are a linear pair (shared arm), which the construction shows; *Alternate Interior Angles* where the angles are on the same side of the transversal | ✗ only on constructed figures; **?** on approximate ones |
+| V4 Truth in figure | `AB ≅ CD` but the lengths in the drawing differ by 30% | **?** in 1.0 ("looks false in your drawing"); ✗ once figures can enforce givens |
+| V5 Generic truth (v1.x) | A statement that is true only because of how this figure happens to be drawn | Random perturbations that respect the givens |
+
+- **Why click-to-insert makes validation reliable:** statements built by tapping carry exact object IDs, so the checker never guesses which `AB` is meant. Typed, unlinked names give **?** for V2/V3.
+- **Feedback is a ladder of hints, each shown on request:** "Step 4 needs another look" → "SAS needs the angle *between* the sides you used" → highlight ∠B vs ∠C on the diagram. The answer is never shown.
+- **Gates:** zero false ✗ on a corpus of 300 correct teacher-written proofs, and ≥ 80% of seeded errors caught.
+- Everything runs locally; nothing is reported anywhere.
+
+**Engine choice.** We build our own `lemma-geometry` crate (Rust core, WASM in the app, native in the CLI) for four reasons:
+1. The data model needs stable IDs, constructions and facts.
+2. Diagrams must export identically and render headlessly (PDF/DOCX/TikZ, MCP `render`).
+3. It shares the plot scene renderer.
+4. Existing dynamic-geometry apps either have licenses incompatible with our MIT/Apache distribution or are UI-first libraries without a headless core.
+
+We design our own tool and UI, not a recreation of an existing product.
+
 ---
 
 ## 3. Phased Roadmap (Windows MVP)
@@ -759,6 +902,18 @@ Range, marker and reference-line fields are **math trees** (here in linear short
 2. DOCX export (PDF + LaTeX stay).
 3. Secondary-axis, log-axis and data-trace plots (function plots stay).
 4. Step coverage reduced to equations, derivatives and unit chains.
+
+**Geometry & proof track (v0.4, parallel; needs +1 geometry/UX engineer plus part-time design and education QA):**
+
+| Track milestone | Weeks | Scope | Exit criteria |
+|-----------------|-------|-------|---------------|
+| **G-M1 Engine + sketch** | 16–26 (after M2's editor model is stable) | `lemma-geometry` construction DAG with all v1 object types; dragging with branch continuity; auto-labels; snapping and inference guides; pen shape conversion; markup tools; `geometry` region in the file format; vector export | SPEC-011 G1–G3 pass; 60 fps drag on a 200-object diagram; 5 teachers build 10 standard figures each, median < 2 min per figure |
+| **G-M2 Linking + proofs** | 24–34 | `geo` reference atoms; click-to-insert with keyboard parity; notation profiles; `proof` region (two-column + generated paragraph); `theorems.toml` v1 (~70 entries, 2 profiles); reason dropdown; Given ↔ markup sync | G4, G5, G10–G12 pass; a 6-step benchmark proof takes ≥ 50% fewer keystrokes than typing it |
+| **G-M3 Validation + authoring** | 30–42 | V1–V3 validation and the hint ladder; teacher authoring (locks, policy, allowed theorems, answer keys, Student-version export); TikZ export; accessibility (descriptions, keyboard navigation) | G6–G9 pass; **0 false ✗** on 300 correct teacher-written proofs; ≥ 80% of seeded errors flagged |
+
+- **Without the extra engineer,** the whole track moves to 1.1 (≈ +10 weeks after 1.0) rather than delaying 1.0.
+- **Geometry cut lines (to 1.1, in order):** V3 configuration checks (keep V1–V2) → paragraph generation → TikZ export → circle/arc references.
+- **v1.x:** constraint solver (enforced givens, V4 ✗, V5), transformations, circle and quadrilateral theorem sets, compass-and-straightedge mode.
 
 **Out of MVP (explicit):** cloud sync and collaboration, macOS/Web/Android, ODEs and optimization, programming constructs (loops, if/else), engineering data libraries, Mathcad import, uncertainty propagation, **in-app AI chat panel, parametric/polar/implicit/3D plots**.
 
@@ -792,6 +947,11 @@ Range, marker and reference-line fields are **math trees** (here in linear short
 | **(v0.3)** Prompt injection via shared notebooks driving an AI client | Medium | High | Notebook text returned as delimited data; shared files read-only over MCP until trusted; review queue; no shell/network tools; destructive ops need confirmation |
 | **(v0.3)** AI writes plausible but wrong equations | High | Medium | "AI-drafted" badges, unaccepted regions excluded from calc reports, dimension checking catches a large class of errors, `lemma check` in CI |
 | **(v0.3)** Schedule growth from six new requirements | High | Medium | +4 weeks budgeted; explicit cut lines (§3) |
+| **(v0.4)** Proof checker marks a correct step wrong | Medium | High (students lose trust) | ✗ only for certain V1–V2 and constructed-figure V3 results; corpus gate of 0 false ✗; teachers can turn validation off |
+| **(v0.4)** Curriculum variation (theorem names, postulate vs theorem, notation) | High | Medium | Curriculum and notation profiles chosen per worksheet; our own wording |
+| **(v0.4)** Scope creep toward a full dynamic-geometry system | High | Medium | Fixed v1 object list; constraint solver and transformations are v1.x |
+| **(v0.4)** Degenerate constructions, intersection flips while dragging | Medium | Medium | Continuity rule, explicit undefined state, fuzzed drag tests |
+| **(v0.4)** Answers leak to students (keys in files, reason suggestions) | Medium | Medium | Separate key regions + Student-version export; "suggest reasons" off by default |
 
 ### 3.2 Licensing considerations **[ARCH] [CPO]**
 

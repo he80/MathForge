@@ -48,6 +48,7 @@ It covers:
 | SPEC-008 | Linear syntax and the `.lemma.md` text form |
 | SPEC-009 | CLI and MCP interface (tools, schemas, safety rules) |
 | SPEC-010 | Steps engine: rule catalog, step format, verification |
+| [SPEC-011](SPEC-011-geometry-and-proofs.md) | Geometry diagrams, markup, `geo` references, proofs, theorem library, proof validation |
 
 ### 1.1 Design principles (normative intent)
 
@@ -108,7 +109,7 @@ All regions share:
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | ULID | |
-| `kind` | `math` \| `text` \| `solve` \| `image` \| `plot` \| `table` \| `ink-block` | |
+| `kind` | `math` \| `text` \| `solve` \| `image` \| `plot` \| `table` \| `ink-block` \| `geometry` \| `proof` | `geometry` and `proof` are defined in SPEC-011 |
 | `anchor` | `{"flow": "<orderKey>"}` (flow pages) or `{"x": lu, "y": lu, "z": int}` (canvas pages) | For canvas regions the anchor is the **top-left of the region's box** |
 | `props` | object | Kind-specific (display settings, result unit, disabled flag, …) |
 | `origin` | optional `{type: "typed" \| "ink" \| "paste" \| "import" \| "ai", strokeGroup?, confidence?, client?, accepted?}` | Provenance, used by UI and QA. `type: "ai"` regions carry the client name and `accepted: false` until a human accepts them; the flag is cleared by an ordinary `SetRegionProps` op |
@@ -182,6 +183,7 @@ Adjacent strings MAY be merged or split freely; `["ab","c"]` ≡ `["abc"]`. Writ
 | Constants | `π` `∞` `ⅇ` (U+2147) `ⅈ` (U+2148) |
 | Operators | `+` `−` (U+2212; ASCII `-` normalized to it) `±` `∓` `·` `×` `/` `÷` `!` `%` `′` (prime, U+2032; `'` normalized) `°` `∂` `∇` |
 | Relations | `=` `≔` (define, U+2254) `≡` (global define) `→` (symbolic) `⩵` (equation, U+2A75) `<` `>` `≤` `≥` `≠` `≈` |
+| Geometry | `∠` `△` `≅` `≇` `∼` `⊥` `∥` `∦` `⊙` (SPEC-011 §4.2) |
 | Separators | `,` `;` `..` (one atom: U+2025 `‥`) |
 | Invisible | U+2062 INVISIBLE TIMES (explicit implicit multiplication, rendered as a thin space) |
 
@@ -203,6 +205,7 @@ Adjacent strings MAY be merged or split freely; `["ab","c"]` ≡ `["abc"]`. Writ
 | `accent` | `a`: `vec` \| `hat` \| `bar` \| `dot` \| `ddot` \| `tilde`, `b` | Accent over its content. Part of an identifier when `b` is a single identifier |
 | `unit` | `u` | **Unit expression.** Content is parsed with unit rules (§5.4). This template is how "m means meter" is recorded |
 | `str` | `s` (JSON string) | String literal |
+| `geo` | `ref` (`"<region id>#<object id>"`), `as` (`point` \| `seg` \| `len` \| `line` \| `ray` \| `angle` \| `mangle` \| `tri` \| `poly` \| `circle` \| `arc`) | Reference to a diagram object, rendered with its **current** label (SPEC-011 §4.1) |
 
 **Example.** `σ_y ≔ 250 MPa` and `F = ? kN` (as typed):
 
@@ -300,7 +303,7 @@ Trees store the canonical `.` decimal point and `,` list separator. In locales t
 | 6 | Explicit `·`, `×`, inline `/`, `÷` | Left. Inline `/` followed by an implicit product emits `W-AMBIGUOUS-SLASH` |
 | 7 | `+`, `−`, `±`, `∓` | Left |
 | 8 | Range `‥` | Non-associative |
-| 9 | Relations `< > ≤ ≥ ≠ ⩵ ≈` | Chains become `And` (`0 < x < 1`) |
+| 9 | Relations `< > ≤ ≥ ≠ ⩵ ≈`, and geometric `≅ ≇ ∼ ⊥ ∥ ∦` (SPEC-011) | Chains become `And` (`0 < x < 1`) |
 | 10 | Region-level `≔`, `≡`, `=`, `→` | Top level only (§5.6) |
 
 ### 5.4 Unit expressions (inside `unit` templates)

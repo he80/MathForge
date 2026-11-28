@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::{AccentKind, Atom, LimDir, Row, Template, TreeError};
+use crate::{AccentKind, Atom, GeoAs, LimDir, Row, Template, TreeError};
 
 /// Encodes a Row, merging adjacent characters into string runs.
 pub fn row_to_json(row: &Row) -> Value {
@@ -68,6 +68,10 @@ fn template_to_json(t: &Template) -> Value {
         }
         Template::Str { s } => {
             m.insert("s".into(), json!(s));
+        }
+        Template::Geo { r, r#as } => {
+            m.insert("ref".into(), json!(r));
+            m.insert("as".into(), json!(r#as.name()));
         }
         _ => {}
     }
@@ -194,6 +198,18 @@ fn template_from_json(m: &Map<String, Value>) -> Result<Template, TreeError> {
         },
         "unit" => Template::Unit { u: slot(m, "u")? },
         "str" => Template::Str { s: string(m, "s")? },
+        "geo" => {
+            let r = string(m, "ref")?;
+            if !r.contains('#') {
+                return Err(err("`geo.ref` must be \"<region id>#<object id>\""));
+            }
+            let r#as = m
+                .get("as")
+                .and_then(Value::as_str)
+                .and_then(GeoAs::from_name)
+                .ok_or_else(|| err("`geo.as` must be a known reference kind"))?;
+            Template::Geo { r, r#as }
+        }
         other => return Err(TreeError::Json(format!("unknown template kind `{other}`"))),
     })
 }
@@ -252,5 +268,25 @@ mod tests {
         assert!(row_from_json(&json!([{"k":"nope"}])).is_err());
         assert!(row_from_json(&json!([{"k":"mat","r":"x"}])).is_err());
         assert!(row_from_json(&json!([{"k":"accent","a":"zz","b":[]}])).is_err());
+    }
+}
+
+#[cfg(test)]
+mod geo_tests {
+    use super::*;
+
+    /// SPEC-011 §4.4 worked example: tap AB, type ≅, tap CD.
+    #[test]
+    fn geo_references_roundtrip() {
+        let v = json!([
+            {"k":"geo","ref":"D1#s1","as":"seg"}, "≅", {"k":"geo","ref":"D1#s2","as":"seg"}
+        ]);
+        let row = row_from_json(&v).unwrap();
+        assert_eq!(row.len(), 3);
+        assert_eq!(row_to_json(&row), v);
+        assert!(crate::validate(&row).is_empty());
+        assert!(row_from_json(&json!([{"k":"geo","ref":"nohash","as":"seg"}])).is_err());
+        assert!(row_from_json(&json!([{"k":"geo","ref":"D1#a","as":"zz"}])).is_err());
+        assert!(GeoAs::MAngle.is_measure() && !GeoAs::Seg.is_measure());
     }
 }

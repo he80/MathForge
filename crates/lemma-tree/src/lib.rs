@@ -13,7 +13,7 @@ mod validate;
 
 pub use normalize::{normalize, normalize_char};
 pub use splice::{RowPath, Selector, Splice, row_paths};
-pub use tree::{AccentKind, Atom, LimDir, Row, Template};
+pub use tree::{AccentKind, Atom, GeoAs, LimDir, Row, Template};
 pub use validate::{Violation, ViolationKind, is_allowed_char, validate};
 
 /// Errors from tree decoding, path resolution and edits.

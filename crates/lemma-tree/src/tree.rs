@@ -61,6 +61,67 @@ impl AccentKind {
     }
 }
 
+/// How a [`Template::Geo`] reference presents its object (SPEC-011 §4.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeoAs {
+    /// A point (`A`).
+    Point,
+    /// A segment as a figure (`AB` with overline).
+    Seg,
+    /// A segment's length — a measure (`AB`).
+    Len,
+    /// A line.
+    Line,
+    /// A ray.
+    Ray,
+    /// An angle as a figure (`∠ABC`).
+    Angle,
+    /// An angle's measure (`m∠ABC`).
+    MAngle,
+    /// A triangle (`△ABC`).
+    Tri,
+    /// A polygon (`ABCD`).
+    Poly,
+    /// A circle (`⊙O`).
+    Circle,
+    /// An arc.
+    Arc,
+}
+
+impl GeoAs {
+    const NAMES: [(GeoAs, &'static str); 11] = [
+        (GeoAs::Point, "point"),
+        (GeoAs::Seg, "seg"),
+        (GeoAs::Len, "len"),
+        (GeoAs::Line, "line"),
+        (GeoAs::Ray, "ray"),
+        (GeoAs::Angle, "angle"),
+        (GeoAs::MAngle, "mangle"),
+        (GeoAs::Tri, "tri"),
+        (GeoAs::Poly, "poly"),
+        (GeoAs::Circle, "circle"),
+        (GeoAs::Arc, "arc"),
+    ];
+
+    /// JSON name.
+    pub fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find(|(g, _)| *g == self)
+            .map_or("point", |(_, n)| n)
+    }
+
+    /// Parses a JSON name.
+    pub fn from_name(s: &str) -> Option<GeoAs> {
+        Self::NAMES.iter().find(|(_, n)| *n == s).map(|(g, _)| *g)
+    }
+
+    /// True for measures, which evaluate to numbers (`len`, `mangle`).
+    pub fn is_measure(self) -> bool {
+        matches!(self, GeoAs::Len | GeoAs::MAngle)
+    }
+}
+
 /// One-sided limit direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimDir {
@@ -187,6 +248,14 @@ pub enum Template {
         /// Unit expression.
         u: Row,
     },
+    /// Reference to a geometry-diagram object (SPEC-011 §4.1). Rendered with the object's
+    /// current label, so renames propagate.
+    Geo {
+        /// `"<region id>#<object id>"`.
+        r: String,
+        /// How the object is referenced (`seg`, `len`, `angle`, …).
+        r#as: GeoAs,
+    },
     /// String literal.
     Str {
         /// Text.
@@ -212,6 +281,7 @@ impl Template {
             Template::Deriv { .. } => "deriv",
             Template::Accent { .. } => "accent",
             Template::Unit { .. } => "unit",
+            Template::Geo { .. } => "geo",
             Template::Str { .. } => "str",
         }
     }
@@ -230,7 +300,7 @@ impl Template {
                 v
             }
             Template::Fence { b, .. } => vec![("b", b)],
-            Template::Mat { .. } | Template::Str { .. } => vec![],
+            Template::Mat { .. } | Template::Geo { .. } | Template::Str { .. } => vec![],
             Template::Int { lo, hi, b, v } => vec![("lo", lo), ("hi", hi), ("b", b), ("v", v)],
             Template::Sum { v, lo, hi, b } | Template::Prod { v, lo, hi, b } => {
                 vec![("v", v), ("lo", lo), ("hi", hi), ("b", b)]
@@ -312,7 +382,7 @@ impl Template {
                 out
             }
             Template::Unit { u } => vec![u],
-            Template::Str { .. } => vec![],
+            Template::Geo { .. } | Template::Str { .. } => vec![],
         }
     }
 }

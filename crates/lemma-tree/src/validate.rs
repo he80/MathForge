@@ -6,6 +6,8 @@ use crate::{Atom, Row, Template};
 const ALLOWED_SYMBOLS: &[char] = &[
     '.', 'π', '∞', 'ⅇ', 'ⅈ', '+', '−', '±', '∓', '·', '×', '/', '÷', '!', '%', '′', '°', '∂', '∇',
     '=', '≔', '≡', '→', '⩵', '<', '>', '≤', '≥', '≠', '≈', ',', ';', '‥', '\u{2062}',
+    // Geometry (SPEC-011 §4.2).
+    '∠', '△', '≅', '≇', '∼', '⊥', '∥', '∦', '⊙',
 ];
 
 /// True if `c` may appear as a character atom (after normalization).
