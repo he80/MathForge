@@ -1,0 +1,13 @@
+version = 1
+
+# Default: all code and data is MIT OR Apache-2.0.
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 The Lemma Contributors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+# Documentation and specs are CC BY 4.0 (later matches take precedence).
+[[annotations]]
+path = ["docs/**", "*.md"]
+SPDX-FileCopyrightText = "2026 The Lemma Contributors"
+SPDX-License-Identifier = "CC-BY-4.0"

@@ -1,0 +1,27 @@
+# Rust
+/target/
+
+# Node
+node_modules/
+/app/dist/
+
+# Python (SymPy sidecar, ML tooling)
+__pycache__/
+.venv/
+*.pyc
+
+# ML data and checkpoints are never committed (see DATA_LICENSES.md)
+/ml/hwr/data/
+/ml/hwr/checkpoints/
+*.onnx
+
+# Lemma temp/autosave files
+*.lemma.tmp
+*.lemma.autosave
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

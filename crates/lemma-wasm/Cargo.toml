@@ -1,0 +1,23 @@
+[package]
+name = "lemma-wasm"
+description = "WebAssembly bindings for the Lemma core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lemma-core.workspace = true
+wasm-bindgen.workspace = true
+
+# Not `workspace = true`: wasm-bindgen's generated glue needs `unsafe`, which the
+# workspace forbids. This crate must contain only binding code.
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

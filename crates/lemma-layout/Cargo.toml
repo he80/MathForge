@@ -1,0 +1,13 @@
+[package]
+name = "lemma-layout"
+description = "Math layout for Lemma (OpenType MATH), shared by screen, export, CLI and MCP"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

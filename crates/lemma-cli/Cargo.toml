@@ -1,0 +1,19 @@
+[package]
+name = "lemma-cli"
+description = "The `lemma` command-line tool: check, eval, export and MCP server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "lemma"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+lemma-core.workspace = true
+
+[lints]
+workspace = true

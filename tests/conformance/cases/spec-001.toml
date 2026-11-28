@@ -1,0 +1,413 @@
+# SPEC-001 §11 conformance cases (docs/specs/SPEC-001-math-document-model.md).
+#
+# Linear test notation (to be formalized in SPEC-008):
+#   :=      definition (≔)          ≡      global definition
+#   =       evaluate (trailing)     ⩵      equation (solve blocks)
+#   [u]     unit template, e.g. 12.5[kN]
+#   a/b     fraction template       x^2 / x²   superscript
+#   _x      literal subscript (g_n); in ∫ Σ the _lo ^hi are bounds
+#   ⟦unknowns; constraints⟧   solve block; `x ← 1` gives a guess
+#
+# Defaults: unit system SI, sigFigs 4, exactDigits 10.
+# `at` = index of the region whose result is checked (default: last).
+# All cases start as expected-fail; promote to `status = "required"` as the engine lands.
+
+spec = "SPEC-001"
+default_status = "expected-fail"
+
+[[case]]
+id = "001"
+title = "integer addition"
+regions = ["2+3="]
+expect = "5"
+
+[[case]]
+id = "002"
+title = "decimal literals are exact"
+regions = ["0.1+0.2="]
+expect = "0.3"
+
+[[case]]
+id = "003"
+title = "non-terminating exact result is rounded and marked"
+regions = ["1/3="]
+expect = "≈ 0.3333"
+
+[[case]]
+id = "004"
+title = "implicit multiplication"
+regions = ["x:=3", "2x="]
+expect = "6"
+
+[[case]]
+id = "005"
+title = "stress with auto-prefix"
+regions = ["F:=12.5[kN]", "A:=250[mm²]", "σ:=F/A", "σ="]
+expect = "50 MPa"
+
+[[case]]
+id = "006"
+title = "adding length and time"
+regions = ["5[m]+3[s]="]
+diagnostics = [{ code = "E-DIM-ADD" }]
+
+[[case]]
+id = "007"
+title = "inch to mm is exact"
+regions = ["1[in]="]
+result_unit = "mm"
+expect = "25.4 mm"
+
+[[case]]
+id = "008"
+title = "pound-force exceeds exactDigits"
+regions = ["1[lbf]="]
+result_unit = "N"
+expect = "≈ 4.448 N"
+note = "exact value 4.4482216152605 N on hover"
+
+[[case]]
+id = "009"
+title = "Celsius point to kelvin"
+regions = ["20[°C]="]
+result_unit = "K"
+expect = "293.15 K"
+
+[[case]]
+id = "010"
+title = "adding two temperature points"
+regions = ["20[°C]+10[°C]="]
+diagnostics = [{ code = "E-AFFINE-ADD" }]
+
+[[case]]
+id = "011"
+title = "point minus point is a delta (K)"
+regions = ["30[°C]−20[°C]="]
+result_unit = "K"
+expect = "10 K"
+
+[[case]]
+id = "012"
+title = "delta displayed in °C has no offset"
+regions = ["30[°C]−20[°C]="]
+result_unit = "°C"
+expect = "10 Δ°C"
+
+[[case]]
+id = "013"
+title = "Fahrenheit to Celsius"
+regions = ["68[°F]="]
+result_unit = "°C"
+expect = "20 °C"
+
+[[case]]
+id = "014"
+title = "scaling a Celsius point warns"
+regions = ["2·20[°C]="]
+expect = "586.3 K"
+diagnostics = [{ code = "W-AFFINE-SCALE" }]
+
+[[case]]
+id = "015"
+title = "sine of degrees"
+regions = ["sin(30°)="]
+expect = "0.5"
+
+[[case]]
+id = "016"
+title = "sine of a length"
+regions = ["sin(2[m])="]
+diagnostics = [{ code = "E-DIM-FN-ARG" }]
+
+[[case]]
+id = "017"
+title = "sine of a dimensionless number assumes radians"
+regions = ["sin(0.5)="]
+expect = "0.4794"
+diagnostics = [{ code = "I-ANGLE-RAD-ASSUMED" }]
+
+[[case]]
+id = "018"
+title = "square root of an area"
+regions = ["√(16[m²])="]
+expect = "4 m"
+
+[[case]]
+id = "019"
+title = "rational power of a volume"
+regions = ["(8[m³])^(1/3)="]
+expect = "2 m"
+
+[[case]]
+id = "020"
+title = "dimensional exponent"
+regions = ["2^(3[m])="]
+diagnostics = [{ code = "E-DIM-POW-EXP" }]
+
+[[case]]
+id = "021"
+title = "log of a pressure ratio"
+regions = ["ln(10[kPa]/1[kPa])="]
+expect = "2.303"
+
+[[case]]
+id = "022"
+title = "log of a pressure"
+regions = ["ln(5[kPa])="]
+diagnostics = [{ code = "E-DIM-FN-ARG" }]
+
+[[case]]
+id = "023"
+title = "redefinition (SSA)"
+regions = ["x:=2", "x:=x+1", "x="]
+expect = "3"
+
+[[case]]
+id = "024"
+title = "use before definition"
+regions = ["y=", "y:=4"]
+diagnostics = [{ code = "E-UNDEFINED", at = 0 }]
+
+[[case]]
+id = "025"
+title = "global definition below its use"
+regions = ["W:=10[kg]·g_n", "W=", "g_n≡9.80665[m/s²]"]
+at = 1
+expect = "98.0665 N"
+
+[[case]]
+id = "026"
+title = "user function"
+regions = ["f(x):=x²+1", "f(3)="]
+expect = "10"
+
+[[case]]
+id = "027"
+title = "user function rejects a dimensional argument at the call site"
+regions = ["f(x):=x²+1", "f(3[m])="]
+diagnostics = [{ code = "E-DIM-ADD" }]
+
+[[case]]
+id = "028"
+title = "user functions are dimension-polymorphic"
+regions = ["g(x):=x²", "g(3[m])="]
+expect = "9 m²"
+
+[[case]]
+id = "029"
+title = "a(b+c) with non-function a is a product"
+regions = ["a:=2", "b:=1", "c:=4", "a(b+c)="]
+expect = "10"
+
+[[case]]
+id = "030"
+title = "xy is one identifier; split offered as a fix"
+regions = ["x:=2", "y:=3", "xy="]
+diagnostics = [{ code = "E-UNDEFINED" }]
+note = "quick fix: Split into x·y"
+
+[[case]]
+id = "031"
+title = "scientific literal"
+regions = ["2e3="]
+expect = "2000"
+
+[[case]]
+id = "032"
+title = "2e is 2·e"
+regions = ["2e="]
+expect = "5.437"
+
+[[case]]
+id = "033"
+title = "complex magnitude"
+regions = ["|3+4i|="]
+expect = "5"
+
+[[case]]
+id = "034"
+title = "bare i is an ordinary identifier"
+regions = ["i:=2", "i²="]
+expect = "4"
+
+[[case]]
+id = "035"
+title = "square root of a negative is complex"
+regions = ["√(−4)="]
+expect = "2i"
+diagnostics = [{ code = "I-COMPLEX-RESULT" }]
+
+[[case]]
+id = "036"
+title = "factorial"
+regions = ["5!="]
+expect = "120"
+
+[[case]]
+id = "037"
+title = "percent"
+regions = ["50%·80="]
+expect = "40"
+
+[[case]]
+id = "038"
+title = "unary minus binds looser than power"
+regions = ["−2²="]
+expect = "−4"
+
+[[case]]
+id = "039"
+title = "power is right-associative"
+regions = ["2^3^2="]
+expect = "512"
+
+[[case]]
+id = "040"
+title = "prefix function argument extends over implicit product"
+regions = ["x:=π/4", "sin 2x="]
+expect = "1"
+
+[[case]]
+id = "041"
+title = "a function name ends the previous argument"
+regions = ["x:=2", "sin x cos x="]
+expect = "−0.3784"
+
+[[case]]
+id = "042"
+title = "matrix inverse is exact"
+regions = ["[[1,2],[3,4]]^−1="]
+expect = "[[−2, 1], [1.5, −0.5]]"
+
+[[case]]
+id = "043"
+title = "element-wise dimension error"
+regions = ["[1[m], 2[s]] + [1[m], 1[m]]="]
+diagnostics = [{ code = "E-DIM-ADD" }]
+note = "reported at element 2"
+
+[[case]]
+id = "044"
+title = "definite integral"
+regions = ["∫_0^1 x² dx="]
+expect = "0.3333"
+
+[[case]]
+id = "045"
+title = "integral carries units"
+regions = ["∫_0^{2[s]} 3[m/s²]·t dt="]
+expect = "6 m"
+
+[[case]]
+id = "046"
+title = "derivative at a point"
+regions = ["x:=2", "d/dx(x³)="]
+expect = "12"
+
+[[case]]
+id = "047"
+title = "finite sum"
+regions = ["Σ_{k=1}^{10} k="]
+expect = "55"
+
+[[case]]
+id = "048"
+title = "solve block with a guess"
+regions = ["⟦x ← 1; x²⩵2⟧", "x="]
+expect = "1.414"
+
+[[case]]
+id = "049"
+title = "solve block infers the unknown's dimension"
+regions = ["F:=10[N]", "m:=2[kg]", "⟦a; F⩵m·a⟧", "a="]
+expect = "5 m/s²"
+diagnostics = [{ code = "W-SOLVE-DEFAULT-GUESS", at = 2 }]
+
+[[case]]
+id = "050"
+title = "Hz to rad/s warns about 2π"
+regions = ["1[Hz]="]
+result_unit = "rad/s"
+expect = "1 rad/s"
+diagnostics = [{ code = "W-ANGLE-HZ" }]
+
+[[case]]
+id = "051"
+title = "torque to energy"
+regions = ["1[N·m]="]
+result_unit = "J"
+expect = "1 J"
+
+[[case]]
+id = "052"
+title = "gauge pressure adds the reference"
+regions = ["10[psig]="]
+result_unit = "kPa"
+expect = "≈ 170.3 kPa"
+diagnostics = [{ code = "W-GAUGE-REF" }]
+
+[[case]]
+id = "053"
+title = "deprecated US survey foot"
+regions = ["1[ftUS]="]
+result_unit = "m"
+expect = "≈ 0.3048 m"
+diagnostics = [{ code = "W-UNIT-DEPRECATED" }]
+
+[[case]]
+id = "054"
+title = "gallon is ambiguous in an SI notebook"
+regions = ["1[gal]="]
+result_unit = "L"
+diagnostics = [{ code = "E-UNIT-AMBIG" }]
+note = "fixes: US gallon / Imperial gallon"
+
+[[case]]
+id = "054b"
+title = "gallon is the US gallon in a US notebook"
+regions = ["1[gal]="]
+result_unit = "L"
+settings = { unitSystem = "US" }
+expect = "3.785411784 L"
+diagnostics = [{ code = "I-UNIT-VARIANT" }]
+
+[[case]]
+id = "055"
+title = "exact unit symbol beats prefix split"
+regions = ["1[min]="]
+result_unit = "s"
+expect = "60 s"
+
+[[case]]
+id = "056"
+title = "Nm is not a unit"
+regions = ["1[Nm]="]
+diagnostics = [{ code = "E-UNIT-UNKNOWN" }]
+note = "suggestion: N·m"
+
+[[case]]
+id = "057"
+title = "inline slash followed by implicit product"
+regions = ["1[kg/m s]="]
+result_unit = "kg/(m·s)"
+expect = "1 kg/(m·s)"
+diagnostics = [{ code = "W-AMBIGUOUS-SLASH" }]
+
+[[case]]
+id = "058"
+title = "chained comparison"
+regions = ["x:=0.5", "0<x<1="]
+expect = "true"
+
+[[case]]
+id = "059"
+title = "define and show"
+regions = ["x:=5[m]="]
+expect = "5 m"
+
+[[case]]
+id = "060"
+title = "incomplete input is a parse error, not a crash"
+regions = ["p:=3+"]
+diagnostics = [{ code = "E-PARSE-TRAILING-OP" }]
+note = "tree must save and reload unchanged"
