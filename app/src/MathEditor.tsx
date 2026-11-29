@@ -20,18 +20,26 @@ function onlyHoles(r: LineResult): boolean {
   return r.diagnostics.length > 0 && r.diagnostics.every((c) => c === "E-PARSE-EMPTY-SLOT");
 }
 
-/** Plain text of a display tree (`12.5 kN`), for comparing with a result. */
+const SUPERSCRIPT: Record<string, string> = {
+  "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "−": "⁻", "-": "⁻",
+};
+
+/** Plain text of a display tree (`12.5 kN`, `8.33×10⁶ mm⁴`), for comparing with a result. */
 function flat(p: PrettyNode): string {
   if ("k" in p) return p.s;
   if ("row" in p) return p.row.map(flat).join(" ");
-  return "0000"; // structured parts never match a plain result
+  if ("sup" in p && "k" in p.sup[1] && /^[−-]?\d+$/.test(p.sup[1].s)) {
+    return flat(p.sup[0]) + [...p.sup[1].s].map((c) => SUPERSCRIPT[c]).join("");
+  }
+  return "⟨structure⟩"; // other structures never match a plain result
 }
 
 /** A definition whose value is exactly what is written (`F = 12.5 kN`) needs no result chip. */
-function redundant(r: LineResult | undefined): boolean {
+export function redundant(r: LineResult | undefined): boolean {
   if (!r || r.kind !== "define" || !r.display || !r.pretty || !("row" in r.pretty)) return false;
   const rhs = r.pretty.row[r.pretty.row.length - 1];
-  return !!rhs && flat(rhs) === r.display && r.diagnostics.length === 0;
+  const squash = (t: string) => t.replace(/\s+/g, "");
+  return !!rhs && squash(flat(rhs)) === squash(r.display) && r.diagnostics.length === 0;
 }
 
 export const CARET = "‸";

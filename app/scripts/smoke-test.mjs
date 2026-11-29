@@ -333,6 +333,27 @@ try {
     console.log("skip: no built lemma binary for the CLI cross-check");
   }
 
+  // 10. Print / Save as PDF: the print stylesheet shows only the document view.
+  await send("Emulation.setEmulatedMedia", { media: "print" });
+  const printed = await run(`() => {
+    const view = document.querySelector('.print-view');
+    const shown = (el) => !!el && getComputedStyle(el).display !== 'none';
+    return {
+      view: shown(view),
+      toolbar: shown(document.querySelector('.app > header')),
+      title: view.querySelector('h1')?.textContent ?? null,
+      math: view.querySelectorAll('.p-math .m-math').length,
+      results: [...view.querySelectorAll('.p-result')].map(e => e.textContent),
+    };
+  }`);
+  const pdf = Buffer.from((await send("Page.printToPDF", { printBackground: false })).data, "base64");
+  await send("Emulation.setEmulatedMedia", { media: "" });
+  if (process.env.SCREENSHOT) writeFileSync(process.env.SCREENSHOT.replace(/\.png$/, ".pdf"), pdf);
+  console.log("print:", printed, `${pdf.length} bytes of PDF`);
+  check(printed.view && !printed.toolbar && printed.math > 3, "print layout: document only, lines as math");
+  check(printed.results.includes("≈ 31.26 mm") && printed.results.includes("= 25 kN·m"), "print layout shows results");
+  check(pdf.subarray(0, 5).toString() === "%PDF-" && pdf.length > 5000, "Save as PDF produces a PDF");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

@@ -936,6 +936,8 @@ kbd {
 }
 
 .m-id {
+  /* Cambria has a real italic (Cambria Math has none, and print drops synthesized italics). */
+  font-family: Cambria, "STIX Two Text", "Times New Roman", serif;
   font-style: italic;
   color: var(--name);
   padding-right: 0.05em;
@@ -1087,4 +1089,144 @@ kbd {
   font: 17px/1 "Cambria Math", "STIX Two Math", "Times New Roman", serif;
   min-width: 2.6em;
   padding: 4px 8px;
+}
+
+/* ------------------------------------------------------------------ print / PDF */
+.print-view {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 16mm 15mm;
+  }
+
+  html,
+  body,
+  #root,
+  .app {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+
+  .app > :not(.print-view) {
+    display: none !important;
+  }
+
+  .print-view {
+    /* Always light, whatever the screen theme. */
+    --ink: #111;
+    --name: #4b2a86;
+    --num: #111;
+    --unit: #0a6b52;
+    --op: #333;
+    --fn: #8a3a0c;
+    --accent: #1f56b3;
+    --comment: #666;
+    --line: #ccc;
+    display: block;
+    color: var(--ink);
+    font: 10.5pt/1.45 var(--sans);
+  }
+
+  .p-head {
+    border-bottom: 1.5px solid #222;
+    margin-bottom: 14px;
+    padding-bottom: 6px;
+  }
+
+  .p-head h1 {
+    font-size: 19pt;
+    margin: 0 0 2px;
+  }
+
+  .p-meta,
+  .p-foot {
+    font-size: 8.5pt;
+    color: #666;
+  }
+
+  .p-foot {
+    margin-top: 18px;
+    border-top: 1px solid #ccc;
+    padding-top: 5px;
+  }
+
+  .p-row {
+    display: flex;
+    gap: 18px;
+    align-items: flex-start;
+    margin-bottom: 12px;
+  }
+
+  .p-box {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .p-box.math {
+    break-inside: avoid;
+    border-left: 2.5px solid #d5dbe5;
+    padding: 2px 0 2px 12px;
+  }
+
+  .p-box .md h1,
+  .p-box .md h2,
+  .p-box .md h3 {
+    margin-top: 0;
+    break-after: avoid;
+  }
+
+  .p-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    min-height: 26px;
+    padding: 2px 0;
+    break-inside: avoid;
+  }
+
+  .p-math {
+    font: 13.5pt/1 "Cambria Math", "STIX Two Math", "Latin Modern Math", "Times New Roman", serif;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .p-math .m-frac {
+    font-size: 0.85em;
+    line-height: 1.2;
+  }
+
+  .p-math code {
+    font: 10pt var(--mono);
+  }
+
+  .p-result {
+    font: 12.5pt "Cambria Math", "STIX Two Math", "Times New Roman", serif;
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .p-error {
+    color: #b3202c;
+    font-size: 9pt;
+  }
+
+  .p-note {
+    font-style: italic;
+    color: #555;
+    margin: 4px 0 2px;
+  }
+
+  .p-gap {
+    height: 8px;
+  }
+
+  .m-hole {
+    border-color: #999;
+    background: none;
+  }
 }

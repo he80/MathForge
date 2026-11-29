@@ -27,6 +27,7 @@ import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth } from "./MathEditor";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
+import { PrintView } from "./PrintView";
 
 const STORAGE_KEY = "lemma.playground.v3";
 // Boxes whose tops are this close count as one row (SPEC-001 §3, same as the CLI).
@@ -80,7 +81,7 @@ function loadSaved(): Saved {
 }
 
 /** SPEC-001 §3 reading order: rows by top edge (within a tolerance), left to right in a row. */
-function readingOrder(boxes: Box[]): Box[] {
+function readingRows(boxes: Box[]): Box[][] {
   const sorted = [...boxes].sort((a, b) => a.y - b.y || a.x - b.x);
   const rows: Box[][] = [];
   for (const b of sorted) {
@@ -88,8 +89,10 @@ function readingOrder(boxes: Box[]): Box[] {
     if (row && b.y <= row[0]!.y + ROW_TOLERANCE) row.push(b);
     else rows.push([b]);
   }
-  return rows.flatMap((r) => r.sort((a, b) => a.x - b.x || a.y - b.y));
+  return rows.map((r) => r.sort((a, b) => a.x - b.x || a.y - b.y));
 }
+
+const readingOrder = (boxes: Box[]): Box[] => readingRows(boxes).flat();
 
 function estimateHeight(b: Box): number {
   const n = b.text.split("\n").length;
@@ -522,6 +525,15 @@ export function App() {
                 <button onClick={() => void openFile()}>Open… <kbd>Ctrl+O</kbd></button>
                 <button onClick={() => void saveFile(false)}>Save <kbd>Ctrl+S</kbd></button>
                 <button onClick={() => void saveFile(true)}>Save as… <kbd>Ctrl+Shift+S</kbd></button>
+                <button
+                  onClick={() => {
+                    setFileMenu(false);
+                    // Let the menu close before the print dialog takes over.
+                    requestAnimationFrame(() => window.print());
+                  }}
+                >
+                  Print / Save as PDF… <kbd>Ctrl+P</kbd>
+                </button>
               </div>
             )}
           </div>
@@ -733,6 +745,7 @@ export function App() {
               <li><b>Open</b> (<kbd>Ctrl+O</kbd>), or drop a <code>.lemma</code> file onto the page.</li>
               <li>The page is also kept in this browser between visits, but files are the safe copy.</li>
               <li>The command line reads the same files: <code>lemma eval page.lemma</code>, <code>lemma check page.lemma</code>.</li>
+              <li><b>Print / Save as PDF</b> (<kbd>Ctrl+P</kbd>) prints the page as a clean document; choose <i>Save as PDF</i> as the printer for a PDF file.</li>
             </ul>
           </aside>
         )}
@@ -749,6 +762,14 @@ export function App() {
         Preview of the Lemma calculation engine{ready ? ` v${engineVersion()}` : ""} · runs offline
         in your browser · free and open source
       </footer>
+      <PrintView
+        title={title}
+        rows={readingRows(boxes)}
+        results={resultsByBox}
+        units={units === "SI-mm" ? "SI (mm, MPa)" : units === "US" ? "US customary" : "SI"}
+        mode={mode}
+        version={ready ? engineVersion() : ""}
+      />
     </div>
   );
 }
