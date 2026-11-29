@@ -34,9 +34,13 @@ fn drag_solve_time_for_100_constraints() {
         worst
     );
     assert_eq!(constraints, 100);
-    // Loose regression bound (CI machines vary); the 4 ms target is tracked in the spike report.
-    assert!(
-        worst < std::time::Duration::from_millis(100),
-        "drag solve took {worst:?}"
-    );
+    // Timing only means something in optimized builds (a debug build is ~20× slower, which made
+    // this flaky). Loose regression bound for CI machines; the 4 ms target is tracked in the
+    // solver report and measured with `--release`.
+    if !cfg!(debug_assertions) {
+        assert!(
+            worst < std::time::Duration::from_millis(25),
+            "drag solve took {worst:?}"
+        );
+    }
 }
