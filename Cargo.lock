@@ -273,6 +273,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "lemma-core",
+ "lemma-export",
  "lemma-format",
  "serde_json",
 ]
@@ -299,6 +300,10 @@ dependencies = [
 [[package]]
 name = "lemma-export"
 version = "0.0.0"
+dependencies = [
+ "lemma-core",
+ "lemma-format",
+]
 
 [[package]]
 name = "lemma-format"

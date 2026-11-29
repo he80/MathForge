@@ -1,80 +1,9 @@
 //! Evaluating a saved `.lemma` notebook: calculation (`sheet`) regions in reading order,
 //! exactly as the playground evaluates the page on screen.
 
-use lemma_core::{LineKind, Settings, SheetLine, evaluate_sheet};
-use lemma_format::{Notebook, reading_order};
+use lemma_core::{LineKind, SheetLine};
+pub use lemma_export::{BoxResult, evaluate};
 use serde_json::{Value, json};
-
-/// The results of one calculation box.
-pub struct BoxResult {
-    /// 1-based page number.
-    pub page: usize,
-    /// 1-based calculation number on its page, in reading order.
-    pub number: usize,
-    /// Region ID.
-    pub id: String,
-    /// Source lines with their results.
-    pub lines: Vec<(String, Option<SheetLine>)>,
-}
-
-/// Settings from the notebook (unit system and mode), defaulting like the app.
-pub fn settings(nb: &Notebook) -> Settings {
-    let mut pairs = Vec::new();
-    for key in ["unitSystem", "mode"] {
-        if let Some(v) = nb.setting(key) {
-            pairs.push((key.to_string(), v.to_string()));
-        }
-    }
-    Settings::from_pairs(&pairs).unwrap_or_default()
-}
-
-/// Evaluates every calculation box. Pages are read in order and share one scope (SPEC-001 §7.2,
-/// `scope: continue`); an `isolated` page starts a fresh scope.
-pub fn evaluate(nb: &Notebook) -> Vec<BoxResult> {
-    let settings = settings(nb);
-    let tolerance = nb.row_tolerance();
-    let mut out = Vec::new();
-    let mut chunk: Vec<(usize, usize, String, String)> = Vec::new();
-    let flush = |chunk: &mut Vec<(usize, usize, String, String)>, out: &mut Vec<BoxResult>| {
-        let joined = chunk
-            .iter()
-            .map(|c| c.3.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut results = evaluate_sheet(&joined, &settings).into_iter();
-        for (page, number, id, text) in chunk.drain(..) {
-            let lines = text
-                .split('\n')
-                .map(|l| (l.to_string(), results.next()))
-                .collect();
-            out.push(BoxResult {
-                page,
-                number,
-                id,
-                lines,
-            });
-        }
-    };
-    for (p, page) in nb.pages_in_order().into_iter().enumerate() {
-        if page.scope == "isolated" {
-            flush(&mut chunk, &mut out);
-        }
-        let mut number = 0;
-        for r in reading_order(&page.regions, tolerance) {
-            if r.kind == "sheet" {
-                number += 1;
-                chunk.push((
-                    p + 1,
-                    number,
-                    r.id.clone(),
-                    r.text.clone().unwrap_or_default(),
-                ));
-            }
-        }
-    }
-    flush(&mut chunk, &mut out);
-    out
-}
 
 fn is_error(l: &SheetLine) -> bool {
     l.result.diagnostics.iter().any(|c| c.starts_with("E-"))

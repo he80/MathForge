@@ -66,11 +66,10 @@ fn sheet(id: &str, x: i64, y: i64, text: &str) -> Region {
     }
 }
 
-#[test]
-fn check_reports_errors_with_exit_code_1() {
+fn notebook(title: &str, regions: Vec<Region>) -> Notebook {
     let mut settings = Map::new();
     settings.insert("unitSystem".into(), json!("SI"));
-    let nb = Notebook {
+    Notebook {
         manifest: Manifest {
             format: "lemma".into(),
             format_version: lemma_format::FORMAT_VERSION.into(),
@@ -82,7 +81,7 @@ fn check_reports_errors_with_exit_code_1() {
             },
             notebook: NotebookInfo {
                 id: "N".into(),
-                title: "Errors".into(),
+                title: title.into(),
                 settings,
                 extra: Map::new(),
             },
@@ -98,15 +97,23 @@ fn check_reports_errors_with_exit_code_1() {
             kind: "canvas".into(),
             template: json!({"type": "grid"}),
             scope: "continue".into(),
-            // The right box is read after the left one (same row), so `F` is defined.
-            regions: vec![
-                sheet("R2", 12000, 1000, "F + 3[s] ==\nF =="),
-                sheet("R1", 1000, 1000, "F = 12[kN]"),
-            ],
+            regions,
             extra: Map::new(),
         }],
         other_parts: vec![],
-    };
+    }
+}
+
+#[test]
+fn check_reports_errors_with_exit_code_1() {
+    // The right box is read after the left one (same row), so `F` is defined.
+    let nb = notebook(
+        "Errors",
+        vec![
+            sheet("R2", 12000, 1000, "F + 3[s] ==\nF =="),
+            sheet("R1", 1000, 1000, "F = 12[kN]"),
+        ],
+    );
     let path = std::env::temp_dir().join(format!("lemma-check-{}.lemma", std::process::id()));
     std::fs::write(&path, lemma_format::write(&nb).unwrap()).unwrap();
     let path_str = path.to_string_lossy().into_owned();
@@ -131,4 +138,73 @@ fn rejects_files_that_are_not_lemma() {
     let (code, _) = lemma(&["eval", &path.to_string_lossy()]);
     assert_eq!(code, 2);
     let _ = std::fs::remove_file(path);
+}
+
+fn export(nb: &Notebook, to: &str) -> String {
+    let dir = std::env::temp_dir();
+    let input = dir.join(format!("lemma-export-{}-{to}.lemma", std::process::id()));
+    std::fs::write(&input, lemma_format::write(nb).unwrap()).unwrap();
+    let (code, out) = lemma(&["export", &input.to_string_lossy(), "--to", to, "-o", "-"]);
+    let _ = std::fs::remove_file(input);
+    assert_eq!(code, 0, "{out}");
+    out
+}
+
+#[test]
+fn exports_latex_markdown_and_html() {
+    let mut note = sheet("T", 1000, 0, "");
+    note.kind = "text".into();
+    note.text = None;
+    note.markdown = Some("## Stress <script>alert(1)</script>\nσ = **F / A**".into());
+    let source = "# Inputs\nF = 12.5 kN\nA = 250 mm²\nσ = F / A\nσ == MPa\nF + 3 s ==";
+    let nb = notebook("Bar & <b>", vec![note, sheet("S", 1000, 2000, source)]);
+
+    let tex = export(&nb, "tex");
+    for expected in [
+        r"\documentclass",
+        r"{\LARGE\bfseries Bar \& <b>\par}",
+        r"\textit{Inputs}",
+        r"F &= 12.5 \,\mathrm{kN}",
+        r"\sigma &= \frac{F}{A}",
+        r"&= 50\,\mathrm{MPa}",
+        r"\color{red}",
+        r"\ensuremath{\sigma} = \textbf{F / A}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected}:\n{tex}");
+    }
+
+    let md = export(&nb, "md");
+    assert!(md.starts_with("# Bar & <b>\n"), "{md}");
+    assert!(
+        md.contains("$$\n\\begin{aligned}\nF &= 12.5 \\,\\mathrm{kN}"),
+        "{md}"
+    );
+    assert!(md.contains("> ✕ `F + 3 s ==`: cannot add"), "{md}");
+
+    let html = export(&nb, "html");
+    assert!(html.starts_with("<!doctype html>"), "{html}");
+    assert!(
+        html.contains("<title>Bar &amp; &lt;b&gt;</title>"),
+        "{html}"
+    );
+    assert!(!html.contains("<script>"), "text is escaped: {html}");
+    assert!(
+        html.contains("<mfrac><mrow><mi>F</mi></mrow><mrow><mi>A</mi></mrow></mfrac>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<span class=\"res\">= 50 MPa</span>"),
+        "{html}"
+    );
+    assert!(html.contains("class=\"err\""), "{html}");
+}
+
+#[test]
+fn pdf_export_explains_what_to_do_instead() {
+    let out = Command::new(env!("CARGO_BIN_EXE_lemma"))
+        .args(["export", &fixture(), "--to", "pdf"])
+        .output()
+        .expect("run lemma");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Print / Save as PDF"));
 }

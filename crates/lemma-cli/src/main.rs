@@ -62,14 +62,15 @@ enum Command {
         #[arg(long)]
         csv: bool,
     },
-    /// Export to PDF, DOCX, LaTeX, Markdown or HTML
+    /// Export to LaTeX, Markdown or HTML (PDF and DOCX planned)
     Export {
         file: PathBuf,
         #[arg(long = "to", value_enum)]
         format: ExportFormat,
-        /// as-shown | calc-report | student | clean
+        /// as-shown | calc-report | student | clean (only as-shown so far)
         #[arg(long)]
         profile: Option<String>,
+        /// Output file (default: next to the input; `-` prints to the terminal)
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -179,12 +180,78 @@ fn check_file(path: &std::path::Path) -> ExitCode {
     }
 }
 
+/// `lemma export file.lemma --to tex|md|html [-o out]`: writes the page as a document.
+fn export_file(
+    path: &std::path::Path,
+    format: ExportFormat,
+    profile: Option<&str>,
+    output: Option<&std::path::Path>,
+) -> ExitCode {
+    let ext = match format {
+        ExportFormat::Tex => "tex",
+        ExportFormat::Md => "md",
+        ExportFormat::Html => "html",
+        ExportFormat::Pdf | ExportFormat::Docx => {
+            eprintln!(
+                "lemma export: {} is not available from the command line yet (it comes with the \
+                 built-in typesetter, BLUEPRINT §1.4). For a PDF now: `--to html` and print the \
+                 page, use `--to tex` with pdflatex, or File ▸ Print / Save as PDF in the app.",
+                if matches!(format, ExportFormat::Pdf) {
+                    "PDF"
+                } else {
+                    "DOCX"
+                }
+            );
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(p) = profile.filter(|p| *p != "as-shown") {
+        eprintln!("lemma export: profile `{p}` is not available yet; exporting as shown");
+    }
+    let nb = match open(path) {
+        Ok(nb) => nb,
+        Err(code) => return code,
+    };
+    let doc = lemma_export::document(&nb);
+    let engine = lemma_core::ENGINE_VERSION;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let text = match format {
+        ExportFormat::Tex => lemma_export::latex::write(&doc, &name, engine),
+        ExportFormat::Md => lemma_export::markdown::write(&doc, engine),
+        _ => lemma_export::html::write(&doc, engine),
+    };
+    let out = output.map_or_else(|| path.with_extension(ext), std::path::Path::to_path_buf);
+    if out.as_os_str() == "-" {
+        print!("{text}");
+        return ExitCode::SUCCESS;
+    }
+    if let Err(e) = std::fs::write(&out, text) {
+        eprintln!("cannot write {}: {e}", out.display());
+        return ExitCode::from(1);
+    }
+    let errors = notebook::error_count(&notebook::evaluate(&nb));
+    println!("wrote {}", out.display());
+    if errors > 0 {
+        eprintln!("note: {errors} line(s) have errors; they are marked in the export");
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
         Command::Calc { expression } => calc(expression),
         Command::Eval { file, json } => eval_file(file, *json),
         Command::Check { file } => check_file(file),
+        Command::Export {
+            file,
+            format,
+            profile,
+            output,
+        } => export_file(file, *format, profile.as_deref(), output.as_deref()),
         other => {
             eprintln!(
                 "lemma {}: not implemented yet (engine {}, pre-alpha). See docs/BLUEPRINT.md §1.6.",

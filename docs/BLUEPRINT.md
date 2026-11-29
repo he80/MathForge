@@ -298,6 +298,8 @@ notebook ─► Export IR (core)                          ┌─► PDF     (Typ
 
 Every profile can include or exclude ink, disabled regions and AI-drafted regions that haven't been accepted.
 
+**Status (2026-11-29).** `lemma-export` builds the Export IR from a `.lemma` file (pages → rows of regions in reading order → Markdown text or calculation lines with display trees and results) and writes **LaTeX** (`amsmath`; Greek and symbols mapped to macros so pdflatex works; side-by-side regions as minipages), **Markdown** (`$$\begin{aligned}…$$`) and **HTML** (self-contained, MathML, print-ready). Profile: as shown. The playground prints the same document view through the browser (*Print / Save as PDF*), which covers PDF until the embedded Typst writer lands; DOCX follows on the same IR.
+
 **Quality gates (CI):**
 - Golden-file tests. Output is byte-deterministic, with timestamps fixed from the notebook's revision.
 - Every exported `.tex` must compile with `tectonic`, with no edits.

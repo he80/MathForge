@@ -1,0 +1,81 @@
+//! Markdown writer: text boxes as written, calculations as `$$ \begin{aligned} … $$` blocks
+//! (rendered by GitHub, GitLab, Obsidian, VS Code, Jupyter and most static-site tools).
+
+use crate::ir::{Block, Document, Line};
+use crate::latex;
+
+fn calc(ls: &[Line], out: &mut String) {
+    let mut group: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let flush = |group: &mut Vec<String>, errors: &mut Vec<String>, out: &mut String| {
+        if !group.is_empty() {
+            out.push_str("$$\n\\begin{aligned}\n");
+            out.push_str(&group.join(" \\\\\n"));
+            out.push_str("\n\\end{aligned}\n$$\n\n");
+            group.clear();
+        }
+        for e in errors.drain(..) {
+            out.push_str(&format!("> ✕ {e}\n\n"));
+        }
+    };
+    for l in ls {
+        match l {
+            Line::Blank => {}
+            Line::Note(t) => {
+                flush(&mut group, &mut errors, out);
+                out.push_str(&format!("*{}*\n\n", t.replace('*', "\\*")));
+            }
+            Line::Math {
+                source,
+                pretty,
+                result,
+                error,
+            } => {
+                group.push(latex::line(
+                    source,
+                    pretty.as_ref(),
+                    result.as_ref(),
+                    None,
+                    false,
+                ));
+                if let Some(e) = error {
+                    errors.push(format!("`{}`: {e}", source.trim().replace('`', "'")));
+                }
+            }
+        }
+    }
+    flush(&mut group, &mut errors, out);
+}
+
+/// The whole document.
+pub fn write(doc: &Document, engine: &str) -> String {
+    let title = if doc.title.is_empty() {
+        "Untitled"
+    } else {
+        &doc.title
+    };
+    let mut out = format!("# {title}\n\n*{}*\n\n", doc.settings_line());
+    for (p, page) in doc.pages.iter().enumerate() {
+        if p > 0 {
+            out.push_str("---\n\n");
+        }
+        for row in page {
+            for item in &row.items {
+                match &item.block {
+                    Block::Text(md) => {
+                        let md = md.trim();
+                        if !md.is_empty() {
+                            out.push_str(md);
+                            out.push_str("\n\n");
+                        }
+                    }
+                    Block::Calc(ls) => calc(ls, &mut out),
+                }
+            }
+        }
+    }
+    out.push_str(&format!(
+        "<sub>Calculated with Lemma (engine {engine}), free and open source.</sub>\n"
+    ));
+    out
+}

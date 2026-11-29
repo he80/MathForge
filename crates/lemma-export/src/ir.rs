@@ -1,0 +1,325 @@
+//! Evaluating a notebook and the Export IR built from it.
+
+use lemma_core::pretty::Pretty;
+use lemma_core::{LineKind, Settings, SheetLine, evaluate_sheet};
+use lemma_format::{Anchor, Notebook, Region, reading_order, reading_rows};
+
+/// The results of one calculation box.
+pub struct BoxResult {
+    /// 1-based page number.
+    pub page: usize,
+    /// 1-based calculation number on its page, in reading order.
+    pub number: usize,
+    /// Region ID.
+    pub id: String,
+    /// Source lines with their results.
+    pub lines: Vec<(String, Option<SheetLine>)>,
+}
+
+/// Settings from the notebook (unit system and mode), defaulting like the app.
+pub fn settings(nb: &Notebook) -> Settings {
+    let mut pairs = Vec::new();
+    for key in ["unitSystem", "mode"] {
+        if let Some(v) = nb.setting(key) {
+            pairs.push((key.to_string(), v.to_string()));
+        }
+    }
+    Settings::from_pairs(&pairs).unwrap_or_default()
+}
+
+/// Evaluates every calculation box, exactly as the playground evaluates the page. Pages are
+/// read in order and share one scope (SPEC-001 §7.2, `scope: continue`); an `isolated` page
+/// starts a fresh scope.
+pub fn evaluate(nb: &Notebook) -> Vec<BoxResult> {
+    let settings = settings(nb);
+    let tolerance = nb.row_tolerance();
+    let mut out = Vec::new();
+    let mut chunk: Vec<(usize, usize, String, String)> = Vec::new();
+    let flush = |chunk: &mut Vec<(usize, usize, String, String)>, out: &mut Vec<BoxResult>| {
+        let joined = chunk
+            .iter()
+            .map(|c| c.3.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut results = evaluate_sheet(&joined, &settings).into_iter();
+        for (page, number, id, text) in chunk.drain(..) {
+            let lines = text
+                .split('\n')
+                .map(|l| (l.to_string(), results.next()))
+                .collect();
+            out.push(BoxResult {
+                page,
+                number,
+                id,
+                lines,
+            });
+        }
+    };
+    for (p, page) in nb.pages_in_order().into_iter().enumerate() {
+        if page.scope == "isolated" {
+            flush(&mut chunk, &mut out);
+        }
+        let mut number = 0;
+        for r in reading_order(&page.regions, tolerance) {
+            if r.kind == "sheet" {
+                number += 1;
+                chunk.push((
+                    p + 1,
+                    number,
+                    r.id.clone(),
+                    r.text.clone().unwrap_or_default(),
+                ));
+            }
+        }
+    }
+    flush(&mut chunk, &mut out);
+    out
+}
+
+/// A notebook ready to be written out.
+pub struct Document {
+    /// Notebook title.
+    pub title: String,
+    /// `SI`, `SI-mm` or `US`.
+    pub unit_system: String,
+    /// `student` or `engineer`.
+    pub mode: String,
+    /// Pages, each a list of rows.
+    pub pages: Vec<Vec<Row>>,
+}
+
+impl Document {
+    /// `Units: SI · Student mode`, for document headers.
+    pub fn settings_line(&self) -> String {
+        let units = match self.unit_system.as_str() {
+            "SI-mm" => "SI (mm, MPa)",
+            "US" => "US customary",
+            other => other,
+        };
+        let mode = if self.mode == "engineer" {
+            "Engineer"
+        } else {
+            "Student"
+        };
+        format!("Units: {units} · {mode} mode")
+    }
+}
+
+/// Regions that sat side by side on the page.
+pub struct Row {
+    /// Left to right.
+    pub items: Vec<Item>,
+}
+
+/// One region in a row.
+pub struct Item {
+    /// Share of the row's width (0–1), from the region widths on the canvas.
+    pub width: f64,
+    /// Content.
+    pub block: Block,
+}
+
+/// Region content.
+pub enum Block {
+    /// Markdown text (SPEC-001 §2.6 `text` region).
+    Text(String),
+    /// Calculation lines.
+    Calc(Vec<Line>),
+}
+
+/// One calculation line.
+pub enum Line {
+    /// Empty line.
+    Blank,
+    /// `# comment` (without the marker).
+    Note(String),
+    /// A calculation.
+    Math {
+        /// The line as typed.
+        source: String,
+        /// Display tree, if the line parsed.
+        pretty: Option<Pretty>,
+        /// Shown result: (`=` or `≈`, value with unit). `None` when there is none, or when it
+        /// only repeats what is written (`F = 12.5 kN`).
+        result: Option<(&'static str, String)>,
+        /// Error messages, if the line has errors.
+        error: Option<String>,
+    },
+}
+
+const SUPERSCRIPT: [(char, char); 12] = [
+    ('0', '⁰'),
+    ('1', '¹'),
+    ('2', '²'),
+    ('3', '³'),
+    ('4', '⁴'),
+    ('5', '⁵'),
+    ('6', '⁶'),
+    ('7', '⁷'),
+    ('8', '⁸'),
+    ('9', '⁹'),
+    ('−', '⁻'),
+    ('-', '⁻'),
+];
+
+/// Plain text of a display tree (`12.5 kN`, `8.33 × 10⁶ mm⁴`), for comparing with a result.
+fn flat(p: &Pretty) -> Option<String> {
+    match p {
+        Pretty::Text(_, s) => Some(s.clone()),
+        Pretty::Row(items) => items
+            .iter()
+            .map(flat)
+            .collect::<Option<Vec<_>>>()
+            .map(|v| v.join(" ")),
+        Pretty::Sup(base, exp) => {
+            let Pretty::Text(_, e) = exp.as_ref() else {
+                return None;
+            };
+            let sup: Option<String> = e
+                .chars()
+                .map(|c| SUPERSCRIPT.iter().find(|(d, _)| *d == c).map(|(_, s)| *s))
+                .collect();
+            Some(format!("{}{}", flat(base)?, sup?))
+        }
+        _ => None,
+    }
+}
+
+/// A definition whose value is exactly what is written needs no result (same rule as the app).
+fn redundant(line: &SheetLine) -> bool {
+    let (LineKind::Define, Some(display), Some(Pretty::Row(items))) =
+        (line.kind, &line.result.display, &line.pretty)
+    else {
+        return false;
+    };
+    let squash = |s: &str| s.split_whitespace().collect::<String>();
+    line.result.diagnostics.is_empty()
+        && items
+            .last()
+            .and_then(flat)
+            .is_some_and(|rhs| squash(&rhs) == squash(display))
+}
+
+fn plain(message: &str) -> &str {
+    match message.split_once(": ") {
+        Some((code, rest)) if code.len() > 2 && matches!(&code[..2], "E-" | "W-" | "I-") => rest,
+        _ => message,
+    }
+}
+
+fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
+    lines
+        .iter()
+        .map(|(source, r)| {
+            let t = source.trim();
+            if t.is_empty() {
+                return Line::Blank;
+            }
+            if let Some(rest) = t.strip_prefix("//") {
+                return Line::Note(rest.trim().to_string());
+            }
+            if t.starts_with('#') {
+                return Line::Note(t.trim_start_matches('#').trim().to_string());
+            }
+            let Some(r) = r else {
+                return Line::Math {
+                    source: source.clone(),
+                    pretty: None,
+                    result: None,
+                    error: None,
+                };
+            };
+            let result = match &r.result.display {
+                Some(d) if !redundant(r) => Some(match d.strip_prefix("≈ ") {
+                    Some(v) => ("≈", v.to_string()),
+                    None => ("=", d.clone()),
+                }),
+                _ => None,
+            };
+            let has_error = r.result.diagnostics.iter().any(|c| c.starts_with("E-"));
+            let error = has_error.then(|| {
+                r.result
+                    .messages
+                    .iter()
+                    .map(|m| plain(m))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            });
+            Line::Math {
+                source: source.clone(),
+                pretty: r.pretty.clone(),
+                result,
+                error,
+            }
+        })
+        .collect()
+}
+
+fn width_lu(r: &Region) -> i64 {
+    r.props
+        .get("width")
+        .and_then(|w| w.as_i64())
+        .unwrap_or(if r.kind == "sheet" { 12700 } else { 8467 })
+}
+
+/// Builds the Export IR: every page in order, regions in reading order grouped into rows,
+/// calculations evaluated (SPEC-001 §3, §7). Region kinds without an export yet are skipped.
+pub fn document(nb: &Notebook) -> Document {
+    let results = evaluate(nb);
+    let lines_of = |id: &str| {
+        results
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| calc_lines(&b.lines))
+            .unwrap_or_default()
+    };
+    let tolerance = nb.row_tolerance();
+    let mut pages = Vec::new();
+    for page in nb.pages_in_order() {
+        let x = |r: &Region| match r.anchor {
+            Anchor::Canvas { x, .. } => x,
+            Anchor::Flow { .. } => 0,
+        };
+        let shown: Vec<&Region> = page
+            .regions
+            .iter()
+            .filter(|r| r.kind == "sheet" || r.kind == "text")
+            .collect();
+        let left = shown.iter().map(|r| x(r)).min().unwrap_or(0);
+        let right = shown.iter().map(|r| x(r) + width_lu(r)).max().unwrap_or(1);
+        let span = (right - left).max(1) as f64;
+        let mut rows = Vec::new();
+        for row in reading_rows(&page.regions, tolerance) {
+            let row: Vec<&Region> = row
+                .into_iter()
+                .filter(|r| r.kind == "sheet" || r.kind == "text")
+                .collect();
+            let single = row.len() == 1;
+            let items: Vec<Item> = row
+                .into_iter()
+                .map(|r| Item {
+                    width: if single {
+                        1.0
+                    } else {
+                        (width_lu(r) as f64 / span).min(1.0)
+                    },
+                    block: if r.kind == "sheet" {
+                        Block::Calc(lines_of(&r.id))
+                    } else {
+                        Block::Text(r.markdown.clone().unwrap_or_default())
+                    },
+                })
+                .collect();
+            if !items.is_empty() {
+                rows.push(Row { items });
+            }
+        }
+        pages.push(rows);
+    }
+    Document {
+        title: nb.manifest.notebook.title.clone(),
+        unit_system: nb.setting("unitSystem").unwrap_or("SI").to_string(),
+        mode: nb.setting("mode").unwrap_or("student").to_string(),
+        pages,
+    }
+}

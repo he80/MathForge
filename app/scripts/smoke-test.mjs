@@ -329,6 +329,12 @@ try {
       .map((d) => (d.startsWith("≈") ? d : `= ${d}`));
     console.log("cli:", cli);
     check(JSON.stringify(cli) === JSON.stringify(saved.before), "CLI `lemma eval` matches the browser on the saved file");
+    const html = execFileSync(exe, ["export", fileOut, "--to", "html", "-o", "-"], { encoding: "utf8" });
+    const tex = execFileSync(exe, ["export", fileOut, "--to", "tex", "-o", "-"], { encoding: "utf8" });
+    check(
+      html.includes("<mfrac>") && html.includes("≈ 31.26 mm") && tex.includes("\\approx 31.26\\,\\mathrm{mm}"),
+      "CLI `lemma export` writes HTML and LaTeX from the browser's file",
+    );
   } else {
     console.log("skip: no built lemma binary for the CLI cross-check");
   }

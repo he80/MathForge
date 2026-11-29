@@ -324,6 +324,15 @@ mod erased {
 /// their top edge (within `row_tolerance` lu) and ordered left to right within a row; flow
 /// regions follow their order key. Ties break on the ID, so the order is deterministic.
 pub fn reading_order(regions: &[Region], row_tolerance: i64) -> Vec<&Region> {
+    reading_rows(regions, row_tolerance)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// [`reading_order`] grouped into rows: regions side by side on a canvas share a row (for
+/// layouts that keep them side by side, such as exports); each flow region is its own row.
+pub fn reading_rows(regions: &[Region], row_tolerance: i64) -> Vec<Vec<&Region>> {
     let pos = |r: &Region| match &r.anchor {
         Anchor::Canvas { x, y, .. } => (*y, *x),
         Anchor::Flow { .. } => (i64::MAX, i64::MAX),
@@ -345,7 +354,7 @@ pub fn reading_order(regions: &[Region], row_tolerance: i64) -> Vec<&Region> {
             row.push(r);
         }
     }
-    let mut out: Vec<&Region> = Vec::new();
+    let mut out: Vec<Vec<&Region>> = Vec::new();
     for mut row in rows {
         row.sort_by(|a, b| {
             let (pa, pb) = (pos(a), pos(b));
@@ -353,7 +362,7 @@ pub fn reading_order(regions: &[Region], row_tolerance: i64) -> Vec<&Region> {
                 .then(pa.0.cmp(&pb.0))
                 .then_with(|| a.id.cmp(&b.id))
         });
-        out.extend(row);
+        out.push(row);
     }
     let mut flow: Vec<&Region> = regions
         .iter()
@@ -365,7 +374,7 @@ pub fn reading_order(regions: &[Region], row_tolerance: i64) -> Vec<&Region> {
         }
         _ => Ordering::Equal,
     });
-    out.extend(flow);
+    out.extend(flow.into_iter().map(|r| vec![r]));
     out
 }
 

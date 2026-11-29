@@ -1,6 +1,6 @@
 [package]
 name = "lemma-export"
-description = "Export IR and PDF/DOCX/LaTeX writers for Lemma"
+description = "Export IR and LaTeX/Markdown/HTML writers for Lemma (PDF and DOCX planned)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+lemma-core.workspace = true
+lemma-format.workspace = true
 
 [lints]
 workspace = true

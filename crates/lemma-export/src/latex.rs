@@ -1,0 +1,522 @@
+//! LaTeX writer. The output uses only `amsmath`, `amssymb`, `xcolor`, `geometry` and
+//! `hyperref`, and maps Greek letters and symbols to macros, so it compiles with pdflatex as
+//! well as xelatex and lualatex. Variables are italic, units upright (`\mathrm`), as on screen.
+
+use crate::ir::{Block, Document, Line};
+use crate::md_parse::{Inline, MdBlock, parse};
+use lemma_core::pretty::Pretty;
+
+fn greek(c: char) -> Option<&'static str> {
+    Some(match c {
+        'α' => "\\alpha",
+        'β' => "\\beta",
+        'γ' => "\\gamma",
+        'δ' => "\\delta",
+        'ε' => "\\varepsilon",
+        'ϵ' => "\\epsilon",
+        'ζ' => "\\zeta",
+        'η' => "\\eta",
+        'θ' => "\\theta",
+        'ϑ' => "\\vartheta",
+        'ι' => "\\iota",
+        'κ' => "\\kappa",
+        'λ' => "\\lambda",
+        'μ' | 'µ' => "\\mu",
+        'ν' => "\\nu",
+        'ξ' => "\\xi",
+        'π' => "\\pi",
+        'ρ' => "\\rho",
+        'σ' => "\\sigma",
+        'ς' => "\\varsigma",
+        'τ' => "\\tau",
+        'υ' => "\\upsilon",
+        'φ' => "\\varphi",
+        'ϕ' => "\\phi",
+        'χ' => "\\chi",
+        'ψ' => "\\psi",
+        'ω' => "\\omega",
+        'Γ' => "\\Gamma",
+        'Δ' => "\\Delta",
+        'Θ' => "\\Theta",
+        'Λ' => "\\Lambda",
+        'Ξ' => "\\Xi",
+        'Π' => "\\Pi",
+        'Σ' => "\\Sigma",
+        'Φ' => "\\Phi",
+        'Ψ' => "\\Psi",
+        'Ω' => "\\Omega",
+        'ħ' => "\\hbar",
+        _ => return None,
+    })
+}
+
+fn symbol(c: char) -> Option<&'static str> {
+    Some(match c {
+        '·' | '⋅' => "\\cdot",
+        '×' => "\\times",
+        '÷' => "\\div",
+        '≈' => "\\approx",
+        '≤' => "\\le",
+        '≥' => "\\ge",
+        '≠' => "\\ne",
+        '≡' => "\\equiv",
+        '≟' => "\\stackrel{?}{=}",
+        '→' => "\\rightarrow",
+        '∞' => "\\infty",
+        '□' => "\\square",
+        '±' => "\\pm",
+        '√' => "\\surd",
+        _ => return None,
+    })
+}
+
+fn superscript(c: char) -> Option<char> {
+    Some(match c {
+        '⁰' => '0',
+        '¹' => '1',
+        '²' => '2',
+        '³' => '3',
+        '⁴' => '4',
+        '⁵' => '5',
+        '⁶' => '6',
+        '⁷' => '7',
+        '⁸' => '8',
+        '⁹' => '9',
+        '⁻' => '-',
+        _ => return None,
+    })
+}
+
+fn subscript(c: char) -> Option<char> {
+    ('₀'..='₉')
+        .contains(&c)
+        .then(|| char::from(b'0' + (c as u32 - '₀' as u32) as u8))
+}
+
+/// Text in math mode: macros for Greek and symbols, `^{…}` for superscript runs, `_{…}` for
+/// subscript digits, escapes for LaTeX specials.
+pub fn math_text(s: &str) -> String {
+    let cs: Vec<char> = s.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    let word = |out: &mut String, m: &str| {
+        out.push_str(m);
+        out.push(' ');
+    };
+    while i < cs.len() {
+        let c = cs[i];
+        if superscript(c).is_some() || subscript(c).is_some() {
+            let (marker, f): (char, fn(char) -> Option<char>) = if superscript(c).is_some() {
+                ('^', superscript)
+            } else {
+                ('_', subscript)
+            };
+            let mut run = String::new();
+            while let Some(d) = cs.get(i).copied().and_then(f) {
+                run.push(d);
+                i += 1;
+            }
+            out.push_str(&format!("{marker}{{{run}}}"));
+            continue;
+        }
+        match c {
+            _ if greek(c).is_some() => word(&mut out, greek(c).unwrap_or_default()),
+            _ if symbol(c).is_some() => word(&mut out, symbol(c).unwrap_or_default()),
+            '−' => out.push('-'),
+            '°' => out.push_str("{}^{\\circ}"),
+            '′' => out.push('\''),
+            '%' | '#' | '$' | '&' | '_' | '{' | '}' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\\' => word(&mut out, "\\backslash"),
+            '~' => word(&mut out, "\\sim"),
+            '^' => out.push_str("\\hat{}"),
+            c if c.is_ascii() => out.push(c),
+            c => out.push_str(&format!("\\text{{{c}}}")),
+        }
+        i += 1;
+    }
+    out.trim_end().to_string()
+}
+
+/// Text in text mode, safe for pdflatex.
+pub fn text(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\textbackslash{}"),
+            '{' | '}' | '#' | '$' | '%' | '&' | '_' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '~' => out.push_str("\\textasciitilde{}"),
+            '^' => out.push_str("\\textasciicircum{}"),
+            '·' => out.push_str("\\textperiodcentered{}"),
+            '°' => out.push_str("\\textdegree{}"),
+            '×' => out.push_str("\\texttimes{}"),
+            '−' => out.push_str("\\textminus{}"),
+            c if superscript(c).is_some() => {
+                out.push_str(&format!(
+                    "\\textsuperscript{{{}}}",
+                    superscript(c).unwrap_or('?')
+                ));
+            }
+            c if subscript(c).is_some() => {
+                out.push_str(&format!(
+                    "\\textsubscript{{{}}}",
+                    subscript(c).unwrap_or('?')
+                ));
+            }
+            c if greek(c).is_some() || symbol(c).is_some() => {
+                let m = greek(c).or(symbol(c)).unwrap_or_default();
+                out.push_str(&format!("\\ensuremath{{{m}}}"));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn function(name: &str) -> String {
+    match name {
+        "sin" | "cos" | "tan" | "sinh" | "cosh" | "tanh" | "ln" | "log" | "exp" => {
+            format!("\\{name}")
+        }
+        "asin" => "\\arcsin".into(),
+        "acos" => "\\arccos".into(),
+        "atan" => "\\arctan".into(),
+        _ => format!("\\operatorname{{{}}}", math_text(name)),
+    }
+}
+
+fn unit(u: &str) -> String {
+    if u == "°" {
+        "{}^{\\circ}".into()
+    } else {
+        format!("\\,\\mathrm{{{}}}", math_text(u))
+    }
+}
+
+/// A display tree as LaTeX math.
+pub fn pretty(p: &Pretty) -> String {
+    match p {
+        Pretty::Text(kind, s) => match *kind {
+            "id" if s.chars().count() > 1 && s.chars().all(char::is_alphabetic) => {
+                format!("\\mathit{{{}}}", math_text(s))
+            }
+            "unit" => unit(s),
+            "fn" => function(s),
+            "const" if s == "e" => "\\mathrm{e}".into(),
+            "op" if s == "," => ",\\,".into(),
+            _ => math_text(s),
+        },
+        Pretty::Row(items) => items.iter().map(pretty).collect::<Vec<_>>().join(" "),
+        Pretty::Frac(a, b) => format!("\\frac{{{}}}{{{}}}", pretty(a), pretty(b)),
+        Pretty::Sup(a, b) => format!("{{{}}}^{{{}}}", pretty(a), pretty(b)),
+        Pretty::Sub(a, b) => {
+            let sub = match b.as_ref() {
+                Pretty::Text(_, s) if s.chars().count() > 1 => {
+                    format!("\\mathrm{{{}}}", math_text(s))
+                }
+                other => pretty(other),
+            };
+            format!("{{{}}}_{{{sub}}}", pretty(a))
+        }
+        Pretty::Sqrt(a) => format!("\\sqrt{{{}}}", pretty(a)),
+        Pretty::Paren(a) => format!("\\left( {} \\right)", pretty(a)),
+        Pretty::Abs(a) => format!("\\left| {} \\right|", pretty(a)),
+    }
+}
+
+/// A result value (`50 MPa`, `8.33×10⁶ mm⁴`, `true`) as LaTeX math.
+pub fn value(v: &str) -> String {
+    let (num, rest) = v.split_once(' ').unwrap_or((v, ""));
+    let numeric = num
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || c == '-' || c == '−' || c == '.')
+        && num
+            .chars()
+            .all(|c| c.is_ascii_digit() || ".-−×".contains(c) || superscript(c).is_some());
+    if !numeric {
+        return format!("\\text{{{}}}", text(v));
+    }
+    let mut out = math_text(num);
+    if !rest.is_empty() {
+        out.push_str(&unit(rest));
+    }
+    out
+}
+
+/// `&` goes before the first top-level `=` or relation, so a box's lines align on it.
+fn aligned(p: &Pretty) -> (String, bool) {
+    if let Pretty::Row(items) = p {
+        if let Some(k) = items
+            .iter()
+            .position(|x| matches!(x, Pretty::Text("eq" | "rel", _)))
+        {
+            let head = items[..k].iter().map(pretty).collect::<Vec<_>>().join(" ");
+            let tail = items[k..].iter().map(pretty).collect::<Vec<_>>().join(" ");
+            return (format!("{head} &{tail}"), true);
+        }
+    }
+    (pretty(p), false)
+}
+
+/// One calculation line for an `align*` / `aligned` environment.
+pub(crate) fn line(
+    source: &str,
+    pretty_tree: Option<&Pretty>,
+    result: Option<&(&'static str, String)>,
+    error: Option<&str>,
+    with_error: bool,
+) -> String {
+    let (mut out, mut has_amp) = match pretty_tree {
+        Some(p) => aligned(p),
+        None => (
+            format!("&\\text{{\\texttt{{{}}}}}", text(source.trim())),
+            true,
+        ),
+    };
+    if let Some((rel, v)) = result {
+        if v == "true" || v == "false" {
+            out.push_str(if v == "true" {
+                " \\quad \\checkmark"
+            } else {
+                " \\quad \\text{false}"
+            });
+        } else {
+            let rel = if *rel == "≈" { "\\approx" } else { "=" };
+            let amp = if has_amp { "" } else { "&" };
+            has_amp = true;
+            out.push_str(&format!(" {amp}{rel} {}", value(v)));
+        }
+    }
+    if !has_amp {
+        out.insert(0, '&');
+    }
+    if let (Some(e), true) = (error, with_error) {
+        out.push_str(&format!(
+            " \\quad \\text{{\\color{{red}}\\footnotesize {}}}",
+            text(e)
+        ));
+    }
+    out
+}
+
+fn inline(items: &[Inline]) -> String {
+    items
+        .iter()
+        .map(|i| match i {
+            Inline::Text(s) => text(s),
+            Inline::Code(s) => format!("\\texttt{{{}}}", text(s)),
+            Inline::Bold(v) => format!("\\textbf{{{}}}", inline(v)),
+            Inline::Italic(v) => format!("\\emph{{{}}}", inline(v)),
+            Inline::Link(label, href) => {
+                let href = href.replace('\\', "").replace(['{', '}'], "");
+                let href = href.replace('#', "\\#").replace('%', "\\%");
+                format!("\\href{{{href}}}{{{}}}", text(label))
+            }
+        })
+        .collect()
+}
+
+fn lines(ls: &[Vec<Inline>]) -> String {
+    ls.iter()
+        .map(|l| inline(l))
+        .collect::<Vec<_>>()
+        .join(" \\\\\n")
+}
+
+fn markdown(source: &str, out: &mut String) {
+    for b in parse(source) {
+        match b {
+            MdBlock::Heading(level, t) => {
+                let cmd = ["section", "subsection", "subsubsection"][(level as usize - 1).min(2)];
+                out.push_str(&format!("\\{cmd}*{{{}}}\n", inline(&t)));
+            }
+            MdBlock::Para(ls) => out.push_str(&format!("{}\n\n", lines(&ls))),
+            MdBlock::List(ordered, items) => {
+                let env = if ordered { "enumerate" } else { "itemize" };
+                out.push_str(&format!("\\begin{{{env}}}\n"));
+                for item in items {
+                    out.push_str(&format!("  \\item {}\n", inline(&item)));
+                }
+                out.push_str(&format!("\\end{{{env}}}\n"));
+            }
+            MdBlock::Quote(ls) => {
+                out.push_str(&format!(
+                    "\\begin{{quote}}\n{}\n\\end{{quote}}\n",
+                    lines(&ls)
+                ));
+            }
+            MdBlock::Rule => out.push_str("\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par\n"),
+        }
+    }
+}
+
+fn calc(ls: &[Line], out: &mut String) {
+    let mut group: Vec<String> = Vec::new();
+    let flush = |group: &mut Vec<String>, out: &mut String| {
+        if !group.is_empty() {
+            out.push_str("\\begin{align*}\n");
+            out.push_str(&group.join(" \\\\\n"));
+            out.push_str("\n\\end{align*}\n");
+            group.clear();
+        }
+    };
+    for l in ls {
+        match l {
+            Line::Blank => {}
+            Line::Note(t) => {
+                flush(&mut group, out);
+                out.push_str(&format!("\\textit{{{}}}\\par\n", text(t)));
+            }
+            Line::Math {
+                source,
+                pretty,
+                result,
+                error,
+            } => group.push(line(
+                source,
+                pretty.as_ref(),
+                result.as_ref(),
+                error.as_deref(),
+                true,
+            )),
+        }
+    }
+    flush(&mut group, out);
+}
+
+/// The whole document. `source` names the file it came from (for the header comment).
+pub fn write(doc: &Document, source: &str, engine: &str) -> String {
+    let paper = if doc.unit_system == "US" {
+        "letterpaper"
+    } else {
+        "a4paper"
+    };
+    let mut out = format!(
+        "% Generated by Lemma (engine {engine}) from {}.\n\
+         % Compiles with pdflatex, xelatex or lualatex.\n\
+         \\documentclass[11pt]{{article}}\n\
+         \\usepackage[{paper},margin=2cm]{{geometry}}\n\
+         \\usepackage{{amsmath,amssymb}}\n\
+         \\usepackage{{xcolor}}\n\
+         \\usepackage[hidelinks]{{hyperref}}\n\
+         \\setlength{{\\parindent}}{{0pt}}\n\
+         \\setlength{{\\parskip}}{{0.5em}}\n\
+         \\begin{{document}}\n\n\
+         {{\\LARGE\\bfseries {}\\par}}\n\
+         {{\\small {}\\par}}\n\
+         \\medskip\\hrule\\medskip\n\n",
+        source.replace(['\n', '\r'], " "),
+        text(if doc.title.is_empty() {
+            "Untitled"
+        } else {
+            &doc.title
+        }),
+        text(&doc.settings_line()),
+    );
+    for (p, page) in doc.pages.iter().enumerate() {
+        if p > 0 {
+            out.push_str("\\newpage\n");
+        }
+        for row in page {
+            let n = row.items.len();
+            let total: f64 = row.items.iter().map(|i| i.width).sum::<f64>().max(1e-9);
+            let usable = 1.0 - 0.04 * (n as f64 - 1.0);
+            for (k, item) in row.items.iter().enumerate() {
+                let mut body = String::new();
+                match &item.block {
+                    Block::Text(md) => markdown(md, &mut body),
+                    Block::Calc(ls) => calc(ls, &mut body),
+                }
+                if n == 1 {
+                    out.push_str(&body);
+                } else {
+                    let w = item.width / total * usable;
+                    out.push_str(&format!(
+                        "\\begin{{minipage}}[t]{{{w:.3}\\linewidth}}\n{body}\\end{{minipage}}"
+                    ));
+                    out.push_str(if k + 1 < n { "\\hfill\n" } else { "\n" });
+                }
+            }
+            if n > 1 {
+                out.push_str("\\par\\medskip\n");
+            }
+            out.push('\n');
+        }
+    }
+    out.push_str(&format!(
+        "\\vfill{{\\footnotesize\\color{{gray}} Calculated with Lemma (engine {engine}), free and open source.\\par}}\n\\end{{document}}\n"
+    ));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lemma_core::pretty::region;
+
+    fn tex(s: &str) -> String {
+        pretty(&region(
+            &lemma_core::linear::parse_region(s).expect("parses"),
+        ))
+    }
+
+    #[test]
+    fn math() {
+        assert_eq!(tex("σ := F/A="), "\\sigma = \\frac{F}{A}");
+        assert_eq!(
+            tex("δ := P·L³/(3·E·I)="),
+            "\\delta = \\frac{P \\cdot {L}^{3}}{3 E \\cdot I}"
+        );
+        assert_eq!(
+            tex("σ_y := 250[MPa]"),
+            "{\\sigma}_{y} = 250 \\,\\mathrm{MPa}"
+        );
+        assert_eq!(tex("M_max := 3="), "{M}_{\\mathrm{max}} = 3");
+        assert_eq!(tex("sin(30°)="), "\\sin \\left( 30 {}^{\\circ} \\right)");
+        assert_eq!(tex("(□)/(□)="), "\\frac{\\square}{\\square}");
+    }
+
+    #[test]
+    fn values_and_text() {
+        assert_eq!(value("50 MPa"), "50\\,\\mathrm{MPa}");
+        assert_eq!(
+            value("8.33×10⁶ mm⁴"),
+            "8.33\\times 10^{6}\\,\\mathrm{mm^{4}}"
+        );
+        assert_eq!(value("25 kN·m"), "25\\,\\mathrm{kN\\cdot m}");
+        assert_eq!(value("−3 °C"), "-3\\,\\mathrm{{}^{\\circ}C}");
+        assert_eq!(value("true"), "\\text{true}");
+        assert_eq!(
+            text("50% of σ & $x_1"),
+            "50\\% of \\ensuremath{\\sigma} \\& \\$x\\_1"
+        );
+    }
+
+    #[test]
+    fn aligned_lines() {
+        let p = region(&lemma_core::linear::parse_region("σ := F/A=").expect("parses"));
+        let l = line(
+            "σ = F/A",
+            Some(&p),
+            Some(&("=", "50 MPa".into())),
+            None,
+            true,
+        );
+        assert_eq!(l, "\\sigma &= \\frac{F}{A} = 50\\,\\mathrm{MPa}");
+        let p = region(&lemma_core::linear::parse_region("F/A=").expect("parses"));
+        let l = line(
+            "F/A ==",
+            Some(&p),
+            Some(&("≈", "7252 psi".into())),
+            None,
+            true,
+        );
+        assert_eq!(l, "\\frac{F}{A} &\\approx 7252\\,\\mathrm{psi}");
+    }
+}

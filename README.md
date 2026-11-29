@@ -9,7 +9,9 @@
 1. **Double-click `Lemma Playground.html`** in this folder. It opens in your browser and works offline: the calculation engine is inside the file.
 2. Type lines like `F = 12.5 kN`, `A = 250 mm²`, `σ = F / A`, `σ == MPa`. Results update as you type, and lines are shown as textbook math (fractions, powers, roots) except the one you are editing; switch **Math / Text** at the top. Use **Example** to load ready-made sheets, and **Help** for the syntax.
 3. **File ▾ Save** (Ctrl+S) keeps your page as a `.lemma` file; **Open** (Ctrl+O) or drop a file on the page to load it. The command line reads the same files: `lemma eval page.lemma`, `lemma check page.lemma`.
-4. After pulling new code, **double-click `Rebuild Playground.cmd`** to rebuild the file and open it. This needs Rust, Node.js and `wasm-bindgen` (see *Building*).
+4. **Math ▾ Templates** inserts a fraction, power, root… with empty boxes `□`; **Tab** jumps to the next box. **File ▾ Print / Save as PDF** (Ctrl+P) prints the page as a clean document; pick *Save as PDF* as the printer to get a PDF file.
+5. The command line can also write the page as a document: `lemma export page.lemma --to tex` (LaTeX), `--to md` (Markdown with math) or `--to html` (a web page with MathML; print it for a PDF).
+6. After pulling new code, **double-click `Rebuild Playground.cmd`** to rebuild the file and open it. This needs Rust, Node.js and `wasm-bindgen` (see *Building*).
 
 The playground previews the calculation engine. It is not the notebook app yet: no handwriting, plots or geometry.
 
