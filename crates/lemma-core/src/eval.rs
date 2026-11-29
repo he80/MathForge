@@ -206,6 +206,7 @@ impl Ctx<'_> {
             Expr::Call(name, args) => self.call(name, args, env),
             Expr::ApplyOrMul(name, args) => self.apply_or_mul(name, args, env),
             Expr::Compare(first, chain) => self.compare(first, chain, env),
+            Expr::Hole => Err(d("E-PARSE-EMPTY-SLOT", "fill in the empty box □")),
         }
     }
 

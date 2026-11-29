@@ -388,6 +388,17 @@ mod tests {
     }
 
     #[test]
+    fn empty_boxes_ask_to_be_filled() {
+        let out = run("F = 12 kN
+σ = (F)/(□)
+(F)/(□)");
+        assert_eq!(out[1].kind, LineKind::Define);
+        assert_eq!(out[1].result.diagnostics, ["E-PARSE-EMPTY-SLOT"]);
+        assert!(out[1].pretty.is_some(), "a line with boxes still renders");
+        assert_eq!(out[2].result.diagnostics, ["E-PARSE-EMPTY-SLOT"]);
+    }
+
+    #[test]
     fn units_follow_numbers() {
         let out = shown("g = 9.81 m/s²\nT = 20 °C\nT to K\nx = 2e3 mm\nx =");
         assert_eq!(out[0].as_deref(), Some("9.81 m/s²"));

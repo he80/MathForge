@@ -310,6 +310,8 @@ In the math tree, units are `unit` templates and matrices are `mat` templates, s
 
 The editor converts each form into its template as it is typed; the playground currently implements the unit form only.
 
+**Empty slots in linear text.** `□` (U+25A1) is an empty slot, the linear form of a placeholder (§4.2): `(□)/(□)` is a fraction with both slots empty. It is an atomic operand, so a line with empty slots still parses and renders. Evaluating it gives `E-PARSE-EMPTY-SLOT` (“fill in the empty box”), the same code as an empty Row in the tree. Editors insert templates as text with slots and move between slots with Tab.
+
 ### 5.2 Locale independence
 
 Trees store the canonical `.` decimal point and `,` list separator. In locales that use a decimal comma, the **editor** maps typed `,` → `.` and `;` → `,` on input, and maps them back for display and clipboard text. Files are therefore locale-independent.

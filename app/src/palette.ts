@@ -1,11 +1,17 @@
 // Insertable units, symbols, functions and constants, organized as compact menus.
 // `insert` may contain "‸" to mark where the caret goes; `line: true` inserts a whole line.
+// Templates contain empty boxes "□": the first box takes the selected text (if any), then the
+// next empty box is selected so typing fills it; Tab moves on to the next box.
+import type { PrettyNode } from "./engine";
 
 export interface Item {
   label: string;
   insert: string;
   title?: string;
   line?: boolean;
+  template?: boolean;
+  /** Drawn on the button instead of the label (as textbook math). */
+  preview?: PrettyNode;
 }
 
 export interface Section {
@@ -48,6 +54,41 @@ const constant = (label: string, line: string, title: string): Item => ({
   line: true,
 });
 
+export const HOLE = "□";
+const H: PrettyNode = { k: "hole", s: HOLE };
+const num = (s: string): PrettyNode => ({ k: "num", s });
+
+const template = (label: string, insert: string, preview: PrettyNode, title: string): Item => ({
+  label,
+  insert,
+  preview,
+  title: `${title}\n${insert}`,
+  template: true,
+});
+
+const TEMPLATES: Menu = {
+  label: "Templates",
+  hint: "Fill the boxes □ — Tab goes to the next box. Select text first to put it in the first box.",
+  sections: [
+    {
+      items: [
+        template("fraction", "(□)/(□)", { frac: [H, H] }, "Fraction"),
+        template("power", "(□)^(□)", { sup: [H, H] }, "Power"),
+        template("square", "(□)²", { sup: [H, num("2")] }, "Square"),
+        template("root", "√(□)", { sqrt: H }, "Square root"),
+        template("parentheses", "(□)", { paren: H }, "Parentheses"),
+        template("absolute value", "abs(□)", { abs: H }, "Absolute value"),
+        template(
+          "times ten to the",
+          "(□)·10^(□)",
+          { row: [H, { k: "op", s: "×" }, { sup: [num("10"), H] }] },
+          "Scientific notation",
+        ),
+      ],
+    },
+  ],
+};
+
 export const SHELVES: Shelf[] = [
   {
     label: "Units",
@@ -89,6 +130,7 @@ export const SHELVES: Shelf[] = [
   {
     label: "Math",
     menus: [
+      TEMPLATES,
       {
         label: "Greek",
         hint: "Greek letters work as names: σ = F / A",

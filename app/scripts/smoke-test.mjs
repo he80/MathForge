@@ -178,6 +178,64 @@ try {
     await new Promise(r => setTimeout(r, 150));
   }`);
 
+  // 2c. Templates: insert a fraction, type into its boxes with real key events, Tab between them.
+  const sigmaBox = `[...document.querySelectorAll('.editor')].find(e => e.querySelector('textarea').value.includes('σ = F / A'))`;
+  const typing = `() => {
+    const ed = ${sigmaBox};
+    const ta = ed.querySelector('textarea');
+    const lines = ta.value.split('\\n');
+    const line = ed.querySelectorAll('.overlay .line')[lines.length - 1];
+    return {
+      text: lines[lines.length - 1],
+      selected: ta.value.slice(ta.selectionStart, ta.selectionEnd),
+      previewFrac: !!line.querySelector('.live-preview .m-frac'),
+      previewHoles: line.querySelectorAll('.live-preview .m-hole').length,
+      note: line.querySelector('.note')?.textContent ?? null,
+      value: line.querySelector('.value')?.textContent ?? null,
+    };
+  }`;
+  await run(`() => {
+    const ta = ${sigmaBox}.querySelector('textarea');
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }`);
+  await send("Input.insertText", { text: "\n" });
+  await run(`async () => {
+    const wait = () => new Promise(r => setTimeout(r, 150));
+    [...document.querySelectorAll('.pmenu > button')].find(b => b.textContent.startsWith('Templates')).click();
+    await wait();
+    document.querySelector('.pmenu-pop button[aria-label="fraction"]').click();
+    await wait();
+  }`);
+  const tmpl = { inserted: await run(typing) };
+  await send("Input.insertText", { text: "F" });
+  for (const type of ["keyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  }
+  await sleep(100);
+  tmpl.tabbed = await run(typing);
+  if (process.env.SCREENSHOT) {
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(process.env.SCREENSHOT.replace(/\.png$/, "-typing.png"), Buffer.from(shot.data, "base64"));
+  }
+  await send("Input.insertText", { text: "A" });
+  // No boxes left: Tab steps out of the parentheses.
+  for (const type of ["keyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  }
+  await send("Input.insertText", { text: " ==" });
+  await sleep(200);
+  tmpl.done = await run(typing);
+  await run(`() => document.activeElement.blur()`);
+  console.log("templates:", tmpl);
+  check(
+    tmpl.inserted.text === "(□)/(□)" && tmpl.inserted.selected === "□" && tmpl.inserted.previewHoles === 2 && tmpl.inserted.note === null,
+    "fraction template: first box selected, live preview with two boxes, no error while typing",
+  );
+  check(tmpl.tabbed.text === "(F)/(□)" && tmpl.tabbed.selected === "□", "Tab moves to the next box");
+  check(tmpl.done.text === "(F)/(A) ==" && tmpl.done.previewFrac && tmpl.done.value === "= 50 MPa", "filled template computes");
+
   // 3. Unit menu rewrites the line.
   const picked = await run(`async () => {
     const wait = () => new Promise(r => setTimeout(r, 150));

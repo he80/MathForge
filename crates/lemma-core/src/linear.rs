@@ -52,6 +52,7 @@ enum Tok {
     Percent,
     Degree,
     Sqrt,
+    Hole,
     Rel(RelOp),
     Eval,
     Define,
@@ -179,6 +180,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                 ('%', _) => (Tok::Percent, 1),
                 ('°', _) => (Tok::Degree, 1),
                 ('√', _) => (Tok::Sqrt, 1),
+                ('□', _) => (Tok::Hole, 1),
                 _ => return Err(perr("E-PARSE", format!("unsupported character `{c}`"))),
             };
             out.push(tok);
@@ -216,7 +218,10 @@ impl Parser {
     }
 
     fn starts_operand(t: &Tok) -> bool {
-        matches!(t, Tok::Num(_) | Tok::Ident(_) | Tok::LParen | Tok::Sqrt)
+        matches!(
+            t,
+            Tok::Num(_) | Tok::Ident(_) | Tok::LParen | Tok::Sqrt | Tok::Hole
+        )
     }
 
     fn expr(&mut self, min_bp: u8) -> Result<Expr, ParseError> {
@@ -288,6 +293,7 @@ impl Parser {
         self.pos += 1;
         match t {
             Tok::Num(s) => Ok(Expr::Num(s)),
+            Tok::Hole => Ok(Expr::Hole),
             Tok::Ident(name) => {
                 let call = self.peek() == Some(&Tok::LParen);
                 if is_builtin_fn(&name) {
@@ -339,7 +345,7 @@ impl Parser {
     fn fn_arg(&mut self) -> Result<Expr, ParseError> {
         let mut arg = self.expr(BP_UNARY)?;
         while let Some(t) = self.peek() {
-            let more = matches!(t, Tok::Num(_) | Tok::LParen | Tok::Sqrt)
+            let more = matches!(t, Tok::Num(_) | Tok::LParen | Tok::Sqrt | Tok::Hole)
                 || matches!(t, Tok::Ident(n) if !is_builtin_fn(n));
             if !more {
                 break;

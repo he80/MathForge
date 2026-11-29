@@ -5,6 +5,20 @@ import type { LineResult } from "./engine";
 import { highlight, stripResultUnit } from "./highlight";
 import type { PrettyNode } from "./engine";
 import { MathView } from "./MathView";
+import { HOLE } from "./palette";
+
+/** Whether a tree has anything a plain line can't show (fraction, power, root, box…). */
+function structured(p: PrettyNode): boolean {
+  if ("k" in p) return p.k === "hole";
+  if ("row" in p) return p.row.some(structured);
+  if ("paren" in p) return structured(p.paren);
+  return true;
+}
+
+/** Only empty boxes are wrong with this line: the user is still filling it in. */
+function onlyHoles(r: LineResult): boolean {
+  return r.diagnostics.length > 0 && r.diagnostics.every((c) => c === "E-PARSE-EMPTY-SLOT");
+}
 
 /** Plain text of a display tree (`12.5 kN`), for comparing with a result. */
 function flat(p: PrettyNode): string {
@@ -45,13 +59,15 @@ export function lineWidth(line: string, r: LineResult | undefined): number {
 function Result(props: {
   r: LineResult | undefined;
   quiet?: boolean;
+  editing?: boolean;
   open: boolean;
   onToggle: () => void;
   onPick: (unit: string | null) => void;
 }) {
-  const { r, open, onToggle, onPick, quiet } = props;
+  const { r, open, onToggle, onPick, quiet, editing } = props;
   if (quiet) return null;
   if (!r || r.kind === "empty" || r.kind === "comment") return null;
+  if (editing && onlyHoles(r)) return null;
   const sev = severity(r);
   const note = r.messages.map(plain).join(" · ");
   const value =
@@ -117,6 +133,10 @@ export function MathEditor(props: {
   const [menuLine, setMenuLine] = useState<number | null>(null);
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
+  // Last tree that parsed on the line being typed, so the preview doesn't flicker away while
+  // the line is briefly incomplete (`F / `).
+  const lastPreview = useRef<{ line: number; tree: PrettyNode } | null>(null);
+  if (lastPreview.current && lastPreview.current.line !== activeLine) lastPreview.current = null;
 
   // Follow the caret whatever moves it (click, arrows, IME, scripts): the browser's own
   // selectionchange event is more reliable than framework select events.
@@ -152,6 +172,29 @@ export function MathEditor(props: {
     } else if (e.key === "]" && s === end && text[s] === "]") {
       e.preventDefault();
       el.setSelectionRange(s + 1, s + 1);
+    } else if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      // Tab / Shift+Tab: next / previous empty box □ on this line.
+      const lineStart = text.lastIndexOf("\n", s - 1) + 1;
+      const nl = text.indexOf("\n", s);
+      const lineEnd = nl < 0 ? text.length : nl;
+      const inLine = (k: number) => k >= lineStart && k < lineEnd;
+      let at = -1;
+      if (e.shiftKey) {
+        at = s > lineStart ? text.lastIndexOf(HOLE, s - 1) : -1;
+        if (!inLine(at)) at = text.lastIndexOf(HOLE, lineEnd - 1);
+      } else {
+        at = text.indexOf(HOLE, end);
+        if (!inLine(at)) at = text.indexOf(HOLE, lineStart);
+      }
+      const current = end - s === 1 && text[s] === HOLE && at === s;
+      if (inLine(at) && !current) {
+        e.preventDefault();
+        el.setSelectionRange(at, at + 1);
+      } else if (!e.shiftKey && text[end] === ")" && inLine(end)) {
+        // No boxes left: Tab steps out of the parentheses, like leaving a template slot.
+        e.preventDefault();
+        el.setSelectionRange(end + 1, end + 1);
+      }
     } else if (e.key === "Escape") {
       setMenuLine(null);
     }
@@ -203,6 +246,20 @@ export function MathEditor(props: {
           const trimmed = line.trim();
           const comment = trimmed.startsWith("#") || trimmed.startsWith("//");
           const asMath = view === "math" && i !== activeLine;
+          // The line being typed: a live textbook preview underneath (only when it shows more
+          // than the plain text does).
+          let preview: PrettyNode | null = null;
+          let stale = false;
+          if (view === "math" && i === activeLine) {
+            if (r?.pretty) {
+              lastPreview.current = { line: i, tree: r.pretty };
+              preview = r.pretty;
+            } else if (lastPreview.current) {
+              preview = lastPreview.current.tree;
+              stale = true;
+            }
+            if (preview && !structured(preview)) preview = null;
+          }
           return (
             <div className={`line${asMath ? " as-math" : ""}`} key={i}>
               {asMath && r?.pretty ? (
@@ -220,9 +277,15 @@ export function MathEditor(props: {
                   ))}
                 </span>
               )}
+              {preview && (
+                <span className={`live-preview${stale ? " stale" : ""}`}>
+                  <MathView tree={preview} />
+                </span>
+              )}
               <Result
                 r={r}
                 quiet={asMath && redundant(r)}
+                editing={i === activeLine}
                 open={menuLine === i}
                 onToggle={() => setMenuLine(menuLine === i ? null : i)}
                 onPick={(u) => pickUnit(i, u)}

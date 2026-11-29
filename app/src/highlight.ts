@@ -47,6 +47,9 @@ export function highlight(line: string, unitSpans: [number, number][]): Segment[
     } else if ("+−-·×*/÷^√!%<>≤≥≠⩵".includes(c)) {
       cls[i] = "t-op";
       i++;
+    } else if (c === "□") {
+      cls[i] = "t-hole";
+      i++;
     } else if ("()".includes(c)) {
       cls[i] = "t-paren";
       i++;

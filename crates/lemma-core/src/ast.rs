@@ -52,6 +52,8 @@ pub enum Expr {
     Call(String, Vec<Expr>),
     /// `name(args)`: function application if `name` is a function, else multiplication (§5.5).
     ApplyOrMul(String, Vec<Expr>),
+    /// `□`: an empty slot left by a template, still to be filled in.
+    Hole,
     /// Relation chain `a < b < c`.
     Compare(Box<Expr>, Vec<(RelOp, Expr)>),
 }

@@ -485,6 +485,7 @@ main.with-help {
 }
 
 .line {
+  position: relative;
   height: var(--row);
   display: flex;
   align-items: center;
@@ -514,6 +515,12 @@ main.with-help {
 
 .t-eq {
   color: var(--accent);
+}
+
+.t-hole {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 2px;
 }
 
 .t-unit {
@@ -1029,4 +1036,55 @@ kbd {
 
 .view-toggle button {
   padding: 5px 10px;
+}
+
+/* Empty template box. */
+.m-hole {
+  display: inline-block;
+  width: 0.62em;
+  height: 0.82em;
+  margin: 0 0.06em;
+  border: 1.3px dashed var(--accent);
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: transparent;
+  overflow: hidden;
+  line-height: 0;
+}
+
+/* Live preview under the line being typed (Math view). */
+.live-preview {
+  position: absolute;
+  left: -8px;
+  top: calc(var(--row) - 3px);
+  z-index: 3;
+  padding: 5px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  box-shadow: 0 6px 18px rgb(20 30 50 / 0.13);
+  font: 20px/1 "Cambria Math", "STIX Two Math", "Latin Modern Math", "Times New Roman", serif;
+  white-space: nowrap;
+}
+
+.live-preview.stale {
+  opacity: 0.5;
+}
+
+/* The preview isn't limited to one row, so fractions can be full size. */
+.live-preview {
+  font-size: 23px;
+  padding: 7px 12px;
+}
+
+.live-preview .m-frac {
+  font-size: 0.9em;
+  line-height: 1.25;
+}
+
+/* Template buttons show the template as math. */
+.pmenu-items button.tmpl {
+  font: 17px/1 "Cambria Math", "STIX Two Math", "Times New Roman", serif;
+  min-width: 2.6em;
+  padding: 4px 8px;
 }

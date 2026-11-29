@@ -19,7 +19,7 @@ export interface LineResult {
 
 /** Textbook-style display tree from the engine (see crates/lemma-core/src/pretty.rs). */
 export type PrettyNode =
-  | { k: "num" | "id" | "unit" | "op" | "rel" | "fn" | "const" | "eq"; s: string }
+  | { k: "num" | "id" | "unit" | "op" | "rel" | "fn" | "const" | "eq" | "hole"; s: string }
   | { row: PrettyNode[] }
   | { frac: [PrettyNode, PrettyNode] }
   | { sup: [PrettyNode, PrettyNode] }

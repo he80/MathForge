@@ -121,6 +121,7 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
     use Expr::*;
     match e {
         Num(s) => number(s),
+        Hole => text("hole", "□"),
         Ident(name) => ident(name),
         WithUnit(x, u) => row(vec![wrap(x, 5, depth), unit(u)]),
         Degree(x) => row(vec![wrap(x, 5, depth), text("unit", "°")]),
@@ -255,5 +256,13 @@ mod tests {
         assert_eq!(line("f(x) := x²+1"), "f (x) = x^(2) + 1");
         assert_eq!(line("F/A ⩵ 50[MPa]="), "frac(F|A) ≟ 50 MPa");
         assert_eq!(line("2·pi="), "2 π");
+    }
+
+    #[test]
+    fn template_holes() {
+        assert_eq!(line("(□)/(□)="), "frac(□|□)");
+        assert_eq!(line("√(□)="), "sqrt(□)");
+        assert_eq!(line("(F)^(□)="), "F^(□)");
+        assert_eq!(line("2□="), "2 · □");
     }
 }

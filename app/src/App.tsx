@@ -25,7 +25,8 @@ import {
 } from "./lemmaFile";
 import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth } from "./MathEditor";
-import { SHELVES, type Item, type Menu } from "./palette";
+import { HOLE, SHELVES, type Item, type Menu } from "./palette";
+import { MathView } from "./MathView";
 
 const STORAGE_KEY = "lemma.playground.v3";
 // Boxes whose tops are this close count as one row (SPEC-001 §3, same as the CLI).
@@ -214,12 +215,14 @@ function PaletteMenu({ menu, onInsert }: { menu: Menu; onInsert: (item: Item) =>
                   <button
                     key={item.label + item.insert}
                     title={item.title}
+                    aria-label={item.preview ? item.label : undefined}
+                    className={item.preview ? "tmpl" : undefined}
                     onClick={() => {
                       onInsert(item);
                       setOpen(false);
                     }}
                   >
-                    {item.label}
+                    {item.preview ? <MathView tree={item.preview} /> : item.label}
                   </button>
                 ))}
               </div>
@@ -475,24 +478,28 @@ export function App() {
     const id = target.id;
     const text = target.text;
     const el = editors.current.get(id);
-    let s = el?.selectionStart ?? text.length;
+    const s = el?.selectionStart ?? text.length;
     let e = el?.selectionEnd ?? text.length;
     let insert = item.insert;
     if (item.line) {
       const atLineStart = s === 0 || text[s - 1] === "\n";
       insert = `${atLineStart ? "" : "\n"}${insert}\n`;
       e = s;
+    } else if (item.template && e > s) {
+      insert = insert.replace(HOLE, text.slice(s, e));
     } else if (insert.includes(CARET) && e > s) {
       insert = insert.replace(CARET, text.slice(s, e));
     }
     const caretAt = insert.includes(CARET) ? insert.indexOf(CARET) : insert.length;
     insert = insert.replace(CARET, "");
+    // A template selects its first empty box, so typing fills it.
+    const hole = item.template ? insert.indexOf(HOLE) : -1;
     update(id, { text: text.slice(0, s) + insert + text.slice(e) });
-    s += caretAt;
+    const [from, to] = hole >= 0 ? [s + hole, s + hole + 1] : [s + caretAt, s + caretAt];
     requestAnimationFrame(() => {
       const target = editors.current.get(id);
       target?.focus();
-      target?.setSelectionRange(s, s);
+      target?.setSelectionRange(from, to);
     });
   };
 
@@ -707,6 +714,7 @@ export function App() {
                 <tr><td><code>F / A == 50 MPa</code></td><td>check an answer</td></tr>
                 <tr><td><code>3 N</code></td><td>a unit right after a number</td></tr>
                 <tr><td><code>x²</code>, <code>x₁</code></td><td>powers, subscripts</td></tr>
+                <tr><td><b>Math ▾ Templates</b></td><td>fraction, power, root… with boxes <code>□</code> to fill; <kbd>Tab</kbd> goes to the next box, and after the last one leaves the template</td></tr>
                 <tr><td><code>f(x) = x² + 1</code></td><td>your own function</td></tr>
                 <tr><td><code># note</code></td><td>a note line</td></tr>
               </tbody>
@@ -714,6 +722,7 @@ export function App() {
             <h2>Good to know</h2>
             <ul>
               <li>Type <code>[</code> and <code>]</code> appears; select text and type <code>[</code> to wrap it.</li>
+              <li>In <b>Math</b> view, the line you are typing shows a live preview underneath; <b>Text</b> view shows plain text everywhere.</li>
               <li>A name you defined wins over a unit: after <code>m = 3[kg]</code>, <code>2 m</code> means 2·m.</li>
               <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> need a choice: <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
               <li>Everything runs in this page; nothing is sent anywhere.</li>
