@@ -1,8 +1,24 @@
 // One calculation box: a transparent textarea (native editing, selection, undo, paste) with a
 // colored copy and inline results drawn exactly on top of it.
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { LineResult } from "./engine";
 import { highlight, stripResultUnit } from "./highlight";
+import type { PrettyNode } from "./engine";
+import { MathView } from "./MathView";
+
+/** Plain text of a display tree (`12.5 kN`), for comparing with a result. */
+function flat(p: PrettyNode): string {
+  if ("k" in p) return p.s;
+  if ("row" in p) return p.row.map(flat).join(" ");
+  return "0000"; // structured parts never match a plain result
+}
+
+/** A definition whose value is exactly what is written (`F = 12.5 kN`) needs no result chip. */
+function redundant(r: LineResult | undefined): boolean {
+  if (!r || r.kind !== "define" || !r.display || !r.pretty || !("row" in r.pretty)) return false;
+  const rhs = r.pretty.row[r.pretty.row.length - 1];
+  return !!rhs && flat(rhs) === r.display && r.diagnostics.length === 0;
+}
 
 export const CARET = "‸";
 
@@ -28,11 +44,13 @@ export function lineWidth(line: string, r: LineResult | undefined): number {
 
 function Result(props: {
   r: LineResult | undefined;
+  quiet?: boolean;
   open: boolean;
   onToggle: () => void;
   onPick: (unit: string | null) => void;
 }) {
-  const { r, open, onToggle, onPick } = props;
+  const { r, open, onToggle, onPick, quiet } = props;
+  if (quiet) return null;
   if (!r || r.kind === "empty" || r.kind === "comment") return null;
   const sev = severity(r);
   const note = r.messages.map(plain).join(" · ");
@@ -88,14 +106,30 @@ function Result(props: {
 }
 
 export function MathEditor(props: {
+  view: "math" | "text";
   text: string;
   results: LineResult[];
   onChange: (text: string) => void;
   onFocus: () => void;
   register: (el: HTMLTextAreaElement | null) => void;
 }) {
-  const { text, results, onChange, onFocus, register } = props;
+  const { view, text, results, onChange, onFocus, register } = props;
   const [menuLine, setMenuLine] = useState<number | null>(null);
+  const [activeLine, setActiveLine] = useState<number | null>(null);
+  const textarea = useRef<HTMLTextAreaElement | null>(null);
+
+  // Follow the caret whatever moves it (click, arrows, IME, scripts): the browser's own
+  // selectionchange event is more reliable than framework select events.
+  useEffect(() => {
+    const onSelectionChange = () => {
+      const el = textarea.current;
+      if (el && document.activeElement === el) {
+        setActiveLine(el.value.slice(0, el.selectionStart).split("\n").length - 1);
+      }
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, []);
   const lines = text.split("\n");
 
   useEffect(() => {
@@ -131,34 +165,64 @@ export function MathEditor(props: {
     setMenuLine(null);
   };
 
+  // The line holding the caret is shown as plain text (so typing is exact); in Math view every
+  // other line is drawn as textbook math.
+  const trackCaret = (el: HTMLTextAreaElement) => {
+    setActiveLine(el.value.slice(0, el.selectionStart).split("\n").length - 1);
+  };
+
   return (
-    <div className="editor">
+    <div className={`editor${view === "math" ? " math-view" : ""}`}>
       <textarea
-        ref={register}
+        ref={(el) => {
+          textarea.current = el;
+          register(el);
+        }}
         value={text}
         spellCheck={false}
         wrap="off"
         aria-label="Calculation"
         placeholder="F = 12.5[kN]"
         style={{ height: `calc(${lines.length} * var(--row) + 2 * var(--pad))` }}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          trackCaret(e.target);
+        }}
         onKeyDown={onKeyDown}
-        onFocus={onFocus}
+        onKeyUp={(e) => trackCaret(e.currentTarget)}
+        onSelect={(e) => trackCaret(e.currentTarget)}
+        onFocus={(e) => {
+          trackCaret(e.currentTarget);
+          onFocus();
+        }}
+        onBlur={() => setActiveLine(null)}
       />
       <div className="overlay" aria-hidden="true">
         {lines.map((line, i) => {
           const r = results[i];
+          const trimmed = line.trim();
+          const comment = trimmed.startsWith("#") || trimmed.startsWith("//");
+          const asMath = view === "math" && i !== activeLine;
           return (
-            <div className="line" key={i}>
-              <span className="src">
-                {highlight(line, r?.unitSpans ?? []).map((seg, k) => (
-                  <span key={k} className={seg.cls}>
-                    {seg.text}
-                  </span>
-                ))}
-              </span>
+            <div className={`line${asMath ? " as-math" : ""}`} key={i}>
+              {asMath && r?.pretty ? (
+                <span className="src pretty">
+                  <MathView tree={r.pretty} />
+                </span>
+              ) : asMath && comment ? (
+                <span className="src note-text">{trimmed.replace(/^(#+|\/\/)\s?/, "")}</span>
+              ) : (
+                <span className="src">
+                  {highlight(line, r?.unitSpans ?? []).map((seg, k) => (
+                    <span key={k} className={seg.cls}>
+                      {seg.text}
+                    </span>
+                  ))}
+                </span>
+              )}
               <Result
                 r={r}
+                quiet={asMath && redundant(r)}
                 open={menuLine === i}
                 onToggle={() => setMenuLine(menuLine === i ? null : i)}
                 onPick={(u) => pickUnit(i, u)}

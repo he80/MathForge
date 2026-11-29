@@ -14,7 +14,19 @@ export interface LineResult {
   messages: string[];
   units: string[];
   unitSpans: [number, number][];
+  pretty: PrettyNode | null;
 }
+
+/** Textbook-style display tree from the engine (see crates/lemma-core/src/pretty.rs). */
+export type PrettyNode =
+  | { k: "num" | "id" | "unit" | "op" | "rel" | "fn" | "const" | "eq"; s: string }
+  | { row: PrettyNode[] }
+  | { frac: [PrettyNode, PrettyNode] }
+  | { sup: [PrettyNode, PrettyNode] }
+  | { sub: [PrettyNode, PrettyNode] }
+  | { sqrt: PrettyNode }
+  | { paren: PrettyNode }
+  | { abs: PrettyNode };
 
 async function wasmBytes(url: string): Promise<Uint8Array | ArrayBuffer> {
   if (url.startsWith("data:")) {

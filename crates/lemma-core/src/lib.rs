@@ -8,6 +8,7 @@
 pub mod ast;
 pub mod eval;
 pub mod linear;
+pub mod pretty;
 pub mod sheet;
 
 pub use eval::{Mode, Settings, evaluate_regions, evaluate_regions_with_units};

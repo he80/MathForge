@@ -50,6 +50,9 @@ pub struct SheetLine {
     /// Character ranges `[start, end)` of the original line that were read as units without
     /// brackets (`9.81 m/s²`), so a UI can color them.
     pub unit_spans: Vec<(usize, usize)>,
+    /// Textbook-style display of the line as the engine understood it (None for comments,
+    /// blank lines and lines that don't parse).
+    pub pretty: Option<crate::pretty::Pretty>,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -271,6 +274,7 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
             rewritten: line.to_string(),
             result: RegionResult::default(),
             unit_spans: Vec::new(),
+            pretty: None,
         };
         if line.is_empty() {
             lines.push(entry);
@@ -284,7 +288,9 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
         entry.unit_spans = scan_quantities(raw, &defined, settings).1;
         let (body, mut unit) = split_result_unit(line, settings);
         let body = bracket_quantities(&to_definition(&body), &defined, settings);
-        let (kind, body) = match parse_region(&body) {
+        let parsed = parse_region(&body);
+        entry.pretty = parsed.as_ref().ok().map(crate::pretty::region);
+        let (kind, body) = match parsed {
             Ok(Region::Define {
                 name,
                 params,

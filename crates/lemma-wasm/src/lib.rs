@@ -1,6 +1,7 @@
 //! WebAssembly bindings for the Lemma core. The UI loads this in the browser (BLUEPRINT §1.2).
 //! Keep this crate to binding code only; logic belongs in `lemma-core`.
 
+use lemma_core::pretty::Pretty;
 use lemma_core::units::suggest_units;
 use lemma_core::{LineKind, Settings, evaluate_sheet as core_sheet};
 use wasm_bindgen::prelude::*;
@@ -59,6 +60,46 @@ fn json_list(out: &mut String, items: &[String]) {
     out.push(']');
 }
 
+/// Display tree as JSON: `{"k": class, "s": text}`, `{"row": […]}`, `{"frac": [n, d]}`,
+/// `{"sup": [base, exp]}`, `{"sub": [base, sub]}`, `{"sqrt": x}`, `{"paren": x}`, `{"abs": x}`.
+fn json_pretty(out: &mut String, p: &Pretty) {
+    let pair = |out: &mut String, key: &str, a: &Pretty, b: &Pretty| {
+        out.push_str(&format!("{{\"{key}\":["));
+        json_pretty(out, a);
+        out.push(',');
+        json_pretty(out, b);
+        out.push_str("]}");
+    };
+    let one = |out: &mut String, key: &str, a: &Pretty| {
+        out.push_str(&format!("{{\"{key}\":"));
+        json_pretty(out, a);
+        out.push('}');
+    };
+    match p {
+        Pretty::Text(kind, s) => {
+            out.push_str(&format!("{{\"k\":\"{kind}\",\"s\":"));
+            json_str(out, s);
+            out.push('}');
+        }
+        Pretty::Row(items) => {
+            out.push_str("{\"row\":[");
+            for (i, x) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_pretty(out, x);
+            }
+            out.push_str("]}");
+        }
+        Pretty::Frac(a, b) => pair(out, "frac", a, b),
+        Pretty::Sup(a, b) => pair(out, "sup", a, b),
+        Pretty::Sub(a, b) => pair(out, "sub", a, b),
+        Pretty::Sqrt(a) => one(out, "sqrt", a),
+        Pretty::Paren(a) => one(out, "paren", a),
+        Pretty::Abs(a) => one(out, "abs", a),
+    }
+}
+
 /// Evaluates a whole calc sheet (one region per line).
 ///
 /// `unit_system` is `SI`, `SI-mm` or `US`; `mode` is `student` or `engineer`. Returns a JSON
@@ -107,7 +148,12 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
             }
             out.push_str(&format!("[{s},{e}]"));
         }
-        out.push_str("]}");
+        out.push_str("],\"pretty\":");
+        match &l.pretty {
+            Some(p) => json_pretty(&mut out, p),
+            None => out.push_str("null"),
+        }
+        out.push('}');
     }
     out.push(']');
     out
@@ -156,5 +202,21 @@ mod more_tests {
         assert!(json.contains("\"display\":\"3 MPa\""), "{json}");
         assert!(json.contains("\"units\":[\"Pa\",\"kPa\",\"MPa\""), "{json}");
         assert!(json.contains("\"unitSpans\":[[6,7],[12,15]]"), "{json}");
+    }
+}
+
+#[cfg(test)]
+mod pretty_tests {
+    use super::*;
+
+    #[test]
+    fn pretty_tree_in_json() {
+        let json = evaluate_sheet("σ = F / A", "SI", "student");
+        assert!(
+            json.contains(r#""pretty":{"row":[{"k":"id","s":"σ"},{"k":"eq","s":"="},{"frac":[{"k":"id","s":"F"},{"k":"id","s":"A"}]}]}"#),
+            "{json}"
+        );
+        let comment = evaluate_sheet("# note", "SI", "student");
+        assert!(comment.contains(r#""pretty":null"#), "{comment}");
     }
 }

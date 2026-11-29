@@ -7,7 +7,7 @@
 ## Try it (no command line)
 
 1. **Double-click `Lemma Playground.html`** in this folder. It opens in your browser and works offline: the calculation engine is inside the file.
-2. Type lines like `F = 12.5 kN`, `A = 250 mm²`, `σ = F / A`, `σ to MPa`. Results update as you type. Use **Example** to load ready-made sheets, and **Help** for the syntax.
+2. Type lines like `F = 12.5 kN`, `A = 250 mm²`, `σ = F / A`, `σ == MPa`. Results update as you type, and lines are shown as textbook math (fractions, powers, roots) except the one you are editing; switch **Math / Text** at the top. Use **Example** to load ready-made sheets, and **Help** for the syntax.
 3. **File ▾ Save** (Ctrl+S) keeps your page as a `.lemma` file; **Open** (Ctrl+O) or drop a file on the page to load it. The command line reads the same files: `lemma eval page.lemma`, `lemma check page.lemma`.
 4. After pulling new code, **double-click `Rebuild Playground.cmd`** to rebuild the file and open it. This needs Rust, Node.js and `wasm-bindgen` (see *Building*).
 

@@ -108,11 +108,52 @@ try {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(process.env.SCREENSHOT, Buffer.from(shot.data, "base64"));
   }
-  for (const e of ["= 12.5 kN", "= 250 mm²", "= 50 MPa", "≈ 7252 psi", "= 3000 kPa", "= true"]) {
+  for (const e of ["= 50 MPa", "≈ 7252 psi", "= 3000 kPa", "= true"]) {
     check(values.includes(e), `result ${e}`);
   }
+  check(!values.includes("= 12.5 kN") && !values.includes("= 250 mm²"), "Math view hides chips that repeat a typed value");
 
-  // 2. The colored copy sits exactly over the text being edited, in every calculation box.
+  // 2a. Math view: lines render as textbook math; the line holding the caret stays plain text.
+  const math = await run(`async () => {
+    const wait = () => new Promise(r => setTimeout(r, 150));
+    const ed = [...document.querySelectorAll('.editor')].find(e => e.querySelector('textarea').value.includes('σ = F / A'));
+    const ta = ed.querySelector('textarea');
+    const lineOf = (text) => ed.querySelectorAll('.overlay .line')[ta.value.split('\\n').findIndex(l => l.trim() === text)];
+    const sigma = lineOf('σ = F / A');
+    const force = lineOf('F = 12.5[kN]');
+    const r = sigma.getBoundingClientRect();
+    return {
+      frac: !!sigma.querySelector('.m-frac .m-numer .m-id'),
+      unit: force.querySelector('.m-unit')?.textContent ?? null,
+      italic: getComputedStyle(force.querySelector('.m-id')).fontStyle,
+      clickX: r.left + 30,
+      clickY: r.top + r.height / 2,
+    };
+  }`);
+  // A real mouse click on the σ line (not a scripted focus): it should switch to plain text.
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await send("Input.dispatchMouseEvent", { type, x: math.clickX, y: math.clickY, button: "left", clickCount: 1 });
+  }
+  await sleep(200);
+  const sigmaShown = `() => {
+    const ed = [...document.querySelectorAll('.editor')].find(e => e.querySelector('textarea').value.includes('σ = F / A'));
+    const ta = ed.querySelector('textarea');
+    const line = ed.querySelectorAll('.overlay .line')[ta.value.split('\\n').findIndex(l => l.trim() === 'σ = F / A')];
+    return !!line.querySelector('.pretty');
+  }`;
+  math.editing = !(await run(sigmaShown));
+  await run(`() => document.activeElement.blur()`);
+  await sleep(150);
+  math.prettyAgain = await run(sigmaShown);
+  console.log("math view:", math);
+  check(math.frac && math.unit === "kN" && math.italic === "italic", "Math view draws fractions, upright units, italic names");
+  check(math.editing && math.prettyAgain, "the line being edited shows plain text");
+
+  // 2b. Text view: the colored copy sits exactly over the text being edited, in every box.
+  await run(`async () => {
+    [...document.querySelectorAll('.view-toggle button')].find(b => b.textContent === 'Text').click();
+    await new Promise(r => setTimeout(r, 150));
+  }`);
   const align = await run(`() => {
     let worst = 0, mismatched = 0;
     for (const ed of document.querySelectorAll('.editor')) {
@@ -129,7 +170,13 @@ try {
     return { worst, mismatched };
   }`);
   console.log("alignment:", align);
+  const textValues = await run(`() => [...document.querySelectorAll(".res .value")].map(e => e.textContent)`);
+  check(textValues.includes("= 12.5 kN") && textValues.includes("= 250 mm²"), "Text view shows every result chip");
   check(align.mismatched === 0 && align.worst <= 0.5, "overlay aligned with the text");
+  await run(`async () => {
+    [...document.querySelectorAll(".view-toggle button")].find(b => b.textContent === "Math").click();
+    await new Promise(r => setTimeout(r, 150));
+  }`);
 
   // 3. Unit menu rewrites the line.
   const picked = await run(`async () => {
@@ -193,6 +240,10 @@ try {
   check(dialogs.some((d) => d.includes("not saved")), "asks before replacing a changed page");
 
   // 8. Save → .lemma bytes → open again: same boxes and the same results.
+  await run(`async () => {
+    [...document.querySelectorAll(".view-toggle button")].find(b => b.textContent === "Text").click();
+    await new Promise(r => setTimeout(r, 150));
+  }`);
   const saved = await run(`async () => {
     const before = [...document.querySelectorAll('.res .value')].map(e => e.textContent);
     const boxes = document.querySelectorAll('.frame').length;

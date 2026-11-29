@@ -40,6 +40,7 @@ interface Saved {
   help?: boolean;
   page?: PageStyle;
   title?: string;
+  view?: "math" | "text";
 }
 
 // File System Access API (Edge/Chrome): real Save / Open dialogs; other browsers download.
@@ -237,6 +238,7 @@ export function App() {
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
   const [help, setHelp] = useState(saved.help ?? false);
   const [page, setPage] = useState<PageStyle>(saved.page ?? "grid");
+  const [view, setView] = useState<"math" | "text">(saved.view ?? "math");
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -265,8 +267,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title }));
-  }, [boxes, units, mode, help, page, title]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view }));
+  }, [boxes, units, mode, help, page, title, view]);
 
   useEffect(() => {
     if (!toast) return;
@@ -558,6 +560,18 @@ export function App() {
               </button>
             ))}
           </div>
+          <div className="segmented view-toggle" role="group" aria-label="Show calculations as">
+            {(["math", "text"] as const).map((v) => (
+              <button
+                key={v}
+                className={view === v ? "on" : ""}
+                title={v === "math" ? "Show calculations as textbook math (the line you edit stays text)" : "Show calculations as typed"}
+                onClick={() => setView(v)}
+              >
+                {v === "math" ? "Math" : "Text"}
+              </button>
+            ))}
+          </div>
           <label>
             Page
             <select value={page} onChange={(e) => setPage(e.target.value as PageStyle)}>
@@ -649,6 +663,7 @@ export function App() {
                 >
                   {isMath ? (
                     <MathEditor
+                      view={view}
                       text={b.text}
                       results={results}
                       onChange={(text) => update(b.id, { text })}

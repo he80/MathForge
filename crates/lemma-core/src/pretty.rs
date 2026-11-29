@@ -1,0 +1,259 @@
+//! Display trees for textbook-style rendering of a parsed line: fractions, powers, roots,
+//! subscripts, units upright, variables italic (ISO 80000-2). Parentheses are inserted from
+//! operator precedence, so the display matches what the engine actually computes.
+
+use crate::ast::{Expr, Region, RelOp};
+
+/// A display node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pretty {
+    /// Text with a style class: `num`, `id`, `unit`, `op`, `rel`, `fn`, `const`, `eq`.
+    Text(&'static str, String),
+    /// A horizontal sequence.
+    Row(Vec<Pretty>),
+    /// Numerator over denominator.
+    Frac(Box<Pretty>, Box<Pretty>),
+    /// Base with a superscript.
+    Sup(Box<Pretty>, Box<Pretty>),
+    /// Base with a subscript (part of a name, e.g. σ_y).
+    Sub(Box<Pretty>, Box<Pretty>),
+    /// Square root.
+    Sqrt(Box<Pretty>),
+    /// Parenthesized group.
+    Paren(Box<Pretty>),
+    /// Absolute value bars.
+    Abs(Box<Pretty>),
+}
+
+fn text(kind: &'static str, s: impl Into<String>) -> Pretty {
+    Pretty::Text(kind, s.into())
+}
+
+fn row(items: Vec<Pretty>) -> Pretty {
+    Pretty::Row(items)
+}
+
+/// Unit text in canonical form (`m/s^2` → `m/s²`, `kg/m s` → `kg/(m·s)`).
+fn unit(u: &str) -> Pretty {
+    let shown = lemma_units::parse_unit_expr(u)
+        .map(|p| p.expr.to_string())
+        .unwrap_or_else(|_| u.to_string());
+    text("unit", shown)
+}
+
+fn minus(s: &str) -> String {
+    s.replace('-', "−")
+}
+
+fn ident(name: &str) -> Pretty {
+    if name == "pi" || name == "π" {
+        return text("const", "π");
+    }
+    match name.split_once('_') {
+        Some((base, sub)) if !base.is_empty() && !sub.is_empty() => {
+            Pretty::Sub(Box::new(text("id", base)), Box::new(text("id", sub)))
+        }
+        _ => text("id", name),
+    }
+}
+
+fn number(s: &str) -> Pretty {
+    match s.find(['e', 'E']) {
+        Some(i) => {
+            let (mant, exp) = (&s[..i], s[i + 1..].trim_start_matches('+'));
+            row(vec![
+                text("num", mant),
+                text("op", "×"),
+                Pretty::Sup(
+                    Box::new(text("num", "10")),
+                    Box::new(text("num", minus(exp))),
+                ),
+            ])
+        }
+        None => text("num", s),
+    }
+}
+
+/// Binding strength used to decide parentheses (higher binds tighter).
+fn prec(e: &Expr, depth: u8) -> u8 {
+    match e {
+        Expr::Compare(..) => 0,
+        Expr::Add(..) | Expr::Sub(..) => 1,
+        Expr::Mul(..) => 2,
+        Expr::Div(..) if depth > 0 => 2,
+        Expr::Neg(..) => 3,
+        Expr::Pow(..) | Expr::PowLit(..) => 4,
+        _ => 5,
+    }
+}
+
+fn wrap(e: &Expr, min: u8, depth: u8) -> Pretty {
+    let p = expr(e, depth);
+    if prec(e, depth) < min {
+        Pretty::Paren(Box::new(p))
+    } else {
+        p
+    }
+}
+
+fn starts_with_name(e: &Expr) -> bool {
+    match e {
+        Expr::Ident(_) | Expr::ApplyOrMul(..) | Expr::Call(..) | Expr::Sqrt(_) => true,
+        Expr::Pow(b, _) | Expr::PowLit(b, _) => starts_with_name(b),
+        _ => false,
+    }
+}
+
+fn args(list: &[Expr]) -> Pretty {
+    let mut items = Vec::new();
+    for (i, a) in list.iter().enumerate() {
+        if i > 0 {
+            items.push(text("op", ","));
+        }
+        items.push(expr(a, 0));
+    }
+    Pretty::Paren(Box::new(row(items)))
+}
+
+/// Display tree for an expression. `depth` counts enclosing fractions: nested divisions are
+/// written inline (`a/b`) so they stay readable at small sizes.
+pub fn expr(e: &Expr, depth: u8) -> Pretty {
+    use Expr::*;
+    match e {
+        Num(s) => number(s),
+        Ident(name) => ident(name),
+        WithUnit(x, u) => row(vec![wrap(x, 5, depth), unit(u)]),
+        Degree(x) => row(vec![wrap(x, 5, depth), text("unit", "°")]),
+        Neg(x) => row(vec![text("op", "−"), wrap(x, 3, depth)]),
+        Add(a, b) => row(vec![wrap(a, 1, depth), text("op", "+"), wrap(b, 2, depth)]),
+        Sub(a, b) => row(vec![wrap(a, 1, depth), text("op", "−"), wrap(b, 2, depth)]),
+        Mul(a, b) => {
+            let (l, r) = (wrap(a, 2, depth), wrap(b, 3, depth));
+            if matches!(**a, Num(_)) && starts_with_name(b) {
+                row(vec![l, r])
+            } else {
+                row(vec![l, text("op", "·"), r])
+            }
+        }
+        Div(a, b) if depth == 0 => Pretty::Frac(Box::new(expr(a, 1)), Box::new(expr(b, 1))),
+        Div(a, b) => row(vec![wrap(a, 2, depth), text("op", "/"), wrap(b, 3, depth)]),
+        Pow(a, x) => {
+            let base = if matches!(**a, Div(..)) {
+                Pretty::Paren(Box::new(expr(a, depth)))
+            } else {
+                wrap(a, 5, depth)
+            };
+            Pretty::Sup(Box::new(base), Box::new(expr(x, depth.max(1))))
+        }
+        PowLit(a, n) => {
+            let base = if matches!(**a, Div(..)) {
+                Pretty::Paren(Box::new(expr(a, depth)))
+            } else {
+                wrap(a, 5, depth)
+            };
+            Pretty::Sup(Box::new(base), Box::new(text("num", minus(&n.to_string()))))
+        }
+        Sqrt(x) => Pretty::Sqrt(Box::new(expr(x, depth))),
+        Factorial(x) => row(vec![wrap(x, 5, depth), text("op", "!")]),
+        Percent(x) => row(vec![wrap(x, 5, depth), text("unit", "%")]),
+        Call(name, list) if name == "sqrt" && list.len() == 1 => {
+            Pretty::Sqrt(Box::new(expr(&list[0], depth)))
+        }
+        Call(name, list) if name == "abs" && list.len() == 1 => {
+            Pretty::Abs(Box::new(expr(&list[0], depth)))
+        }
+        Call(name, list) => row(vec![text("fn", name.clone()), args(list)]),
+        ApplyOrMul(name, list) => row(vec![ident(name), args(list)]),
+        Compare(first, chain) => {
+            let mut items = vec![expr(first, depth)];
+            for (op, x) in chain {
+                let sym = match op {
+                    RelOp::Lt => "<",
+                    RelOp::Gt => ">",
+                    RelOp::Le => "≤",
+                    RelOp::Ge => "≥",
+                    RelOp::Ne => "≠",
+                    RelOp::Eq => "≟",
+                };
+                items.push(text("rel", sym));
+                items.push(expr(x, depth));
+            }
+            row(items)
+        }
+    }
+}
+
+/// Display tree for a whole region (the line as the engine understood it).
+pub fn region(r: &Region) -> Pretty {
+    match r {
+        Region::Define {
+            name,
+            params,
+            expr: e,
+            ..
+        } => {
+            let mut lhs = vec![ident(name)];
+            if let Some(ps) = params {
+                let list: Vec<Expr> = ps.iter().map(|p| Expr::Ident(p.clone())).collect();
+                lhs.push(args(&list));
+            }
+            lhs.push(text("eq", "="));
+            lhs.push(expr(e, 0));
+            row(lhs)
+        }
+        Region::Global { name, expr: e, .. } => row(vec![ident(name), text("eq", "≡"), expr(e, 0)]),
+        Region::Evaluate(e) | Region::Display(e) => expr(e, 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::linear::parse_region;
+    use Pretty::*;
+
+    fn show(p: &Pretty) -> String {
+        match p {
+            Text(_, s) => s.clone(),
+            Row(v) => v.iter().map(show).collect::<Vec<_>>().join(" "),
+            Frac(a, b) => format!("frac({}|{})", show(a), show(b)),
+            Sup(a, b) => format!("{}^({})", show(a), show(b)),
+            Sub(a, b) => format!("{}_({})", show(a), show(b)),
+            Sqrt(a) => format!("sqrt({})", show(a)),
+            Paren(a) => format!("({})", show(a)),
+            Abs(a) => format!("|{}|", show(a)),
+        }
+    }
+
+    fn line(s: &str) -> String {
+        show(&region(&parse_region(s).unwrap()))
+    }
+
+    #[test]
+    fn fractions_powers_and_units() {
+        assert_eq!(line("σ := F/A="), "σ = frac(F|A)");
+        assert_eq!(line("δ := P·L³/(3·E·I)="), "δ = frac(P · L^(3)|3 E · I)");
+        assert_eq!(line("F := 12.5[kN]"), "F = 12.5 kN");
+        assert_eq!(line("g := 9.81[m/s^2]="), "g = 9.81 m/s²");
+        assert_eq!(line("I := 8.33e6[mm^4]"), "I = 8.33 × 10^(6) mm⁴");
+    }
+
+    #[test]
+    fn parentheses_follow_precedence() {
+        assert_eq!(line("(a+b)·c="), "(a + b) · c");
+        assert_eq!(line("a−(b+c)="), "a − (b + c)");
+        assert_eq!(line("(a/b)^2="), "(frac(a|b))^(2)");
+        assert_eq!(line("2x="), "2 x");
+        assert_eq!(line("a/(b/c)="), "frac(a|b / c)");
+    }
+
+    #[test]
+    fn names_functions_and_checks() {
+        assert_eq!(line("σ_y := 250[MPa]"), "σ_(y) = 250 MPa");
+        assert_eq!(line("sqrt(16[m²])="), "sqrt(16 m²)");
+        assert_eq!(line("sin(30°)="), "sin (30 °)");
+        assert_eq!(line("f(x) := x²+1"), "f (x) = x^(2) + 1");
+        assert_eq!(line("F/A ⩵ 50[MPa]="), "frac(F|A) ≟ 50 MPa");
+        assert_eq!(line("2·pi="), "2 π");
+    }
+}
