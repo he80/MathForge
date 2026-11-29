@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 lemma-core.workspace = true
+lemma-format.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

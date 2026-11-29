@@ -83,6 +83,9 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - run: npm run playground
+      - name: Build the CLI (for the browser → CLI file cross-check)
+        run: cargo build -p lemma-cli
+        working-directory: .
       - name: Smoke test (opens the single file from file:// in headless Chrome)
         run: node scripts/smoke-test.mjs /usr/bin/google-chrome
       - uses: actions/upload-artifact@v4

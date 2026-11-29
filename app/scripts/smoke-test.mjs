@@ -62,11 +62,16 @@ try {
   let id = 0;
   const pending = new Map();
   const problems = [];
+  const dialogs = [];
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if (msg.id && pending.has(msg.id)) {
       pending.get(msg.id)(msg.result);
       pending.delete(msg.id);
+    } else if (msg.method === "Page.javascriptDialogOpening") {
+      // "This page has changes…" confirmations: record and accept them.
+      dialogs.push(msg.params.message);
+      ws.send(JSON.stringify({ id: ++id, method: "Page.handleJavaScriptDialog", params: { accept: true } }));
     } else if (msg.method === "Runtime.exceptionThrown") {
       problems.push(msg.params.exceptionDetails?.exception?.description ?? "exception");
     } else if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
@@ -88,6 +93,7 @@ try {
     return r.result.value;
   };
   await send("Runtime.enable");
+  await send("Page.enable");
 
   // 1. Results of the default page ("Stress in a bar").
   let values = [];
@@ -184,6 +190,39 @@ try {
   }`);
   console.log("cantilever:", flow);
   check(flow.includes("≈ 31.26 mm") && flow.includes("= 25 kN·m"), "results flow between boxes");
+  check(dialogs.some((d) => d.includes("not saved")), "asks before replacing a changed page");
+
+  // 8. Save → .lemma bytes → open again: same boxes and the same results.
+  const saved = await run(`async () => {
+    const before = [...document.querySelectorAll('.res .value')].map(e => e.textContent);
+    const boxes = document.querySelectorAll('.frame').length;
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'roundtrip.lemma');
+    await new Promise(r => setTimeout(r, 300));
+    const after = [...document.querySelectorAll('.res .value')].map(e => e.textContent);
+    return { b64, before, after, boxes, boxesAfter: document.querySelectorAll('.frame').length };
+  }`);
+  const bytes = Buffer.from(saved.b64, "base64");
+  check(bytes.subarray(0, 2).toString() === "PK" && bytes.subarray(30, 38).toString() === "mimetype", ".lemma container: ZIP with mimetype first");
+  check(JSON.stringify(saved.before) === JSON.stringify(saved.after) && saved.boxes === saved.boxesAfter, "save → open round trip keeps boxes and results");
+
+  // 9. The CLI reads the browser's file and gets the same results (if a lemma binary is built).
+  const { writeFileSync } = await import("node:fs");
+  const fileOut = process.env.FIXTURE ?? join(profile, "roundtrip.lemma");
+  writeFileSync(fileOut, bytes);
+  const exe = ["release", "debug"]
+    .map((d) => fileURLToPath(new URL(`../../target/${d}/lemma${process.platform === "win32" ? ".exe" : ""}`, import.meta.url)))
+    .find((p) => existsSync(p));
+  if (exe) {
+    const { execFileSync } = await import("node:child_process");
+    const report = JSON.parse(execFileSync(exe, ["eval", "--json", fileOut], { encoding: "utf8" }));
+    const cli = report.calculations.flatMap((c) => c.lines).map((l) => l.display).filter((d) => d !== null)
+      .map((d) => (d.startsWith("≈") ? d : `= ${d}`));
+    console.log("cli:", cli);
+    check(JSON.stringify(cli) === JSON.stringify(saved.before), "CLI `lemma eval` matches the browser on the saved file");
+  } else {
+    console.log("skip: no built lemma binary for the CLI cross-check");
+  }
 
   ws.close();
   for (const p of problems) console.log("console error:", p);

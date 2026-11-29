@@ -1,5 +1,7 @@
-//! The `lemma` command-line tool (BLUEPRINT §1.6). Commands are wired up as the engine lands;
-//! for now every command except `--version`/`--help` reports that it is not implemented.
+//! The `lemma` command-line tool (BLUEPRINT §1.6). Working today: `calc`, `eval` and `check`
+//! (on `.lemma` files); the other commands report that they are not implemented yet.
+
+mod notebook;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -133,10 +135,56 @@ fn calc(expression: &str) -> ExitCode {
     }
 }
 
+fn open(path: &std::path::Path) -> Result<lemma_format::Notebook, ExitCode> {
+    let bytes = std::fs::read(path).map_err(|e| {
+        eprintln!("cannot read {}: {e}", path.display());
+        ExitCode::from(2)
+    })?;
+    lemma_format::read(&bytes).map_err(|e| {
+        eprintln!("{}: {e}", path.display());
+        ExitCode::from(2)
+    })
+}
+
+/// `lemma eval file.lemma [--json]`: prints every result.
+fn eval_file(path: &std::path::Path, as_json: bool) -> ExitCode {
+    let nb = match open(path) {
+        Ok(nb) => nb,
+        Err(code) => return code,
+    };
+    let boxes = notebook::evaluate(&nb);
+    if as_json {
+        println!("{:#}", notebook::report_json(&boxes));
+    } else {
+        print!("{}", notebook::report(&boxes, false));
+    }
+    ExitCode::SUCCESS
+}
+
+/// `lemma check file.lemma`: lists lines with errors; exit code 1 if there are any.
+fn check_file(path: &std::path::Path) -> ExitCode {
+    let nb = match open(path) {
+        Ok(nb) => nb,
+        Err(code) => return code,
+    };
+    let boxes = notebook::evaluate(&nb);
+    let errors = notebook::error_count(&boxes);
+    if errors == 0 {
+        println!("{}: no errors", path.display());
+        ExitCode::SUCCESS
+    } else {
+        print!("{}", notebook::report(&boxes, true));
+        println!("{}: {errors} line(s) with errors", path.display());
+        ExitCode::from(1)
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
         Command::Calc { expression } => calc(expression),
+        Command::Eval { file, json } => eval_file(file, *json),
+        Command::Check { file } => check_file(file),
         other => {
             eprintln!(
                 "lemma {}: not implemented yet (engine {}, pre-alpha). See docs/BLUEPRINT.md §1.6.",

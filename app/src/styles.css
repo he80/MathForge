@@ -828,3 +828,84 @@ footer {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* File menu, title, unsaved marker */
+.file {
+  position: relative;
+  margin-left: 6px;
+}
+
+.file > button {
+  border-color: transparent;
+  background: transparent;
+  padding: 4px 8px;
+}
+
+.file > button.on,
+.file > button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.file .caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.file-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  display: grid;
+  min-width: 230px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.16);
+}
+
+.file-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+.file-menu button:hover {
+  background: var(--accent-soft);
+}
+
+kbd {
+  font: 11px var(--sans);
+  color: var(--muted);
+}
+
+.title {
+  font: 600 15px var(--sans);
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 6px;
+  width: 22ch;
+}
+
+.title:hover,
+.title:focus {
+  border-color: var(--line);
+  outline: none;
+}
+
+.dirty {
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 8ch;
+}
+
+.dirty.on {
+  color: var(--warn);
+}

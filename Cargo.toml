@@ -28,6 +28,7 @@ publish = false
 lemma-units = { path = "crates/lemma-units" }
 lemma-tree = { path = "crates/lemma-tree" }
 lemma-core = { path = "crates/lemma-core" }
+lemma-format = { path = "crates/lemma-format" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,6 +40,7 @@ num-rational = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
 proptest = "1"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

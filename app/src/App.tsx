@@ -12,22 +12,26 @@ import {
   type UnitSystem,
 } from "./engine";
 import { EXAMPLES, type BoxKind, type BoxSeed } from "./examples";
+import {
+  LU_PER_PX,
+  ROW_TOLERANCE_LU,
+  freshCarry,
+  openLemma,
+  saveLemma,
+  ulid,
+  type Carry,
+  type PageBox,
+  type PageStyle,
+} from "./lemmaFile";
 import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth } from "./MathEditor";
 import { SHELVES, type Item, type Menu } from "./palette";
 
 const STORAGE_KEY = "lemma.playground.v3";
-const ROW_TOLERANCE = 24; // px: boxes whose tops are this close count as one row
-type PageStyle = "grid" | "lines" | "blank";
+// Boxes whose tops are this close count as one row (SPEC-001 §3, same as the CLI).
+const ROW_TOLERANCE = ROW_TOLERANCE_LU / LU_PER_PX;
 
-interface Box {
-  id: string;
-  kind: BoxKind;
-  x: number;
-  y: number;
-  w: number;
-  text: string;
-}
+type Box = PageBox;
 
 interface Saved {
   boxes?: Box[];
@@ -35,10 +39,23 @@ interface Saved {
   mode?: Mode;
   help?: boolean;
   page?: PageStyle;
+  title?: string;
 }
 
-let counter = 0;
-const newId = () => `b${Date.now().toString(36)}${(counter++).toString(36)}`;
+// File System Access API (Edge/Chrome): real Save / Open dialogs; other browsers download.
+interface FileHandle {
+  name: string;
+  getFile(): Promise<File>;
+  createWritable(): Promise<{ write(data: BufferSource): Promise<void>; close(): Promise<void> }>;
+}
+interface PickerWindow {
+  showSaveFilePicker?: (options: unknown) => Promise<FileHandle>;
+  showOpenFilePicker?: (options: unknown) => Promise<FileHandle[]>;
+}
+const picker = window as unknown as PickerWindow;
+const FILE_TYPES = [{ description: "Lemma notebook", accept: { "application/vnd.lemma+zip": [".lemma"] } }];
+
+const newId = () => ulid();
 const fromSeeds = (seeds: BoxSeed[]): Box[] =>
   seeds.map((s) => ({ id: newId(), kind: s.kind, x: s.x, y: s.y, w: s.w ?? (s.kind === "math" ? 480 : 320), text: s.text }));
 const snap = (v: number) => Math.max(0, Math.round(v / 10) * 10);
@@ -224,8 +241,21 @@ export function App() {
   const [failure, setFailure] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
-  const [deleted, setDeleted] = useState<{ box: Box; index: number } | null>(null);
+  const [toast, setToast] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
+  const [title, setTitle] = useState(saved.title ?? "Untitled");
+  const [fileHandle, setFileHandle] = useState<FileHandle | null>(null);
+  const [fileMenu, setFileMenu] = useState(false);
+  const carry = useRef<Carry>(freshCarry());
+  const fileInput = useRef<HTMLInputElement>(null);
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
+
+  // Unsaved-changes tracking: compare with the state at the last save / open / new.
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page });
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
+  const dirty = savedSnapshot !== snapshot;
+  // State when the page was last opened, created, loaded or saved: replacing the page asks for
+  // confirmation only if it changed since then (and is not empty).
+  const [baseSnapshot, setBaseSnapshot] = useState(snapshot);
 
   useEffect(() => {
     loadEngine().then(
@@ -235,14 +265,154 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page }));
-  }, [boxes, units, mode, help, page]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title }));
+  }, [boxes, units, mode, help, page, title]);
 
   useEffect(() => {
-    if (!deleted) return;
-    const t = setTimeout(() => setDeleted(null), 8000);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(t);
-  }, [deleted]);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!fileMenu) return;
+    const close = () => setFileMenu(false);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [fileMenu]);
+
+  // ------------------------------------------------------------ files
+
+  const confirmDiscard = () =>
+    snapshot === baseSnapshot ||
+    boxes.length === 0 ||
+    window.confirm("This page has changes that are not saved to a file. Continue anyway?");
+
+  const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
+    setTitle(next.title);
+    setBoxes(next.boxes);
+    const u = (next.units ?? units) as UnitSystem;
+    const m = (next.mode ?? mode) as Mode;
+    const p = next.page ?? page;
+    setUnits(u);
+    setMode(m);
+    setPage(p);
+    setFileHandle(handle);
+    carry.current = c;
+    setActiveId(null);
+    setEditingText(null);
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p });
+    setBaseSnapshot(base);
+    setSavedSnapshot(markSaved ? base : null);
+  };
+
+  const newPage = () => {
+    if (!confirmDiscard()) return;
+    replacePage({ title: "Untitled", boxes: [] }, null, freshCarry(), true);
+  };
+
+  const loadFile = async (file: File, handle: FileHandle | null) => {
+    try {
+      const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle }, handle, c, true);
+      setToast({
+        text: skipped
+          ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
+          : `Opened ${file.name}`,
+      });
+    } catch (e) {
+      setToast({ text: `Could not open ${file.name}: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
+
+  const openFile = async () => {
+    setFileMenu(false);
+    if (!confirmDiscard()) return;
+    if (picker.showOpenFilePicker) {
+      try {
+        const [handle] = await picker.showOpenFilePicker({ types: FILE_TYPES });
+        if (handle) await loadFile(await handle.getFile(), handle);
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+      }
+    }
+    fileInput.current?.click();
+  };
+
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page }, carry.current, ready ? engineVersion() : "0");
+
+  const saveFile = async (as: boolean) => {
+    setFileMenu(false);
+    const bytes = await fileBytes();
+    const done = (name: string) => {
+      setSavedSnapshot(snapshot);
+      setBaseSnapshot(snapshot);
+      setToast({ text: `Saved ${name}` });
+    };
+    if (picker.showSaveFilePicker) {
+      try {
+        const handle = (!as && fileHandle) || (await picker.showSaveFilePicker({ suggestedName: `${title}.lemma`, types: FILE_TYPES }));
+        const w = await handle.createWritable();
+        await w.write(bytes as BufferSource);
+        await w.close();
+        setFileHandle(handle);
+        const name = handle.name.replace(/\.lemma$/i, "");
+        if (name !== title) setTitle(name);
+        const saved = JSON.stringify({ title: name, boxes, units, mode, page });
+        setSavedSnapshot(saved);
+        setBaseSnapshot(saved);
+        setToast({ text: `Saved ${handle.name}` });
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        // Fall back to a download below.
+      }
+    }
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/vnd.lemma+zip" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${title}.lemma`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    done(`${title}.lemma (downloaded)`);
+  };
+
+  // Keyboard shortcuts: Ctrl+S, Ctrl+Shift+S, Ctrl+O.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "s") {
+        e.preventDefault();
+        void saveFile(e.shiftKey);
+      } else if (k === "o") {
+        e.preventDefault();
+        void openFile();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // Test hooks for the smoke test (scripts/smoke-test.mjs): export/import without file dialogs.
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.lemmaPlayground = {
+      exportFile: async () => {
+        const bytes = await fileBytes();
+        let s = "";
+        for (const b of bytes) s += String.fromCharCode(b);
+        return btoa(s);
+      },
+      importFile: async (base64: string, name: string) => {
+        const bin = atob(base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        await loadFile(new File([bytes], name), null);
+      },
+    };
+  });
 
   // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
   const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
@@ -282,15 +452,18 @@ export function App() {
   const removeBox = (id: string) => {
     const index = boxes.findIndex((b) => b.id === id);
     if (index < 0) return;
-    setDeleted({ box: boxes[index]!, index });
+    const box = boxes[index]!;
     setBoxes((bs) => bs.filter((b) => b.id !== id));
-  };
-
-  const undoDelete = () => {
-    if (!deleted) return;
-    const { box, index } = deleted;
-    setBoxes((bs) => [...bs.slice(0, index), box, ...bs.slice(index)]);
-    setDeleted(null);
+    setToast({
+      text: "Box deleted",
+      action: {
+        label: "Undo",
+        run: () => {
+          setBoxes((bs) => [...bs.slice(0, index), box, ...bs.slice(index)]);
+          setToast(null);
+        },
+      },
+    });
   };
 
   /** Inserts a palette item into the last-used calculation box (or a new one). */
@@ -329,8 +502,41 @@ export function App() {
       <header>
         <div className="brand">
           <span className="logo">∑</span>
-          <span className="name">Lemma Playground</span>
-          <span className="tag">pre-alpha</span>
+          <span className="name">Lemma</span>
+          <div className="file" onMouseDown={(e) => e.stopPropagation()}>
+            <button className={fileMenu ? "on" : ""} onClick={() => setFileMenu(!fileMenu)}>
+              File <span className="caret">▾</span>
+            </button>
+            {fileMenu && (
+              <div className="file-menu" role="menu">
+                <button onClick={() => { setFileMenu(false); newPage(); }}>New page</button>
+                <button onClick={() => void openFile()}>Open… <kbd>Ctrl+O</kbd></button>
+                <button onClick={() => void saveFile(false)}>Save <kbd>Ctrl+S</kbd></button>
+                <button onClick={() => void saveFile(true)}>Save as… <kbd>Ctrl+Shift+S</kbd></button>
+              </div>
+            )}
+          </div>
+          <input
+            className="title"
+            value={title}
+            aria-label="Notebook title"
+            onChange={(e) => setTitle(e.target.value)}
+            spellCheck={false}
+          />
+          <span className={`dirty${dirty ? " on" : ""}`} title={dirty ? "Unsaved changes" : "Saved"}>
+            {dirty ? "● not saved" : fileHandle ? "saved" : ""}
+          </span>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".lemma"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void loadFile(f, null);
+              e.target.value = "";
+            }}
+          />
         </div>
         <div className="controls">
           <div className="add">
@@ -366,7 +572,7 @@ export function App() {
               value=""
               onChange={(e) => {
                 const ex = EXAMPLES.find((x) => x.name === e.target.value);
-                if (ex) setBoxes(fromSeeds(ex.boxes));
+                if (ex && confirmDiscard()) replacePage({ title: ex.name, boxes: fromSeeds(ex.boxes) }, null, freshCarry(), false);
               }}
             >
               <option value="" disabled>
@@ -398,7 +604,18 @@ export function App() {
       {!ready && !failure && <div className="banner">Loading engine…</div>}
 
       <main className={help ? "with-help" : ""}>
-        <div className="scroller">
+        <div
+          className="scroller"
+          onDragOver={(e) => {
+            if ([...e.dataTransfer.items].some((i) => i.kind === "file")) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const f = [...e.dataTransfer.files].find((x) => /\.lemma$/i.test(x.name));
+            if (!f) return;
+            e.preventDefault();
+            if (confirmDiscard()) void loadFile(f, null);
+          }}
+        >
           <div
             className={`canvas page-${page}`}
             style={{ width: `max(100%, ${width}px)`, height }}
@@ -484,16 +701,23 @@ export function App() {
               <li>Type <code>[</code> and <code>]</code> appears; select text and type <code>[</code> to wrap it.</li>
               <li>A name you defined wins over a unit: after <code>m = 3[kg]</code>, <code>2 m</code> means 2·m.</li>
               <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> need a choice: <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
-              <li>Everything runs in this page; nothing is sent anywhere. Your page is kept in this browser.</li>
+              <li>Everything runs in this page; nothing is sent anywhere.</li>
+            </ul>
+            <h2>Files</h2>
+            <ul>
+              <li><b>File ▾ Save</b> (<kbd>Ctrl+S</kbd>) writes a <code>.lemma</code> file you can keep, copy and share. In Edge or Chrome, Save writes back to the same file.</li>
+              <li><b>Open</b> (<kbd>Ctrl+O</kbd>), or drop a <code>.lemma</code> file onto the page.</li>
+              <li>The page is also kept in this browser between visits, but files are the safe copy.</li>
+              <li>The command line reads the same files: <code>lemma eval page.lemma</code>, <code>lemma check page.lemma</code>.</li>
             </ul>
           </aside>
         )}
       </main>
 
-      {deleted && (
+      {toast && (
         <div className="toast" role="status">
-          Box deleted
-          <button onClick={undoDelete}>Undo</button>
+          {toast.text}
+          {toast.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
         </div>
       )}
 

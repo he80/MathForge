@@ -1,0 +1,327 @@
+// Reading and writing `.lemma` files in the browser (SPEC-001 §10, §2.6).
+// The ZIP container is built here with the browser's own deflate (CompressionStream), so the
+// engine bundle doesn't grow; the CLI reads the same files with the Rust `lemma-format` crate.
+
+import type { BoxKind } from "./examples";
+
+export const MIME_TYPE = "application/vnd.lemma+zip";
+export const FORMAT_VERSION = "0.1.0";
+export const LU_PER_PX = 26.458333; // 1 lu = 10 µm; CSS px at 96 dpi
+export const ROW_TOLERANCE_LU = 300; // SPEC-001 §3
+
+export type PageStyle = "grid" | "lines" | "blank";
+
+export interface PageBox {
+  id: string;
+  kind: BoxKind;
+  x: number; // px
+  y: number; // px
+  w: number; // px
+  text: string;
+}
+
+export interface PageState {
+  title: string;
+  boxes: PageBox[];
+  units: string;
+  mode: string;
+  page: PageStyle;
+}
+
+// ---------------------------------------------------------------- ULIDs (SPEC-001 §2.1)
+
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** A ULID: 48-bit millisecond time + 80 random bits, Crockford base32 (26 chars). */
+export function ulid(now = Date.now()): string {
+  let time = "";
+  let t = now;
+  for (let i = 0; i < 10; i++) {
+    time = CROCKFORD[t % 32]! + time;
+    t = Math.floor(t / 32);
+  }
+  const random = crypto.getRandomValues(new Uint8Array(16));
+  let rand = "";
+  for (let i = 0; i < 16; i++) rand += CROCKFORD[random[i]! % 32];
+  return time + rand;
+}
+
+// ---------------------------------------------------------------- minimal ZIP
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(data: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]!) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+async function pipe(data: Uint8Array, stream: TransformStream<BufferSource, Uint8Array>): Promise<Uint8Array> {
+  const out = new Blob([data as BlobPart]).stream().pipeThrough(stream);
+  return new Uint8Array(await new Response(out).arrayBuffer());
+}
+
+const deflate = (d: Uint8Array) => pipe(d, new CompressionStream("deflate-raw"));
+const inflate = (d: Uint8Array) => pipe(d, new DecompressionStream("deflate-raw"));
+
+function dosDateTime(d: Date): [number, number] {
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  return [time, date];
+}
+
+export async function zip(entries: { name: string; data: Uint8Array; store?: boolean }[]): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const [time, date] = dosDateTime(new Date());
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+  for (const e of entries) {
+    const name = enc.encode(e.name);
+    const body = e.store ? e.data : await deflate(e.data);
+    const method = e.store ? 0 : 8;
+    const crc = crc32(e.data);
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 names
+    lv.setUint16(8, method, true);
+    lv.setUint16(10, time, true);
+    lv.setUint16(12, date, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, body.length, true);
+    lv.setUint32(22, e.data.length, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    const central = new Uint8Array(46 + name.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, method, true);
+    cv.setUint16(12, time, true);
+    cv.setUint16(14, date, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, body.length, true);
+    cv.setUint32(24, e.data.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, offset, true);
+    central.set(name, 46);
+    locals.push(local, body);
+    centrals.push(central);
+    offset += local.length + body.length;
+  }
+  const centralSize = centrals.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + centralSize + 22);
+  let p = 0;
+  for (const part of [...locals, ...centrals, end]) {
+    out.set(part, p);
+    p += part.length;
+  }
+  return out;
+}
+
+export async function unzip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("not a ZIP file");
+  const count = view.getUint16(eocd + 10, true);
+  let p = view.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const files = new Map<string, Uint8Array>();
+  for (let n = 0; n < count; n++) {
+    if (view.getUint32(p, true) !== 0x02014b50) throw new Error("damaged ZIP directory");
+    const method = view.getUint16(p + 10, true);
+    const crc = view.getUint32(p + 16, true);
+    const size = view.getUint32(p + 20, true);
+    const nameLen = view.getUint16(p + 28, true);
+    const extraLen = view.getUint16(p + 30, true);
+    const commentLen = view.getUint16(p + 32, true);
+    const local = view.getUint32(p + 42, true);
+    const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+    const raw = bytes.subarray(start, start + size);
+    let data: Uint8Array;
+    if (method === 0) data = raw.slice();
+    else if (method === 8) data = await inflate(raw);
+    else throw new Error(`unsupported compression in ${name}`);
+    if (crc32(data) !== crc) throw new Error(`damaged file: ${name} fails its checksum`);
+    files.set(name, data);
+  }
+  return files;
+}
+
+// ---------------------------------------------------------------- page ↔ .lemma
+
+const toLu = (px: number) => Math.round(px * LU_PER_PX);
+const toPx = (lu: number) => Math.round(lu / LU_PER_PX / 10) * 10;
+
+type Json = Record<string, unknown>;
+
+/** Everything from an opened file that this app doesn't edit; written back unchanged on save
+ *  (SPEC-001 §10.5: unknown fields and parts are preserved). */
+export interface Carry {
+  notebookId: string;
+  pageId: string;
+  pageRefs: { id: string; order: string }[];
+  manifestExtra: Json;
+  notebookExtra: Json;
+  settingsExtra: Json;
+  pageExtra: Json;
+  otherRegions: unknown[];
+  otherParts: Map<string, Uint8Array>;
+}
+
+export function freshCarry(): Carry {
+  const pageId = ulid();
+  return {
+    notebookId: ulid(),
+    pageId,
+    pageRefs: [{ id: pageId, order: "a0" }],
+    manifestExtra: {},
+    notebookExtra: {},
+    settingsExtra: {},
+    pageExtra: {},
+    otherRegions: [],
+    otherParts: new Map(),
+  };
+}
+
+const omit = (obj: Json | undefined, keys: string[]): Json =>
+  Object.fromEntries(Object.entries(obj ?? {}).filter(([k]) => !keys.includes(k)));
+
+export async function saveLemma(state: PageState, carry: Carry, appVersion: string): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const json = (v: unknown) => enc.encode(JSON.stringify(v, null, 2));
+  const manifest = {
+    ...carry.manifestExtra,
+    format: "lemma",
+    formatVersion: FORMAT_VERSION,
+    parserVersion: 1,
+    app: { name: "Lemma Playground", version: appVersion },
+    notebook: {
+      ...carry.notebookExtra,
+      id: carry.notebookId,
+      title: state.title,
+      settings: { ...carry.settingsExtra, unitSystem: state.units, mode: state.mode, rowTolerance: ROW_TOLERANCE_LU },
+    },
+    pages: carry.pageRefs,
+    requires: [],
+  };
+  const page = {
+    ...carry.pageExtra,
+    id: carry.pageId,
+    kind: "canvas",
+    size: "infinite",
+    template: state.page === "blank" ? { type: "blank" } : state.page === "lines" ? { type: "lined", spacing: 900 } : { type: "grid", spacing: 529, major: 5 },
+    scope: "continue",
+    regions: [
+      ...state.boxes.map((b, z) => ({
+        id: b.id,
+        kind: b.kind === "math" ? "sheet" : "text",
+        anchor: { x: toLu(b.x), y: toLu(b.y), z },
+        props: { width: toLu(b.w) },
+        ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
+      })),
+      ...carry.otherRegions,
+    ],
+  };
+  return zip([
+    { name: "mimetype", data: enc.encode(MIME_TYPE), store: true },
+    { name: "manifest.json", data: json(manifest) },
+    { name: `pages/${carry.pageId}.json`, data: json(page) },
+    ...[...carry.otherParts].map(([name, data]) => ({ name, data })),
+  ]);
+}
+
+interface RawRegion {
+  id?: string;
+  kind?: string;
+  anchor?: { x?: number; y?: number; z?: number; flow?: string };
+  props?: { width?: number };
+  text?: string;
+  markdown?: string;
+}
+
+export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promise<{ state: PageState; carry: Carry; skipped: number }> {
+  const files = await unzip(bytes);
+  const dec = new TextDecoder();
+  const text = (name: string) => {
+    const f = files.get(name);
+    if (!f) throw new Error(`missing ${name}`);
+    return dec.decode(f);
+  };
+  if (text("mimetype").trim() !== MIME_TYPE) throw new Error("this is not a .lemma file");
+  const manifest = JSON.parse(text("manifest.json"));
+  const pageRef = [...(manifest.pages ?? [])].sort((a, b) => String(a.order).localeCompare(String(b.order)))[0];
+  if (!pageRef) throw new Error("the file has no pages");
+  const pageName = `pages/${pageRef.id}.json`;
+  const page = JSON.parse(text(pageName));
+  const boxes: PageBox[] = [];
+  const otherRegions: unknown[] = [];
+  for (const r of (page.regions ?? []) as RawRegion[]) {
+    const canvas = r.anchor && typeof r.anchor.x === "number" && typeof r.anchor.y === "number";
+    if (canvas && r.id && (r.kind === "sheet" || r.kind === "text")) {
+      boxes.push({
+        id: r.id,
+        kind: r.kind === "sheet" ? "math" : "text",
+        x: toPx(r.anchor!.x!),
+        y: toPx(r.anchor!.y!),
+        w: toPx(r.props?.width ?? toLu(r.kind === "sheet" ? 480 : 320)),
+        text: (r.kind === "sheet" ? r.text : r.markdown) ?? "",
+      });
+    } else {
+      otherRegions.push(r); // kept untouched and written back on save
+    }
+  }
+  const notebook = (manifest.notebook ?? {}) as Json;
+  const settings = (notebook.settings ?? {}) as Json;
+  const t = page.template?.type;
+  const otherParts = new Map([...files].filter(([n]) => n !== "mimetype" && n !== "manifest.json" && n !== pageName));
+  return {
+    state: {
+      title: (typeof notebook.title === "string" && notebook.title) || fallbackTitle,
+      boxes,
+      units: typeof settings.unitSystem === "string" ? settings.unitSystem : "SI",
+      mode: typeof settings.mode === "string" ? settings.mode : "student",
+      page: t === "blank" ? "blank" : t === "lined" ? "lines" : "grid",
+    },
+    carry: {
+      notebookId: typeof notebook.id === "string" ? notebook.id : ulid(),
+      pageId: pageRef.id,
+      pageRefs: manifest.pages,
+      manifestExtra: omit(manifest, ["format", "formatVersion", "parserVersion", "app", "notebook", "pages", "requires"]),
+      notebookExtra: omit(notebook, ["id", "title", "settings"]),
+      settingsExtra: omit(settings, ["unitSystem", "mode", "rowTolerance"]),
+      pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
+      otherRegions,
+      otherParts,
+    },
+    skipped: otherRegions.length + Math.max(0, (manifest.pages?.length ?? 1) - 1),
+  };
+}

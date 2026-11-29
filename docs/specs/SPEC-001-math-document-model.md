@@ -109,7 +109,7 @@ All regions share:
 | Field | Type | Notes |
 |-------|------|-------|
 | `id` | ULID | |
-| `kind` | `math` \| `text` \| `solve` \| `image` \| `plot` \| `table` \| `ink-block` \| `geometry` \| `proof` | `geometry` and `proof` are defined in SPEC-011 |
+| `kind` | `math` \| `text` \| `solve` \| `image` \| `plot` \| `table` \| `ink-block` \| `geometry` \| `proof` \| `sheet` | `geometry` and `proof` are defined in SPEC-011; `sheet` is transitional (§2.6) |
 | `anchor` | `{"flow": "<orderKey>"}` (flow pages) or `{"x": lu, "y": lu, "z": int}` (canvas pages) | For canvas regions the anchor is the **top-left of the region's box** |
 | `props` | object | Kind-specific (display settings, result unit, disabled flag, …) |
 | `origin` | optional `{type: "typed" \| "ink" \| "paste" \| "import" \| "ai", strokeGroup?, confidence?, client?, accepted?}` | Provenance, used by UI and QA. `type: "ai"` regions carry the client name and `accepted: false` until a human accepts them; the flag is cleared by an ordinary `SetRegionProps` op |
@@ -130,6 +130,17 @@ A **math region** additionally has:
 - A **stroke group** is a set of stroke IDs that the recognizer treats as one unit.
 - A math region converted from ink records `origin.strokeGroup`.
 - In **keep-ink mode** the region has `props.presentation: "ink"`: the strokes stay visible and the region's tree is the recognized meaning. That region's `anchor` equals the top-left of the group's bounding box.
+
+### 2.6 Transitional regions written by the playground
+
+Until the structured math editor exists, the playground saves its boxes as two region kinds. Readers MUST accept them; later editors convert `sheet` regions into `math` regions (one per line) via the linear syntax (SPEC-008).
+
+| `kind` | Fields | Meaning |
+|--------|--------|---------|
+| `sheet` | `text`: linear-notation lines (`F = 12.5[kN]`, `σ == MPa`); `props.width` (lu) | A calculation box. Each line is one region in reading order; lines inside a box keep their order |
+| `text` | `markdown`: Markdown source; `props.width` (lu) | A text box |
+
+Both use canvas anchors (`{"x", "y", "z"}` in lu). The playground converts screen pixels at 96 dpi: 1 px = 26.458 lu.
 
 ---
 
