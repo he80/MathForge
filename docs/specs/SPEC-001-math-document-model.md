@@ -287,6 +287,18 @@ The lexer scans character atoms left to right; templates are single tokens. Long
 - `°` after a numeric operand lexes as the unit `deg` (an implicit `unit` template). `°C` and `°F` inside a `unit` template are units (§6.3).
 - `%` is postfix ×1/100.
 
+### 5.1a Square brackets in linear text
+
+In the math tree, units are `unit` templates and matrices are `mat` templates, so brackets are never ambiguous there. In **linear text** (the playground, `lemma calc`, `.lemma.md`), `[` is read by what precedes it:
+
+| `[` follows | Meaning | Example |
+|-------------|---------|---------|
+| a number, `)`, `]`, or a superscript | **unit** | `3[N]`, `(a+b)[m]`, `x²[m²]` |
+| a name | **index** (element access) | `v[2]`, `M[1,2]` |
+| anything else: start, an operator, `(`, `,` | **vector / matrix literal** | `[1, 2, 3]`, `[[1,2],[3,4]]` |
+
+The editor converts each form into its template as it is typed; the playground currently implements the unit form only.
+
 ### 5.2 Locale independence
 
 Trees store the canonical `.` decimal point and `,` list separator. In locales that use a decimal comma, the **editor** maps typed `,` → `.` and `;` → `,` on input, and maps them back for display and clipboard text. Files are therefore locale-independent.

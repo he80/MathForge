@@ -1,6 +1,9 @@
 :root {
-  --bg: #f3f4f7;
+  --bg: #eef0f4;
   --panel: #ffffff;
+  --paper: #fdfdfc;
+  --grid: #e7ebf1;
+  --grid-major: #d9dfe8;
   --ink: #1b2330;
   --muted: #6b7686;
   --line: #e3e7ed;
@@ -20,7 +23,7 @@
   --warn-soft: #fdf3e2;
   --info: #3f6ea3;
   --row: 34px;
-  --pad: 18px;
+  --pad: 10px;
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
   --sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
   color-scheme: light;
@@ -28,8 +31,11 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12161c;
+    --bg: #101318;
     --panel: #1a1f27;
+    --paper: #161a21;
+    --grid: #1f252e;
+    --grid-major: #262d38;
     --ink: #e6eaf0;
     --muted: #8d97a6;
     --line: #2a313c;
@@ -72,7 +78,7 @@ body {
 .app {
   display: flex;
   flex-direction: column;
-  min-height: 100%;
+  height: 100%;
 }
 
 header {
@@ -80,13 +86,10 @@ header {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 20px;
+  padding: 8px 20px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
-  position: sticky;
-  top: 0;
-  z-index: 10;
 }
 
 .brand {
@@ -122,7 +125,7 @@ header {
 .controls {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
@@ -132,6 +135,18 @@ header {
   gap: 6px;
   color: var(--muted);
   font-size: 13px;
+}
+
+.add {
+  display: flex;
+  gap: 6px;
+}
+
+.add button {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+  font-weight: 600;
 }
 
 select,
@@ -179,102 +194,103 @@ textarea:focus-visible {
   background: transparent;
 }
 
-/* Palette */
+/* Palette: one compact row of menus */
 .palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 6px 20px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  padding: 6px 20px 10px;
-  position: sticky;
-  top: 51px;
-  z-index: 9;
+  position: relative;
+  z-index: 30;
 }
 
-.tabs {
+.shelf {
   display: flex;
   align-items: center;
-  gap: 2px;
   flex-wrap: wrap;
+  gap: 3px;
+}
+
+.shelf-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-right: 4px;
+}
+
+.pmenu {
+  position: relative;
+}
+
+.pmenu > button {
+  border-color: transparent;
+  background: transparent;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+
+.pmenu > button:hover,
+.pmenu > button.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pmenu .caret {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.pmenu-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 260px;
+  max-width: 460px;
+  padding: 10px 12px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.16);
+}
+
+.pmenu-hint {
+  font-size: 12px;
+  color: var(--muted);
   margin-bottom: 8px;
 }
 
-.tabs button {
-  border: 0;
-  background: transparent;
-  border-radius: 6px;
-  padding: 4px 10px;
-  color: var(--muted);
+.pmenu-section + .pmenu-section {
+  margin-top: 8px;
 }
 
-.tabs button.on {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.tabs .hint {
-  margin-left: 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.groups {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-}
-
-.group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.group-label {
+.pmenu-label {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
+  margin-bottom: 4px;
 }
 
-.items {
+.pmenu-items {
   display: flex;
   flex-wrap: wrap;
   gap: 3px;
 }
 
-.items button {
-  min-width: 30px;
-  padding: 2px 7px;
-  font-family: var(--mono);
-  font-size: 14px;
-}
-
-/* Layout */
-main {
-  flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-  padding: 18px 20px;
-  align-items: start;
-}
-
-main.with-help {
-  grid-template-columns: minmax(0, 1fr) 330px;
-}
-
-.page {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow-x: auto;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+.pmenu-items button {
+  min-width: 32px;
+  padding: 3px 8px;
+  font: 14px var(--mono);
 }
 
 .banner {
-  padding: 8px 14px;
+  padding: 6px 20px;
   font-size: 13px;
   color: var(--muted);
+  background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
 
@@ -283,7 +299,142 @@ main.with-help {
   background: var(--error-soft);
 }
 
-/* The editor: a transparent textarea with the colored copy + results drawn on top. */
+/* Page */
+main {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+main.with-help {
+  grid-template-columns: minmax(0, 1fr) 330px;
+}
+
+.scroller {
+  overflow: auto;
+  min-height: 0;
+}
+
+.canvas {
+  position: relative;
+  background-color: var(--paper);
+}
+
+.page-grid {
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
+}
+
+.page-lines {
+  background-image: linear-gradient(var(--grid-major) 1px, transparent 1px);
+  background-size: 100% 34px;
+}
+
+.empty-hint {
+  position: absolute;
+  top: 80px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* Boxes */
+.frame {
+  position: absolute;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: 17px var(--mono); /* sets 1ch for width sizing */
+}
+
+.frame.math {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
+}
+
+.frame.text:hover,
+.frame.text.active {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+.frame.active {
+  z-index: 5;
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.frame-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 6px 0 8px;
+  font: 11px var(--sans);
+  color: var(--muted);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  opacity: 0.35;
+  transition: opacity 0.12s;
+}
+
+.frame:hover .frame-bar,
+.frame.active .frame-bar {
+  opacity: 1;
+}
+
+.frame-bar:active {
+  cursor: grabbing;
+}
+
+.grip {
+  letter-spacing: -1px;
+}
+
+.frame-label {
+  flex: 1;
+}
+
+.frame-close {
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.frame-close:hover {
+  color: var(--error);
+}
+
+.frame-body {
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.frame.math .frame-body {
+  overflow: visible;
+}
+
+.frame-resize {
+  position: absolute;
+  top: 22px;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* Calculation editor: transparent textarea with the colored copy + results on top. */
 .editor {
   position: relative;
 }
@@ -291,7 +442,7 @@ main.with-help {
 .editor textarea,
 .overlay {
   margin: 0;
-  padding: var(--pad) 22px;
+  padding: var(--pad) 16px;
   font: 17px var(--mono);
   line-height: var(--row);
   letter-spacing: 0;
@@ -302,7 +453,7 @@ main.with-help {
 .editor textarea {
   display: block;
   width: 100%;
-  min-height: 240px;
+  min-height: calc(var(--row) + 2 * var(--pad));
   border: 0;
   resize: none;
   overflow: hidden;
@@ -311,6 +462,14 @@ main.with-help {
   caret-color: var(--ink);
   position: relative;
   z-index: 1;
+}
+
+.editor textarea::placeholder {
+  color: var(--comment);
+}
+
+.editor textarea:focus-visible {
+  outline: none;
 }
 
 .editor textarea::selection {
@@ -339,16 +498,13 @@ main.with-help {
   color: var(--num);
 }
 
-.t-name {
+.t-name,
+.t-const {
   color: var(--name);
 }
 
 .t-fn {
   color: var(--fn);
-}
-
-.t-const {
-  color: var(--name);
 }
 
 .t-op,
@@ -373,7 +529,6 @@ main.with-help {
 
 .t-comment {
   color: var(--comment);
-  font-style: normal;
 }
 
 /* Inline results */
@@ -508,15 +663,87 @@ main.with-help {
   background: var(--info);
 }
 
+/* Text boxes (Markdown) */
+.md-view {
+  padding: 4px 14px 10px;
+  min-height: 40px;
+  cursor: text;
+  font: 15px/1.55 var(--sans);
+}
+
+.md-placeholder {
+  color: var(--comment);
+}
+
+.md-input {
+  display: block;
+  width: 100%;
+  border: 0;
+  resize: vertical;
+  padding: 6px 14px 10px;
+  background: transparent;
+  color: var(--ink);
+  font: 14px/1.55 var(--mono);
+}
+
+.md-input:focus-visible {
+  outline: none;
+}
+
+.md h1,
+.md h2,
+.md h3 {
+  margin: 4px 0 6px;
+  line-height: 1.25;
+}
+
+.md h1 {
+  font-size: 24px;
+}
+
+.md h2 {
+  font-size: 20px;
+}
+
+.md h3 {
+  font-size: 16px;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote {
+  margin: 0 0 8px;
+}
+
+.md ul,
+.md ol {
+  padding-left: 22px;
+}
+
+.md blockquote {
+  border-left: 3px solid var(--accent);
+  padding: 2px 0 2px 10px;
+  color: var(--muted);
+}
+
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 10px 0;
+}
+
+.md a {
+  color: var(--accent);
+}
+
 /* Help */
 .help {
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  border-left: 1px solid var(--line);
   padding: 16px 18px;
   font-size: 14px;
-  position: sticky;
-  top: 140px;
+  overflow: auto;
 }
 
 .help h2 {
@@ -566,17 +793,38 @@ code {
   padding: 1px 5px;
 }
 
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 10px 8px 16px;
+  background: var(--ink);
+  color: var(--panel);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+  z-index: 50;
+}
+
+.toast button {
+  background: transparent;
+  color: inherit;
+  border-color: color-mix(in srgb, var(--panel) 40%, transparent);
+}
+
 footer {
-  padding: 8px 20px 14px;
+  padding: 6px 20px 8px;
   color: var(--muted);
   font-size: 12px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
 }
 
 @media (max-width: 1000px) {
   main.with-help {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .help {
-    position: static;
   }
 }

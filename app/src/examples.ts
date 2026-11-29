@@ -1,37 +1,112 @@
+// Example pages. Each is a set of boxes placed on the page (positions in pixels).
+// Calculation boxes are read top to bottom, then left to right, so a box can use names
+// defined in boxes above it or to its left.
+
+export type BoxKind = "math" | "text";
+
+export interface BoxSeed {
+  kind: BoxKind;
+  x: number;
+  y: number;
+  w?: number;
+  text: string;
+}
+
 export interface Example {
   name: string;
-  text: string;
+  boxes: BoxSeed[];
 }
 
 export const EXAMPLES: Example[] = [
   {
     name: "Stress in a bar",
-    text: `# Stress in a bar under tension
-F = 12.5[kN]
+    boxes: [
+      {
+        kind: "text",
+        x: 40,
+        y: 30,
+        w: 560,
+        text: `## Stress in a bar
+A bar carries a tensile force **F**. Find the normal stress **σ = F / A**.
+Change F or A and every result updates.`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 160,
+        w: 560,
+        text: `F = 12.5[kN]
 A = 250[mm²]
 σ = F / A
 
-# == shows a result; pick its unit with ▾ or type it
 σ == psi
 3[N] / 1[mm²] == kPa
-# == with a value checks the answer
 F / A == 50 MPa`,
+      },
+      {
+        kind: "text",
+        x: 660,
+        y: 160,
+        w: 300,
+        text: `### Tips
+- \`==\` shows a result
+- \`== kPa\` shows it in kPa, or use **▾**
+- \`== 50 MPa\` checks an answer
+- Drag boxes by their top bar
+- Double-click the page for a new box`,
+      },
+    ],
   },
   {
     name: "Cantilever deflection",
-    text: `# Cantilever beam with a load at the free end
+    boxes: [
+      {
+        kind: "text",
+        x: 40,
+        y: 30,
+        w: 820,
+        text: `## Cantilever beam with an end load
+The box on the right uses the inputs from the box on the left: boxes are read top to bottom, then left to right.`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 150,
+        w: 360,
+        text: `# Inputs
 L = 2.5[m]
 P = 10[kN]
 E = 200[GPa]
-I = 8.33e6[mm^4]
-
+I = 8.33e6[mm^4]`,
+      },
+      {
+        kind: "math",
+        x: 460,
+        y: 150,
+        w: 420,
+        text: `# Results
 δ = P·L³ / (3·E·I) == mm
-
-# Change L above and watch δ update`,
+M = P·L == kN·m
+δ / L ==`,
+      },
+      {
+        kind: "text",
+        x: 460,
+        y: 330,
+        w: 420,
+        text: `> Change **L** in the Inputs box and watch δ and M update.`,
+      },
+    ],
   },
   {
     name: "Units & temperatures",
-    text: `# Conversions (units can also follow numbers without brackets)
+    boxes: [
+      {
+        kind: "math",
+        x: 40,
+        y: 30,
+        w: 480,
+        text: `# Conversions
 12 psi == kPa
 60 mph == km/h
 1[lbf] == N
@@ -40,40 +115,79 @@ I = 8.33e6[mm^4]
 # Temperatures: points vs. differences
 20[°C] == K
 68[°F] == °C
-30[°C] − 20[°C] ==
-
-# The engine refuses nonsense
+30[°C] − 20[°C] ==`,
+      },
+      {
+        kind: "math",
+        x: 580,
+        y: 30,
+        w: 420,
+        text: `# The engine refuses nonsense
 5[m] + 3[s] ==
-1[gal] == L`,
+1[gal] == L
+1[galUS] == L`,
+      },
+    ],
   },
   {
     name: "Physics constants",
-    text: `# Constants come from the Constants tab as visible definitions
-c = 299792458 m/s
+    boxes: [
+      {
+        kind: "text",
+        x: 40,
+        y: 30,
+        w: 600,
+        text: `## Rest energy of an electron
+Constants come from **Constants ▾** as visible definitions you can edit.`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 140,
+        w: 600,
+        text: `c = 299792458 m/s
 m_e = 9.1093837139e-31 kg
-
-# Rest energy of an electron
 E₀ = m_e · c² == MeV
-E₀ == J
-
-# Weight on Earth
+E₀ == J`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 330,
+        w: 600,
+        text: `# Weight on Earth
 g_n = 9.80665 m/s²
 W = 75[kg] · g_n == N`,
+      },
+    ],
   },
   {
     name: "Functions & math",
-    text: `# Your own functions
+    boxes: [
+      {
+        kind: "math",
+        x: 40,
+        y: 30,
+        w: 420,
+        text: `# Your own functions
 f(x) = x² + 1
 f(3) ==
 g(x) = x²
-g(3[m]) ==
-
-# Built-ins
+g(3[m]) ==`,
+      },
+      {
+        kind: "math",
+        x: 520,
+        y: 30,
+        w: 420,
+        text: `# Built-ins
 sin(30°) ==
 sqrt(16[m²]) ==
 ln(10) ==
 2^10 ==
 5! ==
 1/3 ==`,
+      },
+    ],
   },
 ];

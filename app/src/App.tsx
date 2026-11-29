@@ -1,8 +1,8 @@
-// Lemma Playground: a live, unit-aware calculation notebook running the real engine in the page.
-// One column: you type in a plain text area (so editing, selection, undo and paste are native),
-// and a colored copy with the results is drawn exactly on top of it.
+// Lemma Playground: a page of movable boxes (OneNote-style). Calculation boxes run the real
+// engine live, with results inline; text boxes take Markdown. Calculation boxes are read top to
+// bottom, then left to right (SPEC-001 §3), so a box can use names defined above or to its left.
 // This is a preview of the calculation engine, not the notebook app (BLUEPRINT §3, M1–M3).
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   engineVersion,
   evaluateSheet,
@@ -11,105 +11,221 @@ import {
   type Mode,
   type UnitSystem,
 } from "./engine";
-import { EXAMPLES } from "./examples";
-import { highlight, stripResultUnit } from "./highlight";
-import { TABS, type Item } from "./palette";
+import { EXAMPLES, type BoxKind, type BoxSeed } from "./examples";
+import { Markdown } from "./markdown";
+import { CARET, MathEditor, lineWidth } from "./MathEditor";
+import { SHELVES, type Item, type Menu } from "./palette";
 
-const STORAGE_KEY = "lemma.playground.v2";
-const CARET = "‸";
+const STORAGE_KEY = "lemma.playground.v3";
+const ROW_TOLERANCE = 24; // px: boxes whose tops are this close count as one row
+type PageStyle = "grid" | "lines" | "blank";
+
+interface Box {
+  id: string;
+  kind: BoxKind;
+  x: number;
+  y: number;
+  w: number;
+  text: string;
+}
 
 interface Saved {
-  text?: string;
+  boxes?: Box[];
   units?: UnitSystem;
   mode?: Mode;
   help?: boolean;
-  tab?: string;
+  page?: PageStyle;
 }
+
+let counter = 0;
+const newId = () => `b${Date.now().toString(36)}${(counter++).toString(36)}`;
+const fromSeeds = (seeds: BoxSeed[]): Box[] =>
+  seeds.map((s) => ({ id: newId(), kind: s.kind, x: s.x, y: s.y, w: s.w ?? (s.kind === "math" ? 480 : 320), text: s.text }));
+const snap = (v: number) => Math.max(0, Math.round(v / 10) * 10);
 
 function loadSaved(): Saved {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}") as Saved;
+    const v3 = localStorage.getItem(STORAGE_KEY);
+    if (v3) return JSON.parse(v3) as Saved;
+    // Migrate the single-sheet playground (v2) into one calculation box.
+    const v2 = JSON.parse(localStorage.getItem("lemma.playground.v2") ?? "null") as
+      | { text?: string; units?: UnitSystem; mode?: Mode }
+      | null;
+    if (v2?.text) {
+      return { ...v2, boxes: fromSeeds([{ kind: "math", x: 40, y: 30, w: 560, text: v2.text }]) };
+    }
   } catch {
-    return {};
+    /* fall through to defaults */
   }
+  return {};
 }
 
-/** "E-DIM-ADD: cannot add …" → "cannot add …". */
-function plain(message: string): string {
-  const i = message.indexOf(": ");
-  return i > 0 && /^[EWI]-/.test(message) ? message.slice(i + 2) : message;
+/** SPEC-001 §3 reading order: rows by top edge (within a tolerance), left to right in a row. */
+function readingOrder(boxes: Box[]): Box[] {
+  const sorted = [...boxes].sort((a, b) => a.y - b.y || a.x - b.x);
+  const rows: Box[][] = [];
+  for (const b of sorted) {
+    const row = rows[rows.length - 1];
+    if (row && b.y <= row[0]!.y + ROW_TOLERANCE) row.push(b);
+    else rows.push([b]);
+  }
+  return rows.flatMap((r) => r.sort((a, b) => a.x - b.x || a.y - b.y));
 }
 
-function severity(r: LineResult): "error" | "warning" | "info" | null {
-  if (r.diagnostics.some((c) => c.startsWith("E-"))) return "error";
-  if (r.diagnostics.some((c) => c.startsWith("W-"))) return "warning";
-  if (r.diagnostics.some((c) => c.startsWith("I-"))) return "info";
-  return null;
+function estimateHeight(b: Box): number {
+  const n = b.text.split("\n").length;
+  return b.kind === "math" ? n * 34 + 52 : n * 24 + 60;
 }
 
-function Result(props: {
-  r: LineResult | undefined;
-  open: boolean;
-  onToggle: () => void;
-  onPick: (unit: string | null) => void;
+function Frame(props: {
+  box: Box;
+  label: string;
+  active: boolean;
+  width: string;
+  onMove: (x: number, y: number) => void;
+  onResize: (w: number) => void;
+  onDelete: () => void;
+  onActivate: () => void;
+  children: ReactNode;
 }) {
-  const { r, open, onToggle, onPick } = props;
-  if (!r || r.kind === "empty" || r.kind === "comment") return null;
-  const sev = severity(r);
-  const note = r.messages.map(plain).join(" · ");
-  const value =
-    r.display === null ? null : r.display.startsWith("≈") ? r.display : `= ${r.display}`;
-  if (value === null && !sev) return null;
+  const { box, label, active, width, onMove, onResize, onDelete, onActivate, children } = props;
+  const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; x0: number; y0: number; w0: number } | null>(null);
+  const start = (kind: "move" | "resize") => (e: PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onActivate();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events (tests) have no active pointer */
+    }
+    drag.current = { kind, sx: e.clientX, sy: e.clientY, x0: box.x, y0: box.y, w0: box.w };
+  };
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.sx;
+    const dy = e.clientY - d.sy;
+    if (d.kind === "move") onMove(snap(d.x0 + dx), snap(d.y0 + dy));
+    else onResize(Math.max(200, snap(d.w0 + dx)));
+  };
+  const end = () => {
+    drag.current = null;
+  };
   return (
-    <span className={`res ${r.kind}`}>
-      {value !== null && (
-        <span className="chip">
-          <span className="value">{value}</span>
-          {r.units.length > 0 && (
-            <button
-              className="unit-menu"
-              title="Choose the result unit"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onToggle}
-            >
-              ▾
-            </button>
-          )}
-          {open && (
-            <span className="menu" role="menu" onMouseDown={(e) => e.preventDefault()}>
-              <button className="menu-item default" onClick={() => onPick(null)}>
-                automatic
-              </button>
-              {r.units.map((u) => (
-                <button key={u} className="menu-item" onClick={() => onPick(u)}>
-                  {u}
-                </button>
-              ))}
-            </span>
-          )}
-        </span>
+    <div
+      className={`frame ${box.kind}${active ? " active" : ""}`}
+      style={{ left: box.x, top: box.y, width }}
+      data-box={box.id}
+      onMouseDown={onActivate}
+    >
+      <div className="frame-bar" onPointerDown={start("move")} onPointerMove={move} onPointerUp={end} title="Drag to move">
+        <span className="grip">⠿</span>
+        <span className="frame-label">{label}</span>
+        <button
+          className="frame-close"
+          title="Delete box"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={onDelete}
+        >
+          ×
+        </button>
+      </div>
+      <div className="frame-body">{children}</div>
+      <div className="frame-resize" title="Drag to resize" onPointerDown={start("resize")} onPointerMove={move} onPointerUp={end} />
+    </div>
+  );
+}
+
+function TextBox(props: {
+  text: string;
+  editing: boolean;
+  onEdit: () => void;
+  onDone: () => void;
+  onChange: (t: string) => void;
+}) {
+  const { text, editing, onEdit, onDone, onChange } = props;
+  if (editing) {
+    return (
+      <textarea
+        className="md-input"
+        autoFocus
+        value={text}
+        rows={Math.max(3, text.split("\n").length + 1)}
+        placeholder="Type text. Markdown: # heading, **bold**, *italic*, - list, `code`"
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onDone}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onDone();
+        }}
+      />
+    );
+  }
+  return (
+    <div className="md-view" onClick={onEdit} title="Click to edit">
+      {text.trim() ? <Markdown source={text} /> : <span className="md-placeholder">Click to type text…</span>}
+    </div>
+  );
+}
+
+function PaletteMenu({ menu, onInsert }: { menu: Menu; onInsert: (item: Item) => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [open]);
+  return (
+    <div className="pmenu" onMouseDown={(e) => e.stopPropagation()}>
+      <button
+        className={open ? "on" : ""}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => setOpen(!open)}
+      >
+        {menu.label} <span className="caret">▾</span>
+      </button>
+      {open && (
+        <div className="pmenu-pop" role="menu" onMouseDown={(e) => e.preventDefault()}>
+          <div className="pmenu-hint">{menu.hint}</div>
+          {menu.sections.map((s, i) => (
+            <div className="pmenu-section" key={i}>
+              {s.label && <div className="pmenu-label">{s.label}</div>}
+              <div className="pmenu-items">
+                {s.items.map((item) => (
+                  <button
+                    key={item.label + item.insert}
+                    title={item.title}
+                    onClick={() => {
+                      onInsert(item);
+                      setOpen(false);
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
       )}
-      {sev && (
-        <span className={`note ${sev}`} title={r.messages.join("\n")}>
-          <span className="badge">{sev === "error" ? "✕" : sev === "warning" ? "!" : "i"}</span>
-          {note.length > 90 ? `${note.slice(0, 88)}…` : note}
-        </span>
-      )}
-    </span>
+    </div>
   );
 }
 
 export function App() {
   const saved = useMemo(loadSaved, []);
-  const [text, setText] = useState(saved.text ?? EXAMPLES[0]!.text);
+  const [boxes, setBoxes] = useState<Box[]>(saved.boxes ?? fromSeeds(EXAMPLES[0]!.boxes));
   const [units, setUnits] = useState<UnitSystem>(saved.units ?? "SI");
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
   const [help, setHelp] = useState(saved.help ?? false);
-  const [tab, setTab] = useState(saved.tab ?? TABS[0]!.name);
+  const [page, setPage] = useState<PageStyle>(saved.page ?? "grid");
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [menuLine, setMenuLine] = useState<number | null>(null);
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<{ box: Box; index: number } | null>(null);
+  const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   useEffect(() => {
     loadEngine().then(
@@ -119,75 +235,94 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ text, units, mode, help, tab }));
-  }, [text, units, mode, help, tab]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page }));
+  }, [boxes, units, mode, help, page]);
 
   useEffect(() => {
-    if (menuLine === null) return;
-    const close = () => setMenuLine(null);
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [menuLine]);
+    if (!deleted) return;
+    const t = setTimeout(() => setDeleted(null), 8000);
+    return () => clearTimeout(t);
+  }, [deleted]);
 
-  const lines = text.split("\n");
-  const evaluated = useMemo(
-    () => (ready ? evaluateSheet(text, units, mode) : []),
-    [ready, text, units, mode],
-  );
-  const longest = Math.max(40, ...lines.map((l) => Array.from(l).length));
+  // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
+  const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
+  const resultsByBox = useMemo(() => {
+    const out = new Map<string, LineResult[]>();
+    if (!ready) return out;
+    const all = evaluateSheet(order.map((b) => b.text).join("\n"), units, mode);
+    let offset = 0;
+    for (const b of order) {
+      const n = b.text.split("\n").length;
+      out.set(b.id, all.slice(offset, offset + n));
+      offset += n;
+    }
+    return out;
+  }, [ready, order, units, mode]);
 
-  /** Replaces the selection with `insert` ("‸" marks the caret) and restores focus. */
-  const replaceSelection = (insert: string, start?: number, end?: number) => {
-    const el = editor.current;
-    if (!el) return;
-    const s = start ?? el.selectionStart;
-    const e = end ?? el.selectionEnd;
+  const update = (id: string, patch: Partial<Box>) =>
+    setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+
+  const addBox = (kind: BoxKind, at?: { x: number; y: number }) => {
+    const bottom = boxes.reduce((m, b) => Math.max(m, b.y + estimateHeight(b)), 0);
+    const box: Box = {
+      id: newId(),
+      kind,
+      x: at ? snap(at.x) : 40,
+      y: at ? snap(at.y) : snap(bottom + 30),
+      w: kind === "math" ? 480 : 320,
+      text: "",
+    };
+    setBoxes((bs) => [...bs, box]);
+    setActiveId(box.id);
+    if (kind === "text") setEditingText(box.id);
+    else requestAnimationFrame(() => editors.current.get(box.id)?.focus());
+    return box;
+  };
+
+  const removeBox = (id: string) => {
+    const index = boxes.findIndex((b) => b.id === id);
+    if (index < 0) return;
+    setDeleted({ box: boxes[index]!, index });
+    setBoxes((bs) => bs.filter((b) => b.id !== id));
+  };
+
+  const undoDelete = () => {
+    if (!deleted) return;
+    const { box, index } = deleted;
+    setBoxes((bs) => [...bs.slice(0, index), box, ...bs.slice(index)]);
+    setDeleted(null);
+  };
+
+  /** Inserts a palette item into the last-used calculation box (or a new one). */
+  const insertItem = (item: Item) => {
+    let target = boxes.find((b) => b.id === activeId && b.kind === "math") ?? order[0];
+    if (!target) target = addBox("math");
+    const id = target.id;
+    const text = target.text;
+    const el = editors.current.get(id);
+    let s = el?.selectionStart ?? text.length;
+    let e = el?.selectionEnd ?? text.length;
+    let insert = item.insert;
+    if (item.line) {
+      const atLineStart = s === 0 || text[s - 1] === "\n";
+      insert = `${atLineStart ? "" : "\n"}${insert}\n`;
+      e = s;
+    } else if (insert.includes(CARET) && e > s) {
+      insert = insert.replace(CARET, text.slice(s, e));
+    }
     const caretAt = insert.includes(CARET) ? insert.indexOf(CARET) : insert.length;
-    const clean = insert.replace(CARET, "");
-    setText(text.slice(0, s) + clean + text.slice(e));
+    insert = insert.replace(CARET, "");
+    update(id, { text: text.slice(0, s) + insert + text.slice(e) });
+    s += caretAt;
     requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(s + caretAt, s + caretAt);
+      const target = editors.current.get(id);
+      target?.focus();
+      target?.setSelectionRange(s, s);
     });
   };
 
-  const insertItem = (item: Item) => {
-    const el = editor.current;
-    if (!el) return;
-    if (item.line) {
-      const s = el.selectionStart;
-      const atLineStart = s === 0 || text[s - 1] === "\n";
-      replaceSelection(`${atLineStart ? "" : "\n"}${item.insert}\n`, s, s);
-      return;
-    }
-    const selected = text.slice(el.selectionStart, el.selectionEnd);
-    replaceSelection(selected && item.insert.includes(CARET) ? item.insert.replace(CARET, selected) : item.insert);
-  };
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    const el = e.currentTarget;
-    const { selectionStart: s, selectionEnd: end } = el;
-    if (e.key === "[") {
-      // Unit brackets come in pairs: type [ and the ] is added; a selection is wrapped.
-      e.preventDefault();
-      replaceSelection(`[${text.slice(s, end)}${CARET}]`);
-    } else if (e.key === "]" && s === end && text[s] === "]") {
-      e.preventDefault();
-      el.setSelectionRange(s + 1, s + 1);
-    } else if (e.key === "Escape") {
-      setMenuLine(null);
-    }
-  };
-
-  const pickUnit = (lineIndex: number, unit: string | null) => {
-    const next = lines.slice();
-    const base = stripResultUnit(next[lineIndex] ?? "");
-    next[lineIndex] = unit ? `${base} == ${unit}` : base;
-    setText(next.join("\n"));
-    setMenuLine(null);
-  };
-
-  const active = TABS.find((t) => t.name === tab) ?? TABS[0]!;
+  const width = Math.max(1100, ...boxes.map((b) => b.x + b.w + 400));
+  const height = Math.max(900, ...boxes.map((b) => b.y + estimateHeight(b) + 500));
 
   return (
     <div className="app">
@@ -198,6 +333,10 @@ export function App() {
           <span className="tag">pre-alpha</span>
         </div>
         <div className="controls">
+          <div className="add">
+            <button onClick={() => addBox("math")} title="Add a calculation box">+ Calculation</button>
+            <button onClick={() => addBox("text")} title="Add a text box (Markdown)">+ Text</button>
+          </div>
           <label>
             Units
             <select value={units} onChange={(e) => setUnits(e.target.value as UnitSystem)}>
@@ -214,12 +353,20 @@ export function App() {
             ))}
           </div>
           <label>
+            Page
+            <select value={page} onChange={(e) => setPage(e.target.value as PageStyle)}>
+              <option value="grid">Grid</option>
+              <option value="lines">Lines</option>
+              <option value="blank">Blank</option>
+            </select>
+          </label>
+          <label>
             Example
             <select
               value=""
               onChange={(e) => {
                 const ex = EXAMPLES.find((x) => x.name === e.target.value);
-                if (ex) setText(ex.text);
+                if (ex) setBoxes(fromSeeds(ex.boxes));
               }}
             >
               <option value="" disabled>
@@ -237,111 +384,118 @@ export function App() {
       </header>
 
       <nav className="palette" aria-label="Insert">
-        <div className="tabs" role="tablist">
-          {TABS.map((t) => (
-            <button
-              key={t.name}
-              role="tab"
-              aria-selected={t.name === active.name}
-              className={t.name === active.name ? "on" : ""}
-              onClick={() => setTab(t.name)}
-            >
-              {t.name}
-            </button>
-          ))}
-          <span className="hint">{active.hint}</span>
-        </div>
-        <div className="groups">
-          {active.groups.map((g, gi) => (
-            <div className="group" key={gi}>
-              {g.label && <span className="group-label">{g.label}</span>}
-              <div className="items">
-                {g.items.map((item) => (
-                  <button
-                    key={item.label + item.insert}
-                    title={item.title}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => insertItem(item)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        {SHELVES.map((shelf) => (
+          <div className="shelf" key={shelf.label}>
+            <span className="shelf-label">{shelf.label}</span>
+            {shelf.menus.map((m) => (
+              <PaletteMenu key={m.label} menu={m} onInsert={insertItem} />
+            ))}
+          </div>
+        ))}
       </nav>
 
+      {failure && <div className="banner error">Engine failed to load: {failure}</div>}
+      {!ready && !failure && <div className="banner">Loading engine…</div>}
+
       <main className={help ? "with-help" : ""}>
-        <section className="page">
-          {failure && <div className="banner error">Engine failed to load: {failure}</div>}
-          {!ready && !failure && <div className="banner">Loading engine…</div>}
-          <div className="editor" style={{ minWidth: `calc(${longest + 30}ch)` }}>
-            <textarea
-              ref={editor}
-              value={text}
-              spellCheck={false}
-              wrap="off"
-              autoFocus
-              aria-label="Calculation notebook"
-              style={{ height: `calc(${lines.length} * var(--row) + 2 * var(--pad))` }}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={onKeyDown}
-            />
-            <div className="overlay" aria-hidden="true">
-              {lines.map((line, i) => {
-                const r = evaluated[i];
-                return (
-                  <div className="line" key={i}>
-                    <span className="src">
-                      {highlight(line, r?.unitSpans ?? []).map((seg, k) => (
-                        <span key={k} className={seg.cls}>
-                          {seg.text}
-                        </span>
-                      ))}
-                    </span>
-                    <Result
-                      r={r}
-                      open={menuLine === i}
-                      onToggle={() => setMenuLine(menuLine === i ? null : i)}
-                      onPick={(u) => pickUnit(i, u)}
+        <div className="scroller">
+          <div
+            className={`canvas page-${page}`}
+            style={{ width: `max(100%, ${width}px)`, height }}
+            onDoubleClick={(e) => {
+              if (e.target !== e.currentTarget) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              addBox("math", { x: e.clientX - rect.left - 20, y: e.clientY - rect.top - 14 });
+            }}
+          >
+            {boxes.length === 0 && (
+              <div className="empty-hint">Double-click anywhere to add a calculation, or use + Calculation / + Text.</div>
+            )}
+            {boxes.map((b) => {
+              const isMath = b.kind === "math";
+              const results = resultsByBox.get(b.id) ?? [];
+              const chars = isMath
+                ? Math.max(...b.text.split("\n").map((l, i) => lineWidth(l, results[i])), 20)
+                : 0;
+              const label = isMath ? `Calculation ${order.findIndex((o) => o.id === b.id) + 1}` : "Text";
+              return (
+                <Frame
+                  key={b.id}
+                  box={b}
+                  label={label}
+                  active={activeId === b.id}
+                  width={isMath ? `max(${b.w}px, calc(${chars}ch + 60px))` : `${b.w}px`}
+                  onMove={(x, y) => update(b.id, { x, y })}
+                  onResize={(w) => update(b.id, { w })}
+                  onDelete={() => removeBox(b.id)}
+                  onActivate={() => setActiveId(b.id)}
+                >
+                  {isMath ? (
+                    <MathEditor
+                      text={b.text}
+                      results={results}
+                      onChange={(text) => update(b.id, { text })}
+                      onFocus={() => setActiveId(b.id)}
+                      register={(el) => {
+                        if (el) editors.current.set(b.id, el);
+                        else editors.current.delete(b.id);
+                      }}
                     />
-                  </div>
-                );
-              })}
-            </div>
+                  ) : (
+                    <TextBox
+                      text={b.text}
+                      editing={editingText === b.id}
+                      onEdit={() => setEditingText(b.id)}
+                      onDone={() => setEditingText(null)}
+                      onChange={(text) => update(b.id, { text })}
+                    />
+                  )}
+                </Frame>
+              );
+            })}
           </div>
-        </section>
+        </div>
 
         {help && (
           <aside className="help">
-            <h2>How to write</h2>
+            <h2>The page</h2>
+            <ul>
+              <li><b>+ Calculation</b> / <b>+ Text</b> add boxes; double-click the page for a calculation box.</li>
+              <li>Drag a box by its top bar; drag its right edge to resize; <b>×</b> deletes (with Undo).</li>
+              <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
+              <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
+            </ul>
+            <h2>Writing calculations</h2>
             <table>
               <tbody>
-                <tr><td><code>F = 12.5[kN]</code></td><td>define a value; units go in <b>[ ]</b></td></tr>
-                <tr><td><code>σ = F / A</code></td><td>define with a formula (result shown)</td></tr>
+                <tr><td><code>F = 12.5[kN]</code></td><td>define; units go in <b>[ ]</b></td></tr>
+                <tr><td><code>σ = F / A</code></td><td>define with a formula</td></tr>
                 <tr><td><code>F / A ==</code></td><td>show a result</td></tr>
-                <tr><td><code>F / A == kPa</code></td><td>show it in a unit (or use ▾)</td></tr>
-                <tr><td><code>F / A == 50 MPa</code></td><td>check an answer (true / false)</td></tr>
-                <tr><td><code>3 N</code></td><td>a unit right after a number needs no brackets</td></tr>
-                <tr><td><code>x^2</code>, <code>x²</code></td><td>powers</td></tr>
-                <tr><td><code>x₁</code>, <code>F_net</code></td><td>names with subscripts</td></tr>
+                <tr><td><code>F / A == kPa</code></td><td>in a unit (or use ▾)</td></tr>
+                <tr><td><code>F / A == 50 MPa</code></td><td>check an answer</td></tr>
+                <tr><td><code>3 N</code></td><td>a unit right after a number</td></tr>
+                <tr><td><code>x²</code>, <code>x₁</code></td><td>powers, subscripts</td></tr>
                 <tr><td><code>f(x) = x² + 1</code></td><td>your own function</td></tr>
-                <tr><td><code># note</code></td><td>a text line</td></tr>
+                <tr><td><code># note</code></td><td>a note line</td></tr>
               </tbody>
             </table>
             <h2>Good to know</h2>
             <ul>
-              <li>Type <code>[</code> and the closing <code>]</code> appears; select text and type <code>[</code> to wrap it.</li>
-              <li>Units are colored, so you can see what the engine reads as a unit.</li>
-              <li>A name you defined wins over a unit: after <code>m = 3[kg]</code>, <code>2 m</code> means 2·m. Write <code>2[m]</code> for metres.</li>
-              <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> have several meanings: use <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
-              <li><b>Engineer</b> mode is strict: some warnings become errors.</li>
-              <li>Everything runs in this page; nothing is sent anywhere. Your notebook is kept in this browser.</li>
+              <li>Type <code>[</code> and <code>]</code> appears; select text and type <code>[</code> to wrap it.</li>
+              <li>A name you defined wins over a unit: after <code>m = 3[kg]</code>, <code>2 m</code> means 2·m.</li>
+              <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> need a choice: <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
+              <li>Everything runs in this page; nothing is sent anywhere. Your page is kept in this browser.</li>
             </ul>
           </aside>
         )}
       </main>
+
+      {deleted && (
+        <div className="toast" role="status">
+          Box deleted
+          <button onClick={undoDelete}>Undo</button>
+        </div>
+      )}
 
       <footer>
         Preview of the Lemma calculation engine{ready ? ` v${engineVersion()}` : ""} · runs offline

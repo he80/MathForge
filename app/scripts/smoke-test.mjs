@@ -1,6 +1,7 @@
 // Smoke test for the single-file playground: opens "Lemma Playground.html" from file:// in a
-// headless Chromium-based browser (Edge or Chrome) over the DevTools protocol, waits for the
-// engine to evaluate the default sheet, and checks the results.
+// headless Chromium-based browser (Edge or Chrome) over the DevTools protocol and checks:
+// results, overlay alignment, the unit menu, Markdown text boxes, dragging, adding boxes, and
+// results flowing between boxes in reading order.
 //
 //   node scripts/smoke-test.mjs [path-to-browser]
 import { spawn } from "node:child_process";
@@ -28,12 +29,18 @@ const port = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), "lemma-smoke-"));
 const proc = spawn(browser, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+  "--window-size=1500,1000",
   `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
   pathToFileURL(html).href,
 ], { stdio: "ignore" });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let failed = false;
+const failures = [];
+const check = (ok, what) => {
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  if (!ok) failures.push(what);
+};
+
 try {
   let target;
   for (let i = 0; i < 100 && !target; i++) {
@@ -71,93 +78,123 @@ try {
       pending.set(++id, resolve);
       ws.send(JSON.stringify({ id, method, params }));
     });
+  const run = async (fnSource) => {
+    const r = await send("Runtime.evaluate", {
+      expression: `(${fnSource})()`,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? "evaluate failed");
+    return r.result.value;
+  };
   await send("Runtime.enable");
 
-  const probe = `JSON.stringify({
-    values: [...document.querySelectorAll('.res .value')].map(e => e.textContent),
-    banner: document.querySelector('.banner')?.textContent ?? null,
-  })`;
-  let state;
-  for (let i = 0; i < 100; i++) {
-    const r = await send("Runtime.evaluate", { expression: probe, returnByValue: true });
-    state = JSON.parse(r.result.value);
-    if (state.values.length > 0 || state.banner?.startsWith("Engine failed")) break;
-    await sleep(150);
+  // 1. Results of the default page ("Stress in a bar").
+  let values = [];
+  for (let i = 0; i < 100 && values.length === 0; i++) {
+    values = await run(`() => [...document.querySelectorAll('.res .value')].map(e => e.textContent)`);
+    if (values.length === 0) await sleep(150);
+  }
+  console.log("results:", values);
+  if (process.env.SCREENSHOT) {
+    // Optional: SCREENSHOT=path.png saves how the default page looks.
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(process.env.SCREENSHOT, Buffer.from(shot.data, "base64"));
+  }
+  for (const e of ["= 12.5 kN", "= 250 mm²", "= 50 MPa", "≈ 7252 psi", "= 3000 kPa", "= true"]) {
+    check(values.includes(e), `result ${e}`);
   }
 
-  // The colored copy must sit exactly over the text being edited: measure every line in the
-  // textarea's own font and compare with the drawn width.
-  const alignment = await send("Runtime.evaluate", {
-    returnByValue: true,
-    expression: `(() => {
-      const ta = document.querySelector('.editor textarea');
-      const cs = getComputedStyle(ta);
+  // 2. The colored copy sits exactly over the text being edited, in every calculation box.
+  const align = await run(`() => {
+    let worst = 0, mismatched = 0;
+    for (const ed of document.querySelectorAll('.editor')) {
+      const ta = ed.querySelector('textarea');
       const ctx = document.createElement('canvas').getContext('2d');
-      ctx.font = cs.font;
+      ctx.font = getComputedStyle(ta).font;
       const lines = ta.value.split('\\n');
-      const srcs = [...document.querySelectorAll('.overlay .src')];
-      let worst = 0;
+      const srcs = [...ed.querySelectorAll('.overlay .src')];
+      if (srcs.length !== lines.length) mismatched++;
       lines.forEach((l, i) => {
-        const drawn = srcs[i]?.getBoundingClientRect().width ?? 0;
-        worst = Math.max(worst, Math.abs(drawn - ctx.measureText(l).width));
+        worst = Math.max(worst, Math.abs((srcs[i]?.getBoundingClientRect().width ?? 0) - ctx.measureText(l).width));
       });
-      return { lines: lines.length, drawnLines: srcs.length, worst };
-    })()`,
-  });
-  const align = alignment.result.value;
-
-  // Unit menu: open ▾ on the "σ = F / A" line, pick kPa, and check the line and its result.
-  const menu = await send("Runtime.evaluate", {
-    returnByValue: true,
-    awaitPromise: true,
-    expression: `(async () => {
-      const wait = () => new Promise(r => setTimeout(r, 150));
-      const ta = document.querySelector('.editor textarea');
-      const i = ta.value.split('\\n').findIndex(l => l.trim() === 'σ = F / A');
-      const line = document.querySelectorAll('.overlay .line')[i];
-      line.querySelector('.unit-menu').click();
-      await wait();
-      const kpa = [...line.querySelectorAll('.menu-item')].find(b => b.textContent === 'kPa');
-      kpa.click();
-      await wait();
-      return {
-        text: ta.value.split('\\n')[i],
-        value: document.querySelectorAll('.overlay .line')[i].querySelector('.value')?.textContent,
-      };
-    })()`,
-  });
-  const picked = menu.result.value;
-  ws.close();
-
-  console.log("results:", state.values);
-  console.log("alignment:", align);
-  console.log("unit menu:", picked);
-  if (state.banner) console.log("banner:", state.banner);
-  for (const p of problems) console.log("console error:", p);
-  // The default sheet is the "Stress in a bar" example (the profile is fresh).
-  const expected = ["= 12.5 kN", "= 250 mm²", "= 50 MPa", "≈ 7252 psi", "= 3000 kPa", "= true"];
-  for (const e of expected) {
-    if (!state.values.includes(e)) {
-      console.error(`missing expected result ${e}`);
-      failed = true;
     }
-  }
-  if (align.lines !== align.drawnLines || align.worst > 0.5) {
-    console.error("overlay is not aligned with the text being edited");
-    failed = true;
-  }
-  if (picked?.text !== "σ = F / A == kPa" || picked?.value !== "= 50000 kPa") {
-    console.error("unit menu did not rewrite the line as expected");
-    failed = true;
-  }
-  if (problems.length) failed = true;
+    return { worst, mismatched };
+  }`);
+  console.log("alignment:", align);
+  check(align.mismatched === 0 && align.worst <= 0.5, "overlay aligned with the text");
+
+  // 3. Unit menu rewrites the line.
+  const picked = await run(`async () => {
+    const wait = () => new Promise(r => setTimeout(r, 150));
+    for (const ed of document.querySelectorAll('.editor')) {
+      const ta = ed.querySelector('textarea');
+      const i = ta.value.split('\\n').findIndex(l => l.trim() === 'σ = F / A');
+      if (i < 0) continue;
+      ed.querySelectorAll('.overlay .line')[i].querySelector('.unit-menu').click();
+      await wait();
+      [...ed.querySelectorAll('.menu-item')].find(b => b.textContent === 'kPa').click();
+      await wait();
+      return { text: ta.value.split('\\n')[i], value: ed.querySelectorAll('.overlay .line')[i].querySelector('.value')?.textContent };
+    }
+    return null;
+  }`);
+  console.log("unit menu:", picked);
+  check(picked?.text === "σ = F / A == kPa" && picked?.value === "= 50000 kPa", "unit menu rewrites the line");
+
+  // 4. Markdown text box renders.
+  const heading = await run(`() => document.querySelector('.md h2')?.textContent ?? null`);
+  check(heading === "Stress in a bar", "Markdown heading renders");
+
+  // 5. Dragging a box by its top bar moves it (snapped to 10 px).
+  const drag = await run(`async () => {
+    const wait = () => new Promise(r => setTimeout(r, 100));
+    const frame = document.querySelector('.frame.math');
+    const bar = frame.querySelector('.frame-bar');
+    const before = { x: parseFloat(frame.style.left), y: parseFloat(frame.style.top) };
+    const r = bar.getBoundingClientRect();
+    const opts = (x, y) => ({ bubbles: true, pointerId: 7, clientX: x, clientY: y, button: 0 });
+    bar.dispatchEvent(new PointerEvent('pointerdown', opts(r.left + 30, r.top + 8)));
+    bar.dispatchEvent(new PointerEvent('pointermove', opts(r.left + 130, r.top + 58)));
+    bar.dispatchEvent(new PointerEvent('pointerup', opts(r.left + 130, r.top + 58)));
+    await wait();
+    const after = { x: parseFloat(frame.style.left), y: parseFloat(frame.style.top) };
+    return { before, after };
+  }`);
+  console.log("drag:", drag);
+  check(drag.after.x - drag.before.x === 100 && drag.after.y - drag.before.y === 50, "drag moves the box");
+
+  // 6. "+ Text" adds a text box in edit mode.
+  const added = await run(`async () => {
+    const before = document.querySelectorAll('.frame').length;
+    [...document.querySelectorAll('.add button')].find(b => b.textContent.includes('Text')).click();
+    await new Promise(r => setTimeout(r, 150));
+    return { before, after: document.querySelectorAll('.frame').length, editing: !!document.querySelector('.md-input') };
+  }`);
+  check(added.after === added.before + 1 && added.editing, "+ Text adds a text box");
+
+  // 7. Results flow between boxes: the Results box uses the Inputs box to its left.
+  const flow = await run(`async () => {
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Cantilever deflection'));
+    select.value = 'Cantilever deflection';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 300));
+    return [...document.querySelectorAll('.res .value')].map(e => e.textContent);
+  }`);
+  console.log("cantilever:", flow);
+  check(flow.includes("≈ 31.26 mm") && flow.includes("= 25 kN·m"), "results flow between boxes");
+
+  ws.close();
+  for (const p of problems) console.log("console error:", p);
+  check(problems.length === 0, "no console errors");
 } finally {
   proc.kill();
   await sleep(300);
   rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 }
-if (failed) {
-  console.error("smoke test FAILED");
+if (failures.length) {
+  console.error(`smoke test FAILED (${failures.length})`);
   process.exit(1);
 }
 console.log("smoke test passed");

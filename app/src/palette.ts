@@ -1,4 +1,4 @@
-// Insertable symbols, units, functions and constants for the palette.
+// Insertable units, symbols, functions and constants, organized as compact menus.
 // `insert` may contain "‸" to mark where the caret goes; `line: true` inserts a whole line.
 
 export interface Item {
@@ -8,24 +8,32 @@ export interface Item {
   line?: boolean;
 }
 
-export interface Group {
+export interface Section {
   label?: string;
   items: Item[];
 }
 
-export interface Tab {
-  name: string;
+export interface Menu {
+  label: string;
   hint: string;
-  groups: Group[];
+  sections: Section[];
 }
 
-const units = (label: string, list: string[]): Group => ({
+export interface Shelf {
+  label: string;
+  menus: Menu[];
+}
+
+const unitLabel = (u: string) =>
+  u.replace("_IT", "").replace("_mech", "").replace("galUS", "gal (US)").replace("galUK", "gal (UK)");
+
+const units = (list: string[]): Item[] =>
+  list.map((u) => ({ label: unitLabel(u), insert: `[${u}]`, title: `Insert [${u}]` }));
+
+const unitMenu = (label: string, ...sections: [string | undefined, string[]][]): Menu => ({
   label,
-  items: list.map((u) => ({
-    label: u.replace("_IT", "").replace("_mech", "").replace("US", " (US)").replace("UK", " (UK)"),
-    insert: `[${u}]`,
-    title: `Insert the unit [${u}]`,
-  })),
+  hint: "Inserts the unit in brackets, e.g. 3[N]",
+  sections: sections.map(([l, list]) => ({ label: l, items: units(list) })),
 });
 
 const chars = (list: string, title = "Insert"): Item[] =>
@@ -40,131 +48,163 @@ const constant = (label: string, line: string, title: string): Item => ({
   line: true,
 });
 
-export const TABS: Tab[] = [
+export const SHELVES: Shelf[] = [
   {
-    name: "Units",
-    hint: "Click to insert a unit in brackets, e.g. 3[N] / 1[mm²]",
-    groups: [
-      units("Length", ["mm", "cm", "m", "km", "μm", "in", "ft", "yd", "mi"]),
-      units("Area / volume", ["mm²", "cm²", "m²", "ft²", "mm³", "L", "m³", "galUS", "galUK"]),
-      units("Mass", ["g", "kg", "t", "lb"]),
-      units("Force", ["N", "kN", "MN", "lbf", "kip", "kgf"]),
-      units("Pressure / stress", ["Pa", "kPa", "MPa", "GPa", "N/mm²", "bar", "psi", "ksi", "atm"]),
-      units("Moment / energy", ["N·m", "kN·m", "N·mm", "J", "kJ", "kWh", "ft·lbf", "BTU_IT"]),
-      units("Power", ["W", "kW", "MW", "hp_mech"]),
-      units("Time / frequency", ["ms", "s", "min", "h", "d", "Hz", "rpm"]),
-      units("Speed / accel.", ["m/s", "km/h", "mph", "ft/s", "m/s²"]),
-      units("Temperature", ["°C", "°F", "K", "Δ°C", "Δ°F"]),
-      units("Angle", ["deg", "rad"]),
-      units("Electric", ["V", "mV", "kV", "A", "mA", "Ω", "kΩ", "C", "F", "H"]),
-      units("Density / other", ["kg/m³", "g/cm³", "Pa·s", "mol", "cd"]),
+    label: "Units",
+    menus: [
+      unitMenu("Length", [undefined, ["mm", "cm", "m", "km", "μm", "in", "ft", "yd", "mi"]]),
+      unitMenu(
+        "Area / volume",
+        ["Area", ["mm²", "cm²", "m²", "ha", "in²", "ft²"]],
+        ["Volume", ["mm³", "cm³", "L", "mL", "m³", "in³", "ft³", "galUS", "galUK"]],
+      ),
+      unitMenu("Mass", [undefined, ["g", "kg", "t", "lb", "oz"]]),
+      unitMenu("Force", [undefined, ["N", "kN", "MN", "lbf", "kip", "kgf"]]),
+      unitMenu("Pressure / stress", [undefined, ["Pa", "kPa", "MPa", "GPa", "N/mm²", "bar", "psi", "ksi", "atm"]]),
+      unitMenu(
+        "Moment / energy",
+        ["Moment", ["N·m", "kN·m", "N·mm", "ft·lbf"]],
+        ["Energy", ["J", "kJ", "MJ", "Wh", "kWh", "BTU_IT", "eV"]],
+      ),
+      unitMenu("Power", [undefined, ["W", "kW", "MW", "hp_mech"]]),
+      unitMenu(
+        "Time / frequency",
+        ["Time", ["ms", "s", "min", "h", "d"]],
+        ["Frequency", ["Hz", "kHz", "rpm", "rad/s"]],
+      ),
+      unitMenu("Speed / accel.", [undefined, ["m/s", "km/h", "mph", "ft/s", "kn", "m/s²", "ft/s²"]]),
+      unitMenu(
+        "Temperature",
+        ["Temperature", ["°C", "°F", "K"]],
+        ["Difference", ["Δ°C", "Δ°F"]],
+      ),
+      unitMenu("Angle", [undefined, ["deg", "rad", "rev"]]),
+      unitMenu(
+        "Electric",
+        [undefined, ["V", "mV", "kV", "A", "mA", "Ω", "kΩ", "W", "C", "F", "μF", "H", "T"]],
+      ),
+      unitMenu("Other", [undefined, ["kg/m³", "g/cm³", "Pa·s", "mol", "cd", "lx"]]),
     ],
   },
   {
-    name: "Greek",
-    hint: "Greek letters and physics symbols work as names: σ = F / A, ε₀, ħ",
-    groups: [
-      { label: "Lower case", items: chars("αβγδεζηθικλμνξπρστυφχψω") },
-      { label: "Upper case", items: chars("ΓΔΘΛΞΠΣΦΨΩ") },
-      { label: "Variants", items: chars("ϑφϕϵħ") },
-    ],
-  },
-  {
-    name: "Operators",
-    hint: "== shows the result; == kPa shows it in kPa; == 50 MPa checks it",
-    groups: [
+    label: "Math",
+    menus: [
       {
-        label: "Result",
-        items: [
-          { label: "==", insert: " == ", title: "Show the result here" },
-          { label: "== unit", insert: " == [‸]", title: "Show the result in a unit" },
-          { label: "=", insert: " = ", title: "Define a name: x = 5 m" },
-        ],
-      },
-      { label: "Arithmetic", items: chars("+−·×÷/^√!%°′") },
-      { label: "Grouping", items: [...chars("()"), { label: "[ ]", insert: "[‸]", title: "Unit brackets" }] },
-      { label: "Compare", items: chars("<>≤≥≠") },
-      { label: "Constants", items: [{ label: "π", insert: "π", title: "pi" }, { label: "e", insert: "e", title: "Euler's number" }] },
-    ],
-  },
-  {
-    name: "Powers & indices",
-    hint: "x² is x squared; x₁ is a name with a subscript",
-    groups: [
-      { label: "Superscript (power)", items: chars("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "Power") },
-      { label: "Subscript (in names)", items: chars("₀₁₂₃₄₅₆₇₈₉", "Subscript") },
-      {
-        label: "Typed form",
-        items: [
-          { label: "x^n", insert: "^", title: "Power, e.g. L^3" },
-          { label: "x_name", insert: "_", title: "Named subscript, e.g. F_net" },
-        ],
-      },
-    ],
-  },
-  {
-    name: "Functions",
-    hint: "Click to insert; the cursor goes inside the parentheses",
-    groups: [
-      {
-        label: "Trigonometry",
-        items: [
-          fn("sin", "Sine (use ° or rad: sin(30°))"),
-          fn("cos", "Cosine"),
-          fn("tan", "Tangent"),
-          fn("asin", "Inverse sine (result in rad)"),
-          fn("acos", "Inverse cosine"),
-          fn("atan", "Inverse tangent"),
+        label: "Greek",
+        hint: "Greek letters work as names: σ = F / A",
+        sections: [
+          { label: "Lower case", items: chars("αβγδεζηθικλμνξπρστυφχψω") },
+          { label: "Upper case", items: chars("ΓΔΘΛΞΠΣΦΨΩ") },
+          { label: "Variants", items: chars("ϑϕϵħ") },
         ],
       },
       {
-        label: "Hyperbolic",
-        items: [fn("sinh", "Hyperbolic sine"), fn("cosh", "Hyperbolic cosine"), fn("tanh", "Hyperbolic tangent")],
-      },
-      {
-        label: "Other",
-        items: [
-          fn("sqrt", "Square root (keeps units: sqrt(16 m²) = 4 m)"),
-          fn("abs", "Absolute value"),
-          fn("ln", "Natural logarithm"),
-          fn("log", "Base-10 logarithm"),
-          fn("exp", "e to the power"),
-        ],
-      },
-    ],
-  },
-  {
-    name: "Constants",
-    hint: "Inserts a definition line you can see and edit (CODATA 2022 / exact SI values)",
-    groups: [
-      {
-        label: "Mechanics",
-        items: [
-          constant("g_n", "g_n = 9.80665 m/s²", "Standard gravity (exact)"),
-          constant("G", "G = 6.67430e-11 [m³/(kg·s²)]", "Newtonian constant of gravitation"),
-          constant("p_atm", "p_atm = 101325 Pa", "Standard atmosphere (exact)"),
-        ],
-      },
-      {
-        label: "Physics",
-        items: [
-          constant("c", "c = 299792458 m/s", "Speed of light in vacuum (exact)"),
-          constant("h_P", "h_P = 6.62607015e-34 [J·s]", "Planck constant (exact)"),
-          constant("ħ", "ħ = 1.054571817e-34 [J·s]", "Reduced Planck constant"),
-          constant("k_B", "k_B = 1.380649e-23 [J/K]", "Boltzmann constant (exact)"),
-          constant("N_A", "N_A = 6.02214076e23 [1/mol]", "Avogadro constant (exact)"),
-          constant("R", "R = 8.314462618 [J/(mol·K)]", "Molar gas constant"),
-          constant("σ_SB", "σ_SB = 5.670374419e-8 [W/(m²·K⁴)]", "Stefan–Boltzmann constant"),
+        label: "Operators",
+        hint: "== shows a result; == kPa shows it in kPa; == 50 MPa checks it",
+        sections: [
+          {
+            label: "Result",
+            items: [
+              { label: "==", insert: " == ", title: "Show the result here" },
+              { label: "== unit", insert: " == [‸]", title: "Show the result in a unit" },
+              { label: "=", insert: " = ", title: "Define a name: x = 5[m]" },
+            ],
+          },
+          { label: "Arithmetic", items: chars("+−·×÷/^√!%°′") },
+          {
+            label: "Grouping",
+            items: [...chars("()"), { label: "[ ]", insert: "[‸]", title: "Unit brackets" }],
+          },
+          { label: "Compare", items: chars("<>≤≥≠") },
+          {
+            label: "Constants",
+            items: [
+              { label: "π", insert: "π", title: "pi" },
+              { label: "e", insert: "e", title: "Euler's number" },
+            ],
+          },
         ],
       },
       {
-        label: "Electromagnetism",
-        items: [
-          constant("q_e", "q_e = 1.602176634e-19 C", "Elementary charge (exact)"),
-          constant("ε₀", "ε₀ = 8.8541878188e-12 [F/m]", "Vacuum electric permittivity"),
-          constant("μ₀", "μ₀ = 1.25663706127e-6 [N/A²]", "Vacuum magnetic permeability"),
-          constant("m_e", "m_e = 9.1093837139e-31 kg", "Electron mass"),
-          constant("m_p", "m_p = 1.67262192595e-27 kg", "Proton mass"),
+        label: "Powers & indices",
+        hint: "x² is x squared; x₁ is a name with a subscript",
+        sections: [
+          { label: "Superscript (power)", items: chars("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "Power") },
+          { label: "Subscript (in names)", items: chars("₀₁₂₃₄₅₆₇₈₉", "Subscript") },
+          {
+            label: "Typed form",
+            items: [
+              { label: "x^n", insert: "^", title: "Power, e.g. L^3" },
+              { label: "x_name", insert: "_", title: "Named subscript, e.g. F_net" },
+            ],
+          },
+        ],
+      },
+      {
+        label: "Functions",
+        hint: "The cursor goes inside the parentheses",
+        sections: [
+          {
+            label: "Trigonometry",
+            items: [
+              fn("sin", "Sine (use ° or rad: sin(30°))"),
+              fn("cos", "Cosine"),
+              fn("tan", "Tangent"),
+              fn("asin", "Inverse sine (result in rad)"),
+              fn("acos", "Inverse cosine"),
+              fn("atan", "Inverse tangent"),
+            ],
+          },
+          {
+            label: "Hyperbolic",
+            items: [fn("sinh", "Hyperbolic sine"), fn("cosh", "Hyperbolic cosine"), fn("tanh", "Hyperbolic tangent")],
+          },
+          {
+            label: "Other",
+            items: [
+              fn("sqrt", "Square root (keeps units: sqrt(16 m²) = 4 m)"),
+              fn("abs", "Absolute value"),
+              fn("ln", "Natural logarithm"),
+              fn("log", "Base-10 logarithm"),
+              fn("exp", "e to the power"),
+            ],
+          },
+        ],
+      },
+      {
+        label: "Constants",
+        hint: "Inserts a visible definition line (CODATA 2022 / exact SI values)",
+        sections: [
+          {
+            label: "Mechanics",
+            items: [
+              constant("g_n", "g_n = 9.80665 m/s²", "Standard gravity (exact)"),
+              constant("G", "G = 6.67430e-11 [m³/(kg·s²)]", "Newtonian constant of gravitation"),
+              constant("p_atm", "p_atm = 101325 Pa", "Standard atmosphere (exact)"),
+            ],
+          },
+          {
+            label: "Physics",
+            items: [
+              constant("c", "c = 299792458 m/s", "Speed of light in vacuum (exact)"),
+              constant("h_P", "h_P = 6.62607015e-34 [J·s]", "Planck constant (exact)"),
+              constant("ħ", "ħ = 1.054571817e-34 [J·s]", "Reduced Planck constant"),
+              constant("k_B", "k_B = 1.380649e-23 [J/K]", "Boltzmann constant (exact)"),
+              constant("N_A", "N_A = 6.02214076e23 [1/mol]", "Avogadro constant (exact)"),
+              constant("R", "R = 8.314462618 [J/(mol·K)]", "Molar gas constant"),
+              constant("σ_SB", "σ_SB = 5.670374419e-8 [W/(m²·K⁴)]", "Stefan–Boltzmann constant"),
+            ],
+          },
+          {
+            label: "Electromagnetism",
+            items: [
+              constant("q_e", "q_e = 1.602176634e-19 C", "Elementary charge (exact)"),
+              constant("ε₀", "ε₀ = 8.8541878188e-12 [F/m]", "Vacuum electric permittivity"),
+              constant("μ₀", "μ₀ = 1.25663706127e-6 [N/A²]", "Vacuum magnetic permeability"),
+              constant("m_e", "m_e = 9.1093837139e-31 kg", "Electron mass"),
+              constant("m_p", "m_p = 1.67262192595e-27 kg", "Proton mass"),
+            ],
+          },
         ],
       },
     ],
