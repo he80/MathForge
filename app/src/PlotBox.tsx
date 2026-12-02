@@ -1,8 +1,8 @@
 // Plot boxes (BLUEPRINT §2.5): the curves of one or more expressions over a range, with units
 // on both axes. The engine samples (adaptive, breaks at jumps, gaps where undefined); this file
 // only draws the result as SVG, so it is crisp on screen and in print.
-import { useMemo, useState, type PointerEvent } from "react";
-import type { PlotAxis, PlotData, PlotResult, PlotSpec } from "./engine";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import type { PlotAxis, PlotData, PlotResult, PlotSpec, PlotView } from "./engine";
 
 export const PLOT_HEIGHT = 250;
 
@@ -21,7 +21,18 @@ export const DEFAULT_SPEC: PlotSpec = {
   markers: [],
   xLog: false,
   yLog: false,
+  view: null,
 };
+
+const pairOf = (v: unknown): [string, string] | null =>
+  Array.isArray(v) && v.length === 2 && v.every((t) => typeof t === "string" && t.trim()) ? [v[0] as string, v[1] as string] : null;
+
+/** A stored view, or null when neither axis is zoomed. */
+export function viewOf(v: unknown): PlotView | null {
+  const o = (v ?? {}) as { x?: unknown; y?: unknown };
+  const view = { x: pairOf(o.x), y: pairOf(o.y) };
+  return view.x || view.y ? view : null;
+}
 
 /** A plot box stores its spec as JSON text. */
 export function parseSpec(text: string): PlotSpec {
@@ -40,6 +51,7 @@ export function parseSpec(text: string): PlotSpec {
       markers: Array.isArray(v.markers) ? v.markers.map((m) => ({ at: String(m.at ?? ""), label: String(m.label ?? "") })) : [],
       xLog: v.xLog === true,
       yLog: v.yLog === true,
+      view: viewOf(v.view),
     };
   } catch {
     return DEFAULT_SPEC;
@@ -65,15 +77,57 @@ export function axisPos(a: PlotAxis, v: number): number {
 /** The value at position `f` (0 … 1) along an axis. */
 const axisValue = (a: PlotAxis, f: number) => (a.log ? a.min * (a.max / a.min) ** f : a.min + f * (a.max - a.min));
 
+/** Visible ends of both axes, in their display units. */
+export interface ViewNums {
+  x: [number, number];
+  y: [number, number];
+}
+
+/** An axis end as the engine reads it back: `0.5[m]`, `1.2e-5[m]`, `3`. */
+export const endText = (v: number, unit: string) => {
+  const n = String(parseFloat(v.toPrecision(10)));
+  return unit ? `${n}[${unit}]` : n;
+};
+
+/** A view of `data`'s axes as stored text (with the units shown now). */
+export const viewText = (v: ViewNums, data: PlotData): PlotView => ({
+  x: [endText(v.x[0], data.x.unit), endText(v.x[1], data.x.unit)],
+  y: [endText(v.y[0], data.y.unit), endText(v.y[1], data.y.unit)],
+});
+
+/** The ends of `a` zoomed by `k` (< 1: in) around position `f` (0 … 1). */
+const zoomAxis = (a: PlotAxis, f: number, k: number): [number, number] => [axisValue(a, f - f * k), axisValue(a, f + (1 - f) * k)];
+
+/** Both axes zoomed by `k` around the point at fractions `fx`, `fy`. */
+export const zoomed = (d: PlotData, k: number, fx = 0.5, fy = 0.5): ViewNums => ({
+  x: zoomAxis(d.x, fx, k),
+  y: zoomAxis(d.y, fy, k),
+});
+
 const withUnit = (v: number, unit: string, digits = 4) => (unit ? `${fmt(v, digits)} ${unit}` : fmt(v, digits));
 
 /** `limit = 10 mm`, or just the value without a label. */
 const labelled = (label: string, v: number, unit: string) =>
   label.trim() ? `${label.trim()} = ${withUnit(v, unit)}` : withUnit(v, unit);
 
-export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number; height?: number; interactive?: boolean }) {
-  const { data, spec, width, height = PLOT_HEIGHT, interactive = true } = props;
+export function PlotChart(props: {
+  data: PlotData;
+  spec: PlotSpec;
+  width: number;
+  height?: number;
+  interactive?: boolean;
+  /** Pan (drag) and zoom (Ctrl+wheel, pinch): the new view while it changes, `done` at the end. */
+  onView?: (v: ViewNums, done: boolean) => void;
+  /** Double-click: back to the whole range. */
+  onResetView?: () => void;
+}) {
+  const { data, spec, width, height = PLOT_HEIGHT, interactive = true, onView, onResetView } = props;
   const [hover, setHover] = useState<number | null>(null); // x in display units
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ x: PlotAxis; y: PlotAxis; px: number; py: number; moved: boolean } | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const latest = useRef({ data, onView });
+  latest.current = { data, onView };
   const m = { left: 58, right: 16, top: 26, bottom: 38 };
   const pw = Math.max(40, width - m.left - m.right);
   const ph = Math.max(40, height - m.top - m.bottom);
@@ -109,12 +163,76 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
     });
   }, [hover, data]);
 
-  const onMove = (e: PointerEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const px = ((e.clientX - r.left) / r.width) * width;
-    if (px < m.left || px > m.left + pw) return setHover(null);
-    setHover(axisValue(x, (px - m.left) / pw));
+  /** Pointer position in chart coordinates. */
+  const at = (e: { clientX: number; clientY: number }, el: Element) => {
+    const r = el.getBoundingClientRect();
+    return { px: ((e.clientX - r.left) / r.width) * width, py: ((e.clientY - r.top) / r.height) * height };
   };
+  const inArea = (p: { px: number; py: number }) => p.px >= m.left && p.px <= m.left + pw && p.py >= m.top && p.py <= m.top + ph;
+
+  const onMove = (e: PointerEvent<SVGSVGElement>) => {
+    const p = at(e, e.currentTarget);
+    const d = drag.current;
+    if (d) {
+      const dx = (p.px - d.px) / pw;
+      const dy = (p.py - d.py) / ph;
+      if (!d.moved && Math.hypot(p.px - d.px, p.py - d.py) < 3) return;
+      d.moved = true;
+      onView?.({ x: [axisValue(d.x, -dx), axisValue(d.x, 1 - dx)], y: [axisValue(d.y, dy), axisValue(d.y, 1 + dy)] }, false);
+      return;
+    }
+    if (p.px < m.left || p.px > m.left + pw) return setHover(null);
+    setHover(axisValue(x, (p.px - m.left) / pw));
+  };
+
+  const onDown = (e: PointerEvent<SVGSVGElement>) => {
+    if (!onView || e.button !== 0) return;
+    const p = at(e, e.currentTarget);
+    if (!inArea(p)) return;
+    e.preventDefault(); // no text selection while dragging
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { x, y, ...p, moved: false };
+    setDragging(true);
+    setHover(null);
+  };
+
+  const onUp = (e: PointerEvent<SVGSVGElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    setDragging(false);
+    if (!d.moved) return;
+    const p = at(e, e.currentTarget);
+    const dx = (p.px - d.px) / pw;
+    const dy = (p.py - d.py) / ph;
+    onView?.({ x: [axisValue(d.x, -dx), axisValue(d.x, 1 - dx)], y: [axisValue(d.y, dy), axisValue(d.y, 1 + dy)] }, true);
+  };
+
+  // Ctrl+wheel (and trackpad pinch, which arrives as Ctrl+wheel) zooms around the pointer; a
+  // plain wheel still scrolls the page. Native listener: React's wheel events cannot be cancelled.
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el || !interactive) return;
+    let idle = 0;
+    const onWheel = (e: WheelEvent) => {
+      const { data: d, onView: view } = latest.current;
+      if (!e.ctrlKey || !view) return;
+      const p = at(e, el);
+      if (!inArea(p)) return;
+      e.preventDefault();
+      const k = Math.min(4, Math.max(0.25, Math.exp(e.deltaY * 0.002)));
+      const next = zoomed(d, k, (p.px - m.left) / pw, 1 - (p.py - m.top) / ph);
+      view(next, false);
+      window.clearTimeout(idle);
+      idle = window.setTimeout(() => view(next, true), 350);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.clearTimeout(idle);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [interactive, width, height]);
 
   const yLabel = `${data.traces.length === 1 ? data.traces[0]!.label : spec.traces.length > 1 ? "" : spec.traces[0] ?? ""}${y.unit ? ` (${y.unit})` : ""}`;
   const xLabel = `${spec.var}${x.unit ? ` (${x.unit})` : ""}`;
@@ -122,13 +240,18 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
 
   return (
     <svg
-      className={`plot-chart${hover !== null ? " hovering" : ""}`}
+      ref={svgRef}
+      className={`plot-chart${hover !== null ? " hovering" : ""}${onView && interactive ? " pannable" : ""}${dragging ? " dragging" : ""}`}
       viewBox={`0 0 ${width} ${height}`}
       width={width}
       height={height}
       role="img"
       aria-label={`Plot of ${spec.traces.join(", ")} for ${spec.var} from ${spec.from} to ${spec.to}`}
       onPointerMove={interactive ? onMove : undefined}
+      onPointerDown={interactive ? onDown : undefined}
+      onPointerUp={interactive ? onUp : undefined}
+      onPointerCancel={interactive ? onUp : undefined}
+      onDoubleClick={interactive && onResetView ? (e) => inArea(at(e, e.currentTarget)) && onResetView() : undefined}
       onPointerLeave={interactive ? () => setHover(null) : undefined}
     >
       <defs>
@@ -285,16 +408,50 @@ export function crossings(data: PlotData, spec: PlotSpec): string[] {
         out.push(`${t.label} ${startsAbove ? "drops below" : "reaches"} ${limit} at ${spec.var} = ${withUnit(at, data.x.unit)}`);
       } else if (t.segments.length > 0) {
         const above = (t.segments[0]![1] ?? 0) > r.value;
-        out.push(`${t.label} stays ${above ? "above" : "below"} ${limit} in this range`);
+        out.push(`${t.label} stays ${above ? "above" : "below"} ${limit} in this ${spec.view ? "view" : "range"}`);
       }
     }
   }
   return out;
 }
 
-export function PlotBox(props: { spec: PlotSpec; result: PlotResult | null; width: number; onChange: (s: PlotSpec) => void }) {
-  const { spec, result, width, onChange } = props;
+export function PlotBox(props: {
+  spec: PlotSpec;
+  result: PlotResult | null;
+  width: number;
+  onChange: (s: PlotSpec) => void;
+  /** Computes this box's plot for another spec (a preview while panning or zooming). */
+  compute?: (s: PlotSpec) => PlotResult | null;
+}) {
+  const { spec, result, width, onChange, compute } = props;
   const set = (patch: Partial<PlotSpec>) => onChange({ ...spec, ...patch });
+  // While the view changes, only this plot is resampled (once per frame); the page is updated
+  // when the gesture ends.
+  const [live, setLive] = useState<PlotSpec | null>(null);
+  const pending = useRef<PlotSpec | null>(null);
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  const liveResult = useMemo(() => (live && compute ? compute(live) : null), [live, compute]);
+  const shown = liveResult && !("error" in liveResult) ? liveResult : result && !("error" in result) ? result : null;
+  const onView = (v: ViewNums, done: boolean) => {
+    if (!shown) return;
+    const next = { ...spec, view: viewText(v, shown) };
+    if (done) {
+      cancelAnimationFrame(frame.current);
+      pending.current = null;
+      setLive(null);
+      onChange(next);
+      return;
+    }
+    pending.current = next;
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => setLive(pending.current));
+  };
+  const zoomBy = (k: number) => shown && onView(zoomed(shown, k), true);
+  const resetView = () => {
+    setLive(null);
+    set({ view: null });
+  };
   return (
     <div className="plot-box">
       <div className="plot-form">
@@ -410,7 +567,22 @@ export function PlotBox(props: { spec: PlotSpec; result: PlotResult | null; widt
         </div>
       ) : (
         <>
-          <PlotChart data={result} spec={spec} width={width} />
+          <div className="plot-chart-wrap">
+            <PlotChart data={shown ?? result} spec={spec} width={width} onView={compute ? onView : undefined} onResetView={resetView} />
+            <div className="plot-zoom" role="group" aria-label="Zoom">
+              <button title="Zoom in (or Ctrl+wheel / pinch on the plot; drag to move)" onClick={() => zoomBy(0.5)}>
+                +
+              </button>
+              <button title="Zoom out" onClick={() => zoomBy(2)}>
+                −
+              </button>
+              {spec.view && (
+                <button className="plot-fit" title="Show the whole range again (or double-click the plot)" onClick={resetView}>
+                  fit
+                </button>
+              )}
+            </div>
+          </div>
           {crossings(result, spec).map((c, i) => (
             <div className="plot-message info" key={`c${i}`}>
               <span className="badge">i</span> {c}

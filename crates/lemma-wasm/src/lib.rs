@@ -179,10 +179,21 @@ fn json_num(out: &mut String, v: f64) {
     }
 }
 
+/// Fields `i` and `i + 1` of a tab-separated view, if both are given.
+fn view_pair(view: &str, i: usize) -> Option<(String, String)> {
+    let mut f = view.split('\t').skip(i).map(str::trim);
+    match (f.next(), f.next()) {
+        (Some(a), Some(b)) if !a.is_empty() && !b.is_empty() => Some((a.into(), b.into())),
+        _ => None,
+    }
+}
+
 /// Computes a plot (BLUEPRINT §2.5) in the scope after `source` (the calculation lines above
 /// the plot). `traces` holds one expression per line. Empty units mean automatic.
 /// `ref_lines` has one `axis<TAB>value<TAB>label` per line (axis `x` or `y`); `markers` one
-/// `at<TAB>label` per line. `x_log` / `y_log` make an axis logarithmic.
+/// `at<TAB>label` per line. `x_log` / `y_log` make an axis logarithmic. `view` is a zoomed view,
+/// `x_from<TAB>x_to<TAB>y_from<TAB>y_to` (values with units, e.g. `0.5[m]`; an empty pair: not
+/// zoomed on that axis).
 ///
 /// Returns `{"x": axis, "y": axis, "traces": [{"label", "segments": [[x, y, x, y, …]…]}],
 /// "refLines": [{"axis", "value", "label"}], "markers": [{"x", "ys": [y|null…], "label"}],
@@ -204,6 +215,7 @@ pub fn plot(
     markers: &str,
     x_log: bool,
     y_log: bool,
+    view: &str,
 ) -> String {
     let field = |line: &str, i: usize| line.split('\t').nth(i).unwrap_or("").to_string();
     let spec = lemma_plot::Spec {
@@ -230,6 +242,8 @@ pub fn plot(
             .collect(),
         x_log,
         y_log,
+        view_x: view_pair(view, 0),
+        view_y: view_pair(view, 2),
     };
     let mut out = String::new();
     match lemma_plot::plot(source, &settings(unit_system, mode), &spec) {
@@ -448,6 +462,7 @@ mod plot_tests {
             "L\tend",
             false,
             false,
+            "",
         );
         assert!(
             json.starts_with(r#"{"x":{"unit":"m","min":0,"max":2,"#),
@@ -465,14 +480,14 @@ mod plot_tests {
             "{json}"
         );
         let bad = plot(
-            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "", false, false,
+            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "", false, false, "",
         );
         assert!(
             bad.starts_with(r#"{"error":{"code":"E-PLOT-RANGE""#),
             "{bad}"
         );
         let log = plot(
-            "", "SI", "student", "x²", "x", "1", "100", "", "", "", "", true, true,
+            "", "SI", "student", "x²", "x", "1", "100", "", "", "", "", true, true, "",
         );
         assert!(
             log.starts_with(
@@ -486,5 +501,27 @@ mod plot_tests {
             ),
             "{log}"
         );
+        let zoomed = plot(
+            src,
+            "SI",
+            "student",
+            "f(x)",
+            "x",
+            "0",
+            "L",
+            "",
+            "",
+            "",
+            "",
+            false,
+            false,
+            "0.5[m]\t1[m]\t\t",
+        );
+        assert!(
+            zoomed.starts_with(r#"{"x":{"unit":"m","min":0.5,"max":1,"#),
+            "{zoomed}"
+        );
+        assert_eq!(view_pair("a\tb\t\t", 2), None);
+        assert_eq!(view_pair("\t\tc\td", 2), Some(("c".into(), "d".into())));
     }
 }

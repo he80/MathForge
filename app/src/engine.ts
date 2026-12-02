@@ -74,6 +74,13 @@ export interface PlotSpec {
   /** Logarithmic axes (Bode plots, S-N curves). */
   xLog: boolean;
   yLog: boolean;
+  /** Zoomed / panned view: ends with units, e.g. `["0.5[m]", "1.2[m]"]`; null = not zoomed. */
+  view: PlotView | null;
+}
+
+export interface PlotView {
+  x: [string, string] | null;
+  y: [string, string] | null;
 }
 
 export interface PlotAxis {
@@ -106,8 +113,10 @@ export function computePlot(source: string, units: UnitSystem, mode: Mode, spec:
   const clean = (t: string) => t.replace(/[\t\n]/g, " ");
   const refs = spec.refLines.map((r) => `${r.axis}\t${clean(r.value)}\t${clean(r.label)}`).join("\n");
   const marks = spec.markers.map((m) => `${clean(m.at)}\t${clean(m.label)}`).join("\n");
+  const v = spec.view;
+  const view = [v?.x?.[0], v?.x?.[1], v?.y?.[0], v?.y?.[1]].map((t) => clean(t ?? "")).join("\t");
   return JSON.parse(
-    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, refs, marks, spec.xLog, spec.yLog),
+    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, refs, marks, spec.xLog, spec.yLog, view),
   ) as PlotResult;
 }
 

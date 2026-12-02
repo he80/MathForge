@@ -33,6 +33,11 @@ pub struct Spec {
     pub x_log: bool,
     /// Logarithmic side axis (values at or below zero are left out, as gaps).
     pub y_log: bool,
+    /// Zoomed / panned view of the bottom axis (two values with units, e.g. `0.5[m]`), shown
+    /// instead of the range. `None`: the whole range.
+    pub view_x: Option<(String, String)>,
+    /// Zoomed / panned view of the side axis. `None`: fitted to the values.
+    pub view_y: Option<(String, String)>,
 }
 
 /// A reference line: `y = L/250` (horizontal) or `x = a` (vertical).
@@ -349,6 +354,7 @@ fn value_range(values: &[f64], zero_start: bool) -> (f64, f64) {
 fn sample(
     a: f64,
     b: f64,
+    shown: Option<f64>,
     mut f: impl FnMut(f64) -> Option<f64>,
 ) -> (Vec<(f64, Option<f64>)>, usize, Vec<f64>) {
     let mut pts: Vec<(f64, Option<f64>)> = (0..=START)
@@ -358,8 +364,12 @@ fn sample(
         })
         .collect();
     let uniform: Vec<f64> = pts.iter().filter_map(|p| p.1).collect();
-    let (lo, hi) = value_range(&uniform, true);
-    let tol = (hi - lo).abs().max(f64::MIN_POSITIVE) / 800.0;
+    // Refine to 1/800 of the height shown: the given one (a zoomed view) or the values' own.
+    let height = shown.unwrap_or_else(|| {
+        let (lo, hi) = value_range(&uniform, true);
+        hi - lo
+    });
+    let tol = height.abs().max(f64::MIN_POSITIVE) / 800.0;
     let mut unsettled = 0;
     for _ in 0..PASSES {
         let mut next = Vec::with_capacity(pts.len() * 2);
@@ -482,6 +492,39 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         point: to.point,
         ..to.clone()
     };
+    let mut warnings = Vec::new();
+    // A zoomed view: two values with units, checked like the range. A bad one is ignored.
+    let mut view = |pair: &Option<(String, String)>, like: &Quantity, scale: Scale, what: &str| {
+        let (p, q) = pair.as_ref()?;
+        let value = |text: &str| -> Result<f64, String> {
+            let q = s
+                .parse(text)
+                .and_then(|e| s.scope.eval(&e))
+                .map_err(|d| d.message)?;
+            if !(q.dim.compatible(&like.dim)
+                || (q.dim == Dim::DIMENSIONLESS && q.value.to_f64() == 0.0))
+            {
+                return Err(format!("it is {}", q.dim.describe()));
+            }
+            let v = q.value.to_f64();
+            scale
+                .to(v)
+                .filter(|u| u.is_finite())
+                .ok_or_else(|| "a log axis shows only values above zero".to_string())
+        };
+        match (value(p), value(q)) {
+            (Ok(u), Ok(w)) if u != w => Some((u.min(w), u.max(w))),
+            (Err(m), _) | (_, Err(m)) => {
+                warnings.push(err(
+                    "W-PLOT-VIEW",
+                    format!("the zoomed view of the {what} axis is ignored: {m}"),
+                ));
+                None
+            }
+            _ => None,
+        }
+    };
+    let view_x = view(&spec.view_x, &x_like, xs, "bottom");
     let exprs: Vec<Expr> = spec
         .traces
         .iter()
@@ -531,10 +574,11 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         }
     }
     let y_like = y_like.unwrap_or_else(|| Quantity::number(Number::Float(0.0)));
+    let view_y = view(&spec.view_y, &y_like, ys, "side");
 
-    // Sample every trace in SI, in plot coordinates (log₁₀ on a log axis).
-    let (ta, tb) = (xs.to(a).unwrap_or(a), xs.to(b).unwrap_or(b));
-    let mut warnings = Vec::new();
+    // Sample every trace in SI, in plot coordinates (log₁₀ on a log axis): the view if zoomed.
+    let (ta, tb) = view_x.unwrap_or((xs.to(a).unwrap_or(a), xs.to(b).unwrap_or(b)));
+    let (a, b) = (xs.from(ta), xs.from(tb));
     let mut raw = Vec::new();
     let mut all_y = Vec::new();
     for (e, text) in exprs.iter().zip(&spec.traces) {
@@ -546,7 +590,7 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                 .filter(|v| v.is_finite())
                 .and_then(|v| ys.to(v))
         };
-        let (pts, unsettled, uniform) = sample(ta, tb, &mut f);
+        let (pts, unsettled, uniform) = sample(ta, tb, view_y.map(|(l, h)| h - l), &mut f);
         if unsettled > 60 {
             warnings.push(err(
                 "W-PLOT-ALIASING",
@@ -559,7 +603,10 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         all_y.extend(uniform);
         raw.push((text.trim().to_string(), pts));
     }
-    let (mut lo, mut hi) = value_range(&all_y, !spec.y_log);
+    // A zoomed side axis stays as it is; otherwise it is fitted to the values, and grows below
+    // to show limit lines and markers.
+    let (mut lo, mut hi) = view_y.unwrap_or_else(|| value_range(&all_y, !spec.y_log));
+    let fit = view_y.is_none();
     let span = hi - lo;
     let off_log = |what: &str, text: &str| {
         err(
@@ -587,7 +634,7 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                     warnings.push(off_log("line", &r.value));
                     continue;
                 };
-                if r.axis != 'x' && u.is_finite() {
+                if fit && r.axis != 'x' && u.is_finite() {
                     lo = lo.min(u);
                     hi = hi.max(u);
                 }
@@ -628,7 +675,7 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                             .filter(|v| v.is_finite())
                     })
                     .collect();
-                if (a..=b).contains(&x) {
+                if fit && (a..=b).contains(&x) {
                     for u in values.iter().flatten().filter_map(|y| ys.to(*y)) {
                         lo = lo.min(u);
                         hi = hi.max(u);
@@ -748,7 +795,15 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
     };
     let (ya, yb) = (y_unit.show(ys.from(lo)), y_unit.show(ys.from(hi)));
     let (ya, yb) = (ya.min(yb), ya.max(yb));
-    let (ya, yb, y_ticks, y_minor) = if spec.y_log {
+    let (ya, yb, y_ticks, y_minor) = if !fit {
+        // Zoomed: exactly the view.
+        let (t, m) = if spec.y_log {
+            log_ticks(ya, yb)
+        } else {
+            (ticks(ya, yb, nice_step(yb - ya, 5.0)), Vec::new())
+        };
+        (ya, yb, t, m)
+    } else if spec.y_log {
         // Whole decades, at least one.
         let (ka, mut kb) = ((ya.log10() + 1e-9).floor(), (yb.log10() - 1e-9).ceil());
         if kb <= ka {
@@ -895,7 +950,13 @@ mod tests {
             markers: vec![],
             x_log: false,
             y_log: false,
+            view_x: None,
+            view_y: None,
         }
+    }
+
+    fn pair(a: &str, b: &str) -> Option<(String, String)> {
+        Some((a.into(), b.into()))
     }
 
     fn log_log(traces: &[&str], var: &str, from: &str, to: &str) -> Spec {
@@ -1143,6 +1204,100 @@ H(f) = 1/sqrt(1 + (f/f_c)²)";
         )
         .unwrap_err();
         assert_eq!(e.code, "E-PLOT-LOG", "{e:?}");
+    }
+
+    #[test]
+    fn zoomed_view() {
+        let limit = RefLineSpec {
+            axis: 'y',
+            value: "L/250".into(),
+            label: String::new(),
+        };
+        let high = RefLineSpec {
+            value: "50 mm".into(),
+            ..limit.clone()
+        };
+        let p = plot(
+            BEAM,
+            &settings(),
+            &Spec {
+                view_x: pair("1[m]", "2[m]"),
+                view_y: pair("5[mm]", "20[mm]"),
+                ref_lines: vec![limit, high],
+                ..spec(&["w(x)"], "x", "0", "L")
+            },
+        )
+        .unwrap();
+        assert_eq!((p.x.unit.as_str(), p.x.min, p.x.max), ("m", 1.0, 2.0));
+        assert_eq!((p.y.unit.as_str(), p.y.min, p.y.max), ("mm", 5.0, 20.0));
+        assert_eq!(p.y.ticks, [5.0, 10.0, 15.0, 20.0]);
+        let seg = &p.traces[0].segments[0];
+        assert!((seg[0][0] - 1.0).abs() < 1e-12 && (seg[seg.len() - 1][0] - 2.0).abs() < 1e-12);
+        // w(1 m) = 6.50 mm, w(2 m) = 22.0 mm (above the view: drawn, then clipped).
+        assert!((seg[0][1] - 6.503).abs() < 0.01, "{:?}", seg[0]);
+        // The view stays put: the 50 mm line does not stretch it.
+        assert_eq!(p.ref_lines.len(), 2);
+
+        // Only the bottom axis zoomed: the side axis fits what is visible.
+        let p = plot(
+            BEAM,
+            &settings(),
+            &Spec {
+                view_x: pair("0[m]", "1[m]"),
+                ..spec(&["w(x)"], "x", "0", "L")
+            },
+        )
+        .unwrap();
+        assert_eq!((p.x.min, p.x.max), (0.0, 1.0));
+        assert!(p.y.max >= 6.5 && p.y.max <= 8.0, "{}", p.y.max);
+
+        // A view that does not fit is ignored, with a warning.
+        let p = plot(
+            BEAM,
+            &settings(),
+            &Spec {
+                view_x: pair("1 s", "2 s"),
+                ..spec(&["w(x)"], "x", "0", "L")
+            },
+        )
+        .unwrap();
+        assert_eq!((p.x.min, p.x.max), (0.0, 2.5));
+        assert_eq!(p.warnings[0].code, "W-PLOT-VIEW");
+        let p = plot(
+            "",
+            &settings(),
+            &Spec {
+                view_y: pair("0", "10"),
+                ..log_log(&["x"], "x", "1", "100")
+            },
+        )
+        .unwrap();
+        assert_eq!((p.y.min, p.y.max), (1.0, 100.0));
+        assert!(
+            p.warnings[0].message.contains("above zero"),
+            "{:?}",
+            p.warnings
+        );
+    }
+
+    #[test]
+    fn zooming_in_refines_the_curve() {
+        // sin(x) with the side axis zoomed onto its peak: the bend that is now visible is
+        // refined to the window's height, not to the whole curve's.
+        let whole = plot("", &settings(), &spec(&["sin(x)"], "x", "0", "2π")).unwrap();
+        let near = plot(
+            "",
+            &settings(),
+            &Spec {
+                view_y: pair("0.99", "1.0001"),
+                ..spec(&["sin(x)"], "x", "0", "2π")
+            },
+        )
+        .unwrap();
+        assert_eq!(near.y.min, 0.99);
+        let n = |p: &Plot| p.traces[0].segments.iter().map(Vec::len).sum::<usize>();
+        assert!(n(&near) > START + 1, "refined: {}", n(&near));
+        assert!(n(&whole) < 1000);
     }
 
     #[test]

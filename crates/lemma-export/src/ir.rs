@@ -265,6 +265,19 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
         .collect()
 }
 
+/// A zoomed view of one axis: `"view": {"x": ["0.5[m] ‥ 1[m]"], …}`.
+fn view_range(r: &Region, axis: &str) -> Option<(String, String)> {
+    let text = r
+        .extra
+        .get("view")?
+        .get(axis)?
+        .as_array()?
+        .first()?
+        .as_str()?;
+    let (a, b) = text.split_once('‥')?;
+    Some((a.trim().to_string(), b.trim().to_string()))
+}
+
 /// Reads a SPEC-001 `plot` region (`traces[].y`, `traces[0].x`, `x.range ["a ‥ b"]`, units).
 pub fn plot_spec(r: &Region) -> lemma_plot::Spec {
     let str_at = |v: Option<&serde_json::Value>| -> Option<String> {
@@ -294,6 +307,8 @@ pub fn plot_spec(r: &Region) -> lemma_plot::Spec {
         to,
         x_unit: str_at(axis("x").and_then(|x| x.get("unit"))),
         y_unit: str_at(axis("y").and_then(|y| y.get("unit"))),
+        view_x: view_range(r, "x"),
+        view_y: view_range(r, "y"),
         x_log: axis("x")
             .and_then(|x| x.get("scale"))
             .and_then(|v| v.as_str())

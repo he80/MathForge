@@ -318,3 +318,24 @@ fn exports_log_axes() {
     assert!(md.contains("| 0.01 | 1 |"), "{md}");
     assert!(md.contains("| 100 | 0.01591 |"), "{md}");
 }
+
+#[test]
+fn exports_the_zoomed_view() {
+    let beam = "L = 2.5 m\nP = 10 kN\nE = 200 GPa\nI = 8.33e6 mm^4\nw(x) = P·x²·(3L − x)/(6·E·I)";
+    let nb = notebook(
+        "Beam",
+        vec![sheet("S", 1000, 0, beam), {
+            let mut p = plot_region("G", 9000, "w(x)", "0 ‥ L");
+            p.extra.insert(
+                "view".into(),
+                json!({ "x": ["1[m] ‥ 2[m]"], "y": ["5[mm] ‥ 25[mm]"] }),
+            );
+            p
+        }],
+    );
+    let tex = export(&nb, "tex");
+    assert!(tex.contains("xmin=1, xmax=2, ymin=5, ymax=25,"), "{tex}");
+    let md = export(&nb, "md");
+    assert!(md.contains("| 1 | 6.503 |"), "{md}");
+    assert!(!md.contains("| 0.5 |"), "{md}");
+}

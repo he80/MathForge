@@ -1311,6 +1311,59 @@ kbd {
   stroke-width: 1;
 }
 
+.plot-chart-wrap {
+  position: relative;
+}
+
+.plot-chart.pannable {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: pan-y;
+}
+
+.plot-chart.dragging {
+  cursor: grabbing;
+}
+
+.plot-zoom {
+  position: absolute;
+  top: 28px;
+  right: 20px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.plot-box:hover .plot-zoom,
+.plot-zoom:focus-within,
+.plot-zoom:has(.plot-fit) {
+  opacity: 1;
+}
+
+.plot-zoom button {
+  font: 13px var(--sans);
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.plot-zoom button:hover {
+  border-color: var(--accent);
+}
+
+@media print {
+  .plot-zoom {
+    display: none;
+  }
+}
+
 .plot-grid.minor {
   stroke-opacity: 0.45;
 }

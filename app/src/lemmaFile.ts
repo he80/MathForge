@@ -3,7 +3,7 @@
 // engine bundle doesn't grow; the CLI reads the same files with the Rust `lemma-format` crate.
 
 import type { BoxKind } from "./examples";
-import { parseSpec, specText } from "./PlotBox";
+import { viewOf, parseSpec, specText } from "./PlotBox";
 
 export const MIME_TYPE = "application/vnd.lemma+zip";
 export const FORMAT_VERSION = "0.1.0";
@@ -234,6 +234,12 @@ function plotRegion(text: string, orig: Json | undefined): Json {
       .filter((m) => m.at.trim())
       .map((m) => ({ at: [m.at.trim()], ...(m.label.trim() ? { label: m.label.trim() } : {}) })),
     traces: s.traces.filter((t) => t.trim()).map((t) => ({ y: [t.trim()], x: s.var })),
+    view: s.view
+      ? {
+          ...(s.view.x ? { x: [`${s.view.x[0]} ‥ ${s.view.x[1]}`] } : {}),
+          ...(s.view.y ? { y: [`${s.view.y[0]} ‥ ${s.view.y[1]}`] } : {}),
+        }
+      : null,
     x: axis(orig?.x, s.xUnit, [`${s.from} ‥ ${s.to}`], s.xLog),
     y: axis(orig?.y, s.yUnit, (orig?.y as Json | undefined)?.range ?? "auto", s.yLog),
   };
@@ -265,6 +271,15 @@ function plotSpecOf(r: Json): string {
     })),
     xLog: x.scale === "log",
     yLog: y.scale === "log",
+    view: viewOf(
+      Object.fromEntries(
+        (["x", "y"] as const).map((k) => {
+          const t = ((r.view ?? {}) as Json)[k];
+          const text = Array.isArray(t) && typeof t[0] === "string" ? t[0] : "";
+          return [k, text.includes("‥") ? text.split("‥").map((p: string) => p.trim()) : null];
+        }),
+      ),
+    ),
   });
 }
 

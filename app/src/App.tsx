@@ -12,6 +12,7 @@ import {
   type LineResult,
   type Mode,
   type PlotResult,
+  type PlotSpec,
   type UnitSystem,
 } from "./engine";
 import { EXAMPLES, type BoxKind, type BoxSeed } from "./examples";
@@ -428,9 +429,8 @@ export function App() {
   });
 
   // Plots see the calculation lines above them in reading order (SPEC-001 §3).
-  const plots = useMemo(() => {
-    const out = new Map<string, PlotResult>();
-    if (!ready) return out;
+  const plotSources = useMemo(() => {
+    const out = new Map<string, string>();
     const all = readingOrder(boxes);
     all.forEach((b, i) => {
       if (b.kind !== "plot") return;
@@ -439,10 +439,24 @@ export function App() {
         .filter((o) => o.kind === "math")
         .map((o) => o.text)
         .join("\n");
-      out.set(b.id, computePlot(source, units, mode, parseSpec(b.text)));
+      out.set(b.id, source);
     });
     return out;
-  }, [ready, boxes, units, mode]);
+  }, [boxes]);
+  const plots = useMemo(() => {
+    const out = new Map<string, PlotResult>();
+    if (!ready) return out;
+    for (const b of boxes) {
+      if (b.kind === "plot") out.set(b.id, computePlot(plotSources.get(b.id) ?? "", units, mode, parseSpec(b.text)));
+    }
+    return out;
+  }, [ready, boxes, plotSources, units, mode]);
+  // One stable function per plot box, so a live preview is recomputed only when its view changes.
+  const plotCompute = useMemo(() => {
+    const out = new Map<string, (s: PlotSpec) => PlotResult | null>();
+    for (const [id, source] of plotSources) out.set(id, (s) => (ready ? computePlot(source, units, mode, s) : null));
+    return out;
+  }, [ready, plotSources, units, mode]);
 
   // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
   const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
@@ -498,7 +512,7 @@ export function App() {
       x: box.x,
       y,
       w: Math.max(box.w, 560),
-      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "", refLines: [], markers: [], xLog: false, yLog: false }),
+      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "", refLines: [], markers: [], xLog: false, yLog: false, view: null }),
     };
     const room = PLOT_HEIGHT + 110;
     const overlaps = (b: Box) => b.x < plot.x + plot.w && plot.x < b.x + b.w;
@@ -749,6 +763,7 @@ export function App() {
                       result={plots.get(b.id) ?? null}
                       width={b.w - 2}
                       onChange={(spec) => update(b.id, { text: specText(spec) })}
+                      compute={plotCompute.get(b.id)}
                     />
                   ) : (
                     <TextBox

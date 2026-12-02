@@ -479,6 +479,76 @@ try {
   check(logPlot.linear.ticks.includes("20") && !logPlot.linear.ticks.includes("0.01"), "scale menu switches to linear axes");
   check(logPlot.reopened.scale === "loglog" && logPlot.reopened.ticks.includes("0.01"), "save → open keeps log axes");
 
+  // 12. Pan and zoom (real mouse input): drag moves the view, Ctrl+wheel and + zoom, the view is
+  // saved, double-click goes back to the whole range.
+  await run(`async () => {
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Cantilever deflection'));
+    select.value = 'Cantilever deflection';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+    document.querySelector('.frame.plot').scrollIntoView({ block: 'center' });
+    await new Promise(r => setTimeout(r, 100));
+  }`);
+  const axes = async () =>
+    run(`() => {
+      const box = document.querySelector('.frame.plot');
+      const r = box.querySelector('.plot-area').getBoundingClientRect();
+      return {
+        x: [...box.querySelectorAll('.plot-tick[text-anchor="middle"]')].map(e => e.textContent),
+        y: [...box.querySelectorAll('.plot-tick[text-anchor="end"]')].map(e => e.textContent),
+        fit: !!box.querySelector('.plot-fit'),
+        cx: r.left + r.width / 2, cy: r.top + r.height / 2,
+      };
+    }`);
+  const mouse = (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", ...extra });
+  const pan = { before: await axes() };
+  const { cx, cy } = pan.before;
+  await mouse("mousePressed", cx, cy, { clickCount: 1 });
+  for (let i = 1; i <= 5; i++) await mouse("mouseMoved", cx - 40 * i, cy, { buttons: 1 });
+  await sleep(100);
+  pan.during = await axes();
+  await mouse("mouseReleased", cx - 200, cy, { clickCount: 1 });
+  await sleep(300);
+  pan.dragged = await axes();
+  await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: cx, y: cy, deltaX: 0, deltaY: -300, modifiers: 2 });
+  await sleep(600);
+  pan.wheeled = await axes();
+  await run(`async () => {
+    document.querySelector('.frame.plot .plot-zoom button').click();
+    await new Promise(r => setTimeout(r, 300));
+  }`);
+  pan.plus = await axes();
+  if (process.env.SCREENSHOT) {
+    await mouse("mouseMoved", cx, cy);
+    await sleep(150);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/[.]png$/, "-zoom.png"), Buffer.from(shot.data, "base64"));
+  }
+  pan.reopened = await run(`async () => {
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'zoomed.lemma');
+    await new Promise(r => setTimeout(r, 400));
+    document.querySelector('.frame.plot').scrollIntoView({ block: 'center' });
+    await new Promise(r => setTimeout(r, 100));
+  }`).then(axes);
+  const again = pan.reopened;
+  await mouse("mousePressed", again.cx, again.cy, { clickCount: 1 });
+  await mouse("mouseReleased", again.cx, again.cy, { clickCount: 1 });
+  await mouse("mousePressed", again.cx, again.cy, { clickCount: 2 });
+  await mouse("mouseReleased", again.cx, again.cy, { clickCount: 2 });
+  await sleep(300);
+  pan.reset = await axes();
+  console.log("pan/zoom:", JSON.stringify(pan));
+  const last = (t) => parseFloat(t.at(-1).replace("−", "-"));
+  check(
+    !pan.before.fit && pan.during.x.join() !== pan.before.x.join() && pan.dragged.fit && last(pan.dragged.x) > last(pan.before.x),
+    "dragging the plot pans the view (previewed while dragging, saved at the end)",
+  );
+  check(pan.wheeled.x.length > 0 && pan.wheeled.x.join() !== pan.dragged.x.join(), "Ctrl+wheel zooms");
+  check(pan.plus.x.join() !== pan.wheeled.x.join(), "+ zooms in");
+  check(pan.reopened.fit && pan.reopened.x.join() === pan.plus.x.join(), "save → open keeps the zoomed view");
+  check(!pan.reset.fit && pan.reset.x.join() === pan.before.x.join() && pan.reset.y.join() === pan.before.y.join(), "double-click shows the whole range again");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");
