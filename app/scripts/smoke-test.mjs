@@ -429,6 +429,56 @@ try {
   check(printed.results.includes("≈ 31.26 mm") && printed.results.includes("= 25 kN·m"), "print layout shows results");
   check(pdf.subarray(0, 5).toString() === "%PDF-" && pdf.length > 5000, "Save as PDF produces a PDF");
 
+  // 11. Log axes: the RC filter example is a log–log Bode plot; the scale menu switches back to
+  // linear, and the scale survives save → open.
+  const logPlot = await run(`async () => {
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'RC filter (log axes)'));
+    select.value = 'RC filter (log axes)';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+    const info = () => (${plotInfo})()[0];
+    const scale = () => document.querySelector('.frame.plot .plot-field select');
+    const first = { ...info(), minor: document.querySelectorAll('.frame.plot .plot-grid.minor').length, scale: scale().value };
+    const set = async (v) => {
+      const s = scale();
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, v);
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 300));
+    };
+    await set('linear');
+    const linear = info();
+    await set('loglog');
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'bode.lemma');
+    await new Promise(r => setTimeout(r, 400));
+    return { first, linear, reopened: { ...info(), scale: scale().value } };
+  }`);
+  console.log("log axes:", JSON.stringify(logPlot));
+  if (process.env.SCREENSHOT) {
+    const r = await run(`async () => {
+      document.querySelector('.frame.plot').scrollIntoView({ block: 'center' });
+      await new Promise(r => setTimeout(r, 100));
+      const r = document.querySelector('.frame.plot .plot-area').getBoundingClientRect();
+      return { x: r.left + r.width * 0.6, y: r.top + r.height / 2 };
+    }`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y });
+    await sleep(150);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/\.png$/, "-log.png"), Buffer.from(shot.data, "base64"));
+  }
+  check(
+    logPlot.first.scale === "loglog" && logPlot.first.lines === 1 && logPlot.first.message === null &&
+      logPlot.first.labels.includes("f (kHz)") && ["0.01", "0.1", "1", "10", "100"].every((t) => logPlot.first.ticks.includes(t)) &&
+      logPlot.first.minor > 10,
+    "log–log plot: decade ticks in kHz and a minor grid",
+  );
+  check(
+    logPlot.first.refs.includes("−3 dB = 0.7071") && logPlot.first.refs.includes("f_c = 1.592 kHz"),
+    "limit lines on log axes (−3 dB, corner frequency)",
+  );
+  check(logPlot.linear.ticks.includes("20") && !logPlot.linear.ticks.includes("0.01"), "scale menu switches to linear axes");
+  check(logPlot.reopened.scale === "loglog" && logPlot.reopened.ticks.includes("0.01"), "save → open keeps log axes");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

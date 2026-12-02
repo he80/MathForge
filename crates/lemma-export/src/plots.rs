@@ -91,9 +91,21 @@ fn thin(seg: &[[f64; 2]], max: usize) -> Vec<[f64; 2]> {
     out
 }
 
+/// Where `v` lies along `axis`, from 0 (min) to 1 (max): linear, or by log₁₀ on a log axis.
+fn frac(axis: &lemma_plot::Axis, v: f64) -> f64 {
+    if axis.log {
+        (v.max(f64::MIN_POSITIVE) / axis.min).log10() / (axis.max / axis.min).log10()
+    } else {
+        (v - axis.min) / (axis.max - axis.min).max(f64::MIN_POSITIVE)
+    }
+}
+
 /// Values far outside the axis are pulled in (still outside, so clipping hides them): TeX
 /// cannot handle 10¹⁶, and the visible part of the curve does not change noticeably.
 fn clamp_y(plot: &Plot, y: f64) -> f64 {
+    if plot.y.log {
+        return y.clamp(plot.y.min * 1e-6, plot.y.max * 1e6);
+    }
     let span = (plot.y.max - plot.y.min).abs().max(f64::MIN_POSITIVE);
     y.clamp(plot.y.min - 20.0 * span, plot.y.max + 20.0 * span)
 }
@@ -104,8 +116,8 @@ pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
     let (ml, mr, mt, mb) = (58.0, 16.0, 26.0, 38.0);
     let (pw, ph) = (w - ml - mr, h - mt - mb);
     let (x, y) = (&plot.x, &plot.y);
-    let sx = |v: f64| ml + (v - x.min) / (x.max - x.min).max(f64::MIN_POSITIVE) * pw;
-    let sy = |v: f64| mt + ph - (v - y.min) / (y.max - y.min).max(f64::MIN_POSITIVE) * ph;
+    let sx = |v: f64| ml + frac(x, v) * pw;
+    let sy = |v: f64| mt + ph - frac(y, v) * ph;
     let mut out = format!(
         "<svg class=\"plot\" viewBox=\"0 0 {w} {h}\" role=\"img\" aria-label=\"{}\" xmlns=\"http://www.w3.org/2000/svg\">",
         esc(&format!(
@@ -121,6 +133,20 @@ pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
         "<defs><clipPath id=\"{id}\"><rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\"/></clipPath></defs>\
          <rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\" fill=\"#fff\" stroke=\"#c8ced8\"/>"
     ));
+    for t in &x.minor {
+        out.push_str(&format!(
+            "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#f0f2f5\"/>",
+            sx(*t),
+            mt + ph
+        ));
+    }
+    for t in &y.minor {
+        out.push_str(&format!(
+            "<line x1=\"{ml}\" x2=\"{0}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#f0f2f5\"/>",
+            ml + pw,
+            sy(*t)
+        ));
+    }
     for t in &x.ticks {
         out.push_str(&format!(
             "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#e4e8ee\"/>\
@@ -142,14 +168,14 @@ pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
             num(*t)
         ));
     }
-    if y.min < 0.0 && y.max > 0.0 {
+    if !y.log && y.min < 0.0 && y.max > 0.0 {
         out.push_str(&format!(
             "<line x1=\"{ml}\" x2=\"{}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#4f5a6b\" stroke-opacity=\".6\"/>",
             ml + pw,
             sy(0.0)
         ));
     }
-    if x.min < 0.0 && x.max > 0.0 {
+    if !x.log && x.min < 0.0 && x.max > 0.0 {
         out.push_str(&format!(
             "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#4f5a6b\" stroke-opacity=\".6\"/>",
             sx(0.0),
@@ -271,6 +297,36 @@ pub(crate) fn latex_colors() -> String {
         .collect()
 }
 
+/// A log-axis tick label: `0.01`, `200`, or `$10^{-6}$` far from 1.
+fn log_label(v: f64) -> String {
+    let k = v.log10();
+    if (k - k.round()).abs() < 1e-9 && !(1e-3..1e6).contains(&v) {
+        format!("{{$10^{{{}}}$}}", k.round() as i64)
+    } else {
+        format!("{{{}}}", num(v))
+    }
+}
+
+/// `xmode=log` with the app's tick labels (not pgfplots' `10^{-2}` everywhere) and minor grid.
+fn log_options(plot: &Plot, list: &dyn Fn(&[f64]) -> String) -> String {
+    let mut out = String::new();
+    for (name, a) in [("x", &plot.x), ("y", &plot.y)] {
+        if !a.log {
+            continue;
+        }
+        let labels: Vec<String> = a.ticks.iter().map(|t| log_label(*t)).collect();
+        out.push_str(&format!(
+            "
+  {name}mode=log, log basis {name}=10, {name}ticklabels={{{}}},",
+            labels.join(",")
+        ));
+        if !a.minor.is_empty() {
+            out.push_str(&format!(" minor {name}tick={{{}}},", list(&a.minor)));
+        }
+    }
+    out
+}
+
 /// The chart as a pgfplots axis.
 pub(crate) fn pgfplots(plot: &Plot, spec: &Spec) -> String {
     let list = |v: &[f64]| {
@@ -289,8 +345,8 @@ pub(crate) fn pgfplots(plot: &Plot, spec: &Spec) -> String {
     };
     let mut out = format!(
         "\\begin{{center}}\n\\begin{{tikzpicture}}\n\\begin{{axis}}[width=0.92\\linewidth, height=6.2cm,\n  \
-         xmin={}, xmax={}, ymin={}, ymax={},\n  xtick={{{}}}, ytick={{{}}},\n  \
-         xlabel={{{}}}, ylabel={{{}}},\n  grid=major, grid style={{gray!25}}, axis background/.style={{fill=white}},\n  \
+         xmin={}, xmax={}, ymin={}, ymax={},\n  xtick={{{}}}, ytick={{{}}},{}\n  \
+         xlabel={{{}}}, ylabel={{{}}},\n  grid={}, grid style={{gray!25}}, minor grid style={{gray!12}}, axis background/.style={{fill=white}},\n  \
          legend pos=north west, legend cell align=left]\n",
         plot.x.min,
         plot.x.max,
@@ -298,8 +354,14 @@ pub(crate) fn pgfplots(plot: &Plot, spec: &Spec) -> String {
         plot.y.max,
         list(&plot.x.ticks),
         list(&plot.y.ticks),
+        log_options(plot, &list),
         label(&spec.var, &plot.x.unit),
         label(&y_name(spec, plot), &plot.y.unit),
+        if plot.x.minor.is_empty() && plot.y.minor.is_empty() {
+            "major"
+        } else {
+            "both"
+        },
     );
     let styles = [
         "solid",
@@ -356,13 +418,15 @@ pub(crate) fn pgfplots(plot: &Plot, spec: &Spec) -> String {
     }
     for m in &plot.markers {
         for (i, yv) in m.ys.iter().enumerate() {
-            let Some(yv) = yv else { continue };
+            let Some(yv) = yv.filter(|v| *v >= plot.y.min && *v <= plot.y.max) else {
+                continue;
+            };
             out.push_str(&format!(
                 "\\addplot[only marks, mark=*, color=lemma{}, forget plot] coordinates {{({},{})}} node[pos=1, anchor=south east, font=\\footnotesize] {{{}}};\n",
                 (b'A' + (i % COLORS.len()) as u8) as char,
                 m.x,
                 yv,
-                latex::text(&labelled(&m.label, *yv, &plot.y.unit))
+                latex::text(&labelled(&m.label, yv, &plot.y.unit))
             ));
         }
     }

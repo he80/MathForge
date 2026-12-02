@@ -498,7 +498,7 @@ export function App() {
       x: box.x,
       y,
       w: Math.max(box.w, 560),
-      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "", refLines: [], markers: [] }),
+      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "", refLines: [], markers: [], xLog: false, yLog: false }),
     };
     const room = PLOT_HEIGHT + 110;
     const overlaps = (b: Box) => b.x < plot.x + plot.w && plot.x < b.x + b.w;

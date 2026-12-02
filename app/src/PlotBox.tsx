@@ -2,7 +2,7 @@
 // on both axes. The engine samples (adaptive, breaks at jumps, gaps where undefined); this file
 // only draws the result as SVG, so it is crisp on screen and in print.
 import { useMemo, useState, type PointerEvent } from "react";
-import type { PlotData, PlotResult, PlotSpec } from "./engine";
+import type { PlotAxis, PlotData, PlotResult, PlotSpec } from "./engine";
 
 export const PLOT_HEIGHT = 250;
 
@@ -19,6 +19,8 @@ export const DEFAULT_SPEC: PlotSpec = {
   yUnit: "",
   refLines: [],
   markers: [],
+  xLog: false,
+  yLog: false,
 };
 
 /** A plot box stores its spec as JSON text. */
@@ -36,6 +38,8 @@ export function parseSpec(text: string): PlotSpec {
         ? v.refLines.map((r) => ({ axis: r.axis === "x" ? "x" : "y", value: String(r.value ?? ""), label: String(r.label ?? "") }))
         : [],
       markers: Array.isArray(v.markers) ? v.markers.map((m) => ({ at: String(m.at ?? ""), label: String(m.label ?? "") })) : [],
+      xLog: v.xLog === true,
+      yLog: v.yLog === true,
     };
   } catch {
     return DEFAULT_SPEC;
@@ -52,6 +56,15 @@ export function fmt(v: number, digits = 6): string {
   return s.replace("-", "−");
 }
 
+/** Where `v` lies along an axis, from 0 (min) to 1 (max): by log₁₀ on a log axis. */
+export function axisPos(a: PlotAxis, v: number): number {
+  if (a.log) return Math.log10(Math.max(v, Number.MIN_VALUE) / a.min) / (Math.log10(a.max / a.min) || 1);
+  return (v - a.min) / (a.max - a.min || 1);
+}
+
+/** The value at position `f` (0 … 1) along an axis. */
+const axisValue = (a: PlotAxis, f: number) => (a.log ? a.min * (a.max / a.min) ** f : a.min + f * (a.max - a.min));
+
 const withUnit = (v: number, unit: string, digits = 4) => (unit ? `${fmt(v, digits)} ${unit}` : fmt(v, digits));
 
 /** `limit = 10 mm`, or just the value without a label. */
@@ -65,8 +78,8 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
   const pw = Math.max(40, width - m.left - m.right);
   const ph = Math.max(40, height - m.top - m.bottom);
   const { x, y } = data;
-  const sx = (v: number) => m.left + ((v - x.min) / (x.max - x.min || 1)) * pw;
-  const sy = (v: number) => m.top + ph - ((v - y.min) / (y.max - y.min || 1)) * ph;
+  const sx = (v: number) => m.left + axisPos(x, v) * pw;
+  const sy = (v: number) => m.top + ph - axisPos(y, v) * ph;
   const clip = useMemo(() => `clip${Math.random().toString(36).slice(2, 9)}`, []);
 
   const paths = data.traces.map((t) =>
@@ -82,11 +95,14 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
   // Hover readout: the nearest sample of each curve.
   const readout = useMemo(() => {
     if (hover === null) return null;
+    const at = axisPos(x, hover);
     return data.traces.map((t) => {
       let best: [number, number] | null = null;
+      let gap = Infinity;
       for (const seg of t.segments) {
         for (let i = 0; i < seg.length; i += 2) {
-          if (!best || Math.abs(seg[i]! - hover) < Math.abs(best[0] - hover)) best = [seg[i]!, seg[i + 1]!];
+          const d = Math.abs(axisPos(x, seg[i]!) - at);
+          if (d < gap) [best, gap] = [[seg[i]!, seg[i + 1]!], d];
         }
       }
       return best;
@@ -97,7 +113,7 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
     const r = e.currentTarget.getBoundingClientRect();
     const px = ((e.clientX - r.left) / r.width) * width;
     if (px < m.left || px > m.left + pw) return setHover(null);
-    setHover(x.min + ((px - m.left) / pw) * (x.max - x.min));
+    setHover(axisValue(x, (px - m.left) / pw));
   };
 
   const yLabel = `${data.traces.length === 1 ? data.traces[0]!.label : spec.traces.length > 1 ? "" : spec.traces[0] ?? ""}${y.unit ? ` (${y.unit})` : ""}`;
@@ -121,6 +137,12 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
         </clipPath>
       </defs>
       <rect className="plot-area" x={m.left} y={m.top} width={pw} height={ph} />
+      {x.minor.map((t) => (
+        <line key={`xm${t}`} className="plot-grid minor" x1={sx(t)} x2={sx(t)} y1={m.top} y2={m.top + ph} />
+      ))}
+      {y.minor.map((t) => (
+        <line key={`ym${t}`} className="plot-grid minor" x1={m.left} x2={m.left + pw} y1={sy(t)} y2={sy(t)} />
+      ))}
       {x.ticks.map((t) => (
         <g key={`x${t}`}>
           <line className="plot-grid" x1={sx(t)} x2={sx(t)} y1={m.top} y2={m.top + ph} />
@@ -137,8 +159,8 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
           </text>
         </g>
       ))}
-      {inside(0, y.min, y.max) && <line className="plot-zero" x1={m.left} x2={m.left + pw} y1={sy(0)} y2={sy(0)} />}
-      {inside(0, x.min, x.max) && <line className="plot-zero" x1={sx(0)} x2={sx(0)} y1={m.top} y2={m.top + ph} />}
+      {!y.log && inside(0, y.min, y.max) && <line className="plot-zero" x1={m.left} x2={m.left + pw} y1={sy(0)} y2={sy(0)} />}
+      {!x.log && inside(0, x.min, x.max) && <line className="plot-zero" x1={sx(0)} x2={sx(0)} y1={m.top} y2={m.top + ph} />}
       <g clipPath={`url(#${clip})`}>
         {paths.map((d, i) => (
           <path
@@ -288,6 +310,18 @@ export function PlotBox(props: { spec: PlotSpec; result: PlotResult | null; widt
         <Field label="to" value={spec.to} size={Math.max(3, spec.to.length + 1)} title="End of the range (can use names, e.g. L)" onChange={(v) => set({ to: v })} />
         <Field label="units" value={spec.xUnit} size={4} placeholder="auto" title="Unit of the bottom axis (empty = automatic)" onChange={(v) => set({ xUnit: v })} />
         <Field label="/" value={spec.yUnit} size={4} placeholder="auto" title="Unit of the side axis (empty = automatic)" onChange={(v) => set({ yUnit: v })} />
+        <label className="plot-field" title="Logarithmic axes, e.g. for a Bode plot or an S-N curve. A log axis shows only values above zero.">
+          <span>scale</span>
+          <select
+            value={spec.xLog ? (spec.yLog ? "loglog" : "logx") : spec.yLog ? "logy" : "linear"}
+            onChange={(e) => set({ xLog: e.target.value === "logx" || e.target.value === "loglog", yLog: e.target.value === "logy" || e.target.value === "loglog" })}
+          >
+            <option value="linear">linear</option>
+            <option value="logx">log {spec.var || "x"}</option>
+            <option value="logy">log value</option>
+            <option value="loglog">log–log</option>
+          </select>
+        </label>
       </div>
       <div className="plot-extras">
         {spec.refLines.map((r, i) => {

@@ -521,6 +521,7 @@ Severity: **E** error (region not evaluated), **W** warning (evaluated, flagged)
 | `I-COMPLEX-RESULT` | I | Real-looking input produced a complex result |
 | `E-INK-UNCONFIRMED` | E | Handwritten region below the recognition-confidence gate, or top-2 candidates disagree; waits for a one-tap confirmation before evaluating |
 | `E-PLOT-DIM-MISMATCH` | E | Traces on one plot axis have different dimensions (fix: secondary axis) |
+| `E-PLOT-LOG` | E | A log axis would have to show zero or less (a range starting at 0), or uses a unit with a shifted zero (°C) |
 | `W-PLOT-ALIASING` | W | Function oscillates faster than the plot's sampling resolution |
 | `I-PLOT-DOMAIN-GAP` | I | Part of the range is outside the function's real domain (drawn as a gap) |
 

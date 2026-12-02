@@ -182,11 +182,11 @@ fn json_num(out: &mut String, v: f64) {
 /// Computes a plot (BLUEPRINT §2.5) in the scope after `source` (the calculation lines above
 /// the plot). `traces` holds one expression per line. Empty units mean automatic.
 /// `ref_lines` has one `axis<TAB>value<TAB>label` per line (axis `x` or `y`); `markers` one
-/// `at<TAB>label` per line.
+/// `at<TAB>label` per line. `x_log` / `y_log` make an axis logarithmic.
 ///
 /// Returns `{"x": axis, "y": axis, "traces": [{"label", "segments": [[x, y, x, y, …]…]}],
 /// "refLines": [{"axis", "value", "label"}], "markers": [{"x", "ys": [y|null…], "label"}],
-/// "warnings": [text…]}` with `axis = {"unit", "min", "max", "ticks": […]}`, or
+/// "warnings": [text…]}` with `axis = {"unit", "min", "max", "ticks": […], "log", "minor": […]}`, or
 /// `{"error": {"code", "message"}}`.
 #[allow(clippy::too_many_arguments)]
 #[wasm_bindgen]
@@ -202,6 +202,8 @@ pub fn plot(
     y_unit: &str,
     ref_lines: &str,
     markers: &str,
+    x_log: bool,
+    y_log: bool,
 ) -> String {
     let field = |line: &str, i: usize| line.split('\t').nth(i).unwrap_or("").to_string();
     let spec = lemma_plot::Spec {
@@ -226,6 +228,8 @@ pub fn plot(
                 label: field(l, 1),
             })
             .collect(),
+        x_log,
+        y_log,
     };
     let mut out = String::new();
     match lemma_plot::plot(source, &settings(unit_system, mode), &spec) {
@@ -246,6 +250,17 @@ pub fn plot(
                 json_num(out, a.max);
                 out.push_str(",\"ticks\":[");
                 for (i, t) in a.ticks.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    json_num(out, *t);
+                }
+                out.push_str(if a.log {
+                    "],\"log\":true,\"minor\":["
+                } else {
+                    "],\"log\":false,\"minor\":["
+                });
+                for (i, t) in a.minor.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
@@ -431,12 +446,15 @@ mod plot_tests {
             "",
             "y\tL/4\tquarter",
             "L\tend",
+            false,
+            false,
         );
         assert!(
             json.starts_with(r#"{"x":{"unit":"m","min":0,"max":2,"#),
             "{json}"
         );
         assert!(json.contains(r#""y":{"unit":"m""#), "{json}");
+        assert!(json.contains(r#""log":false,"minor":[]"#), "{json}");
         assert!(json.contains(r#""label":"f(x)""#), "{json}");
         assert!(
             json.contains(r#""refLines":[{"axis":"y","value":0.5,"label":"quarter"}]"#),
@@ -447,11 +465,26 @@ mod plot_tests {
             "{json}"
         );
         let bad = plot(
-            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "",
+            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "", false, false,
         );
         assert!(
             bad.starts_with(r#"{"error":{"code":"E-PLOT-RANGE""#),
             "{bad}"
+        );
+        let log = plot(
+            "", "SI", "student", "x²", "x", "1", "100", "", "", "", "", true, true,
+        );
+        assert!(
+            log.starts_with(
+                r#"{"x":{"unit":"","min":1,"max":100,"ticks":[1,2,5,10,20,50,100],"log":true,"minor":[3,4,"#
+            ),
+            "{log}"
+        );
+        assert!(
+            log.contains(
+                r#""y":{"unit":"","min":1,"max":10000,"ticks":[1,10,100,1000,10000],"log":true"#
+            ),
+            "{log}"
         );
     }
 }

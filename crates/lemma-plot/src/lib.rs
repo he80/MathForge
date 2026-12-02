@@ -29,6 +29,10 @@ pub struct Spec {
     pub ref_lines: Vec<RefLineSpec>,
     /// Labelled points on the curves.
     pub markers: Vec<MarkerSpec>,
+    /// Logarithmic bottom axis (the range must stay above zero).
+    pub x_log: bool,
+    /// Logarithmic side axis (values at or below zero are left out, as gaps).
+    pub y_log: bool,
 }
 
 /// A reference line: `y = L/250` (horizontal) or `x = a` (vertical).
@@ -82,8 +86,12 @@ pub struct Axis {
     pub min: f64,
     /// Upper end.
     pub max: f64,
-    /// Tick positions (1-2-5 steps).
+    /// Tick positions (1-2-5 steps; decades on a log axis).
     pub ticks: Vec<f64>,
+    /// Logarithmic.
+    pub log: bool,
+    /// Unlabelled grid lines between the ticks (2 … 9 × 10ⁿ on a log axis; empty otherwise).
+    pub minor: Vec<f64>,
 }
 
 /// One curve, as polylines (a break between them is a jump or a gap).
@@ -228,14 +236,86 @@ fn ticks(min: f64, max: f64, step: f64) -> Vec<f64> {
         .collect()
 }
 
+/// `m × 10ᵏ` as the nearest float (`0.3`, not `0.30000000000000004`): powers of ten up to 10²²
+/// are exact, and one multiplication or division of exact values is correctly rounded.
+fn pow10(m: u32, k: i64) -> f64 {
+    let p = 10f64.powi(k.unsigned_abs().min(400) as i32);
+    if k >= 0 {
+        f64::from(m) * p
+    } else {
+        f64::from(m) / p
+    }
+}
+
+/// Ticks of a log axis from `min` to `max` (both above zero): decades, also 2 and 5 × 10ⁿ when
+/// the axis spans few decades, every n-th decade when it spans many. Less than a decade looks
+/// almost linear, so it gets 1-2-5 steps. Returns `(ticks, minor grid lines)`.
+fn log_ticks(min: f64, max: f64) -> (Vec<f64>, Vec<f64>) {
+    let (lo, hi) = (min.log10(), max.log10());
+    let span = hi - lo;
+    let inside = |v: f64| v >= min * (1.0 - 1e-9) && v <= max * (1.0 + 1e-9);
+    let decades = ((lo - 1e-9).floor() as i64)..=((hi + 1e-9).ceil() as i64);
+    if span < 1.0 - 1e-9 {
+        let major: Vec<f64> = ticks(min, max, nice_step(max - min, 4.0))
+            .into_iter()
+            .filter(|v| *v > 0.0)
+            .collect();
+        let minor = decades
+            .flat_map(|k| (1..=9).map(move |m| pow10(m, k)))
+            .filter(|v| inside(*v) && !major.contains(v))
+            .collect();
+        return (major, minor);
+    }
+    let every = ((span / 8.0).ceil() as i64).max(1);
+    let (mut major, mut minor) = (Vec::new(), Vec::new());
+    for k in decades {
+        for m in 1..=9 {
+            let v = pow10(m, k);
+            if !inside(v) {
+                continue;
+            }
+            if (m == 1 && k.rem_euclid(every) == 0) || (span <= 2.5 && (m == 2 || m == 5)) {
+                major.push(v);
+            } else if span <= 8.0 || m == 1 {
+                minor.push(v);
+            }
+        }
+    }
+    (major, minor)
+}
+
+/// How values map to plot coordinates: on a log axis they are sampled, refined and compared as
+/// log₁₀, so the curve is refined where it bends on screen; values at or below zero are gaps.
+#[derive(Clone, Copy)]
+struct Scale {
+    log: bool,
+}
+
+impl Scale {
+    fn to(self, v: f64) -> Option<f64> {
+        if !self.log {
+            Some(v)
+        } else if v > 0.0 {
+            Some(v.log10())
+        } else {
+            None
+        }
+    }
+
+    fn from(self, u: f64) -> f64 {
+        if self.log { 10f64.powf(u) } else { u }
+    }
+}
+
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     let i = ((sorted.len() - 1) as f64 * p).round() as usize;
     sorted[i.min(sorted.len() - 1)]
 }
 
 /// Value range shown on the vertical axis: all samples, unless a few huge ones (asymptotes of
-/// `tan x`, `1/x`) would squash the rest.
-fn value_range(values: &[f64]) -> (f64, f64) {
+/// `tan x`, `1/x`) would squash the rest. `zero_start`: start at zero when the data almost does
+/// (not for the exponents of a log axis).
+fn value_range(values: &[f64], zero_start: bool) -> (f64, f64) {
     let mut v: Vec<f64> = values.iter().copied().filter(|x| x.is_finite()).collect();
     if v.is_empty() {
         return (-1.0, 1.0);
@@ -249,10 +329,10 @@ fn value_range(values: &[f64]) -> (f64, f64) {
         (min, max)
     };
     // Start at zero when the data almost does (deflections, stresses).
-    if a > 0.0 && a < 0.35 * b {
+    if zero_start && a > 0.0 && a < 0.35 * b {
         a = 0.0;
     }
-    if b < 0.0 && b > 0.35 * a {
+    if zero_start && b < 0.0 && b > 0.35 * a {
         b = 0.0;
     }
     if b - a <= f64::EPSILON * a.abs().max(b.abs()).max(1.0) {
@@ -278,7 +358,7 @@ fn sample(
         })
         .collect();
     let uniform: Vec<f64> = pts.iter().filter_map(|p| p.1).collect();
-    let (lo, hi) = value_range(&uniform);
+    let (lo, hi) = value_range(&uniform, true);
     let tol = (hi - lo).abs().max(f64::MIN_POSITIVE) / 800.0;
     let mut unsettled = 0;
     for _ in 0..PASSES {
@@ -391,6 +471,13 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         return Err(err("E-PLOT-RANGE", "the range is empty"));
     }
     let (a, b) = (a.min(b), a.max(b));
+    if spec.x_log && a <= 0.0 {
+        return Err(err(
+            "E-PLOT-LOG",
+            "a log axis cannot show 0 or below; start the range at a small value above zero",
+        ));
+    }
+    let (xs, ys) = (Scale { log: spec.x_log }, Scale { log: spec.y_log });
     let x_like = Quantity {
         point: to.point,
         ..to.clone()
@@ -445,19 +532,21 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
     }
     let y_like = y_like.unwrap_or_else(|| Quantity::number(Number::Float(0.0)));
 
-    // Sample every trace in SI.
+    // Sample every trace in SI, in plot coordinates (log₁₀ on a log axis).
+    let (ta, tb) = (xs.to(a).unwrap_or(a), xs.to(b).unwrap_or(b));
     let mut warnings = Vec::new();
     let mut raw = Vec::new();
     let mut all_y = Vec::new();
     for (e, text) in exprs.iter().zip(&spec.traces) {
-        let mut f = |x: f64| {
+        let mut f = |t: f64| {
             binder
-                .eval(e, with_value(&x_like, x))
+                .eval(e, with_value(&x_like, xs.from(t)))
                 .ok()
                 .map(|q| q.value.to_f64())
                 .filter(|v| v.is_finite())
+                .and_then(|v| ys.to(v))
         };
-        let (pts, unsettled, uniform) = sample(a, b, &mut f);
+        let (pts, unsettled, uniform) = sample(ta, tb, &mut f);
         if unsettled > 60 {
             warnings.push(err(
                 "W-PLOT-ALIASING",
@@ -470,8 +559,17 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         all_y.extend(uniform);
         raw.push((text.trim().to_string(), pts));
     }
-    let (mut lo, mut hi) = value_range(&all_y);
+    let (mut lo, mut hi) = value_range(&all_y, !spec.y_log);
     let span = hi - lo;
+    let off_log = |what: &str, text: &str| {
+        err(
+            "W-PLOT-REF",
+            format!(
+                "{what} `{}` is not above zero, so a log axis cannot show it",
+                text.trim()
+            ),
+        )
+    };
 
     // Reference lines and markers: evaluated in the same scope, units checked against the axis.
     // A problem with one of them is a warning; the curves are still drawn.
@@ -484,9 +582,14 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         match s.parse(&r.value).and_then(|e| s.scope.eval(&e)) {
             Ok(q) if fits(&q, like) => {
                 let v = q.value.to_f64();
-                if r.axis != 'x' && v.is_finite() {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
+                let scale = if r.axis == 'x' { xs } else { ys };
+                let Some(u) = scale.to(v) else {
+                    warnings.push(off_log("line", &r.value));
+                    continue;
+                };
+                if r.axis != 'x' && u.is_finite() {
+                    lo = lo.min(u);
+                    hi = hi.max(u);
                 }
                 refs.push((r.axis, v, r.label.clone()));
             }
@@ -511,7 +614,11 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         match s.parse(&m.at).and_then(|e| s.scope.eval(&e)) {
             Ok(q) if fits(&q, &x_like) => {
                 let x = q.value.to_f64();
-                let ys: Vec<Option<f64>> = exprs
+                if xs.to(x).is_none() {
+                    warnings.push(off_log("marker", &m.at));
+                    continue;
+                }
+                let values: Vec<Option<f64>> = exprs
                     .iter()
                     .map(|e| {
                         binder
@@ -522,12 +629,12 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                     })
                     .collect();
                 if (a..=b).contains(&x) {
-                    for y in ys.iter().flatten() {
-                        lo = lo.min(*y);
-                        hi = hi.max(*y);
+                    for u in values.iter().flatten().filter_map(|y| ys.to(*y)) {
+                        lo = lo.min(u);
+                        hi = hi.max(u);
                     }
                 }
-                marks.push((x, ys, m.label.clone()));
+                marks.push((x, values, m.label.clone()));
             }
             Ok(q) => warnings.push(err(
                 "W-PLOT-REF",
@@ -551,23 +658,49 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         spec.x_unit.as_deref(),
         settings,
     )?;
-    let y_probe = with_value(&y_like, lo.abs().max(hi.abs()));
-    let y_unit = display_unit(&y_probe, spec.y_unit.as_deref(), settings)?;
+    let y_big = if spec.y_log {
+        ys.from(hi)
+    } else {
+        lo.abs().max(hi.abs())
+    };
+    let y_unit = display_unit(
+        &with_value(&y_like, y_big),
+        spec.y_unit.as_deref(),
+        settings,
+    )?;
+    for (log, unit) in [(spec.x_log, &x_unit), (spec.y_log, &y_unit)] {
+        if log && unit.shift != 0.0 {
+            return Err(err(
+                "E-PLOT-LOG",
+                format!(
+                    "`{}` does not start at zero, so it cannot be on a log axis; use an absolute unit (K, not °C)",
+                    unit.label
+                ),
+            ));
+        }
+    }
 
     let mut traces = Vec::new();
     for ((label, pts), e) in raw.into_iter().zip(&exprs) {
-        let mut f = |x: f64| {
+        let mut f = |t: f64| {
             binder
-                .eval(e, with_value(&x_like, x))
+                .eval(e, with_value(&x_like, xs.from(t)))
                 .ok()
                 .map(|q| q.value.to_f64())
                 .filter(|v| v.is_finite())
+                .and_then(|v| ys.to(v))
         };
         let lines = polylines(&pts, span, &mut f);
         if lines.is_empty() {
             warnings.push(err(
                 "W-PLOT-EMPTY",
-                format!("`{label}` has no values in this range"),
+                if spec.y_log {
+                    format!(
+                        "`{label}` has no values above zero in this range, and a log axis shows only those"
+                    )
+                } else {
+                    format!("`{label}` has no values in this range")
+                },
             ));
         }
         traces.push(Trace {
@@ -576,7 +709,7 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                 .into_iter()
                 .map(|l| {
                     l.into_iter()
-                        .map(|(x, y)| [x_unit.show(x), y_unit.show(y)])
+                        .map(|(t, u)| [x_unit.show(xs.from(t)), y_unit.show(ys.from(u))])
                         .collect()
                 })
                 .collect(),
@@ -608,26 +741,46 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         })
         .filter(|m| inside_x(m.x))
         .collect();
-    let x_step = nice_step(xb - xa, 6.0);
-    let (ya, yb) = (y_unit.show(lo), y_unit.show(hi));
+    let (x_ticks, x_minor) = if spec.x_log {
+        log_ticks(xa, xb)
+    } else {
+        (ticks(xa, xb, nice_step(xb - xa, 6.0)), Vec::new())
+    };
+    let (ya, yb) = (y_unit.show(ys.from(lo)), y_unit.show(ys.from(hi)));
     let (ya, yb) = (ya.min(yb), ya.max(yb));
-    let y_step = nice_step(yb - ya, 5.0);
-    let (ya, yb) = (
-        (ya / y_step + 1e-9).floor() * y_step,
-        (yb / y_step - 1e-9).ceil() * y_step,
-    );
+    let (ya, yb, y_ticks, y_minor) = if spec.y_log {
+        // Whole decades, at least one.
+        let (ka, mut kb) = ((ya.log10() + 1e-9).floor(), (yb.log10() - 1e-9).ceil());
+        if kb <= ka {
+            kb = ka + 1.0;
+        }
+        let (ya, yb) = (pow10(1, ka as i64), pow10(1, kb as i64));
+        let (t, m) = log_ticks(ya, yb);
+        (ya, yb, t, m)
+    } else {
+        let y_step = nice_step(yb - ya, 5.0);
+        let (ya, yb) = (
+            (ya / y_step + 1e-9).floor() * y_step,
+            (yb / y_step - 1e-9).ceil() * y_step,
+        );
+        (ya, yb, ticks(ya, yb, y_step), Vec::new())
+    };
     Ok(Plot {
         x: Axis {
             unit: x_unit.label,
             min: xa,
             max: xb,
-            ticks: ticks(xa, xb, x_step),
+            ticks: x_ticks,
+            log: spec.x_log,
+            minor: x_minor,
         },
         y: Axis {
             unit: y_unit.label,
             min: ya,
             max: yb,
-            ticks: ticks(ya, yb, y_step),
+            ticks: y_ticks,
+            log: spec.y_log,
+            minor: y_minor,
         },
         traces,
         ref_lines,
@@ -740,6 +893,16 @@ mod tests {
             y_unit: None,
             ref_lines: vec![],
             markers: vec![],
+            x_log: false,
+            y_log: false,
+        }
+    }
+
+    fn log_log(traces: &[&str], var: &str, from: &str, to: &str) -> Spec {
+        Spec {
+            x_log: true,
+            y_log: true,
+            ..spec(traces, var, from, to)
         }
     }
 
@@ -874,6 +1037,125 @@ mod tests {
         let m = &p.markers[0];
         assert!((m.x - 2.5).abs() < 1e-12);
         assert!((m.ys[0].unwrap() - 31.2625).abs() < 1e-3, "{:?}", m.ys);
+    }
+
+    #[test]
+    fn log_log_axes() {
+        // 1/x is a straight line on log–log paper: no refinement needed.
+        let p = plot("", &settings(), &log_log(&["1/x"], "x", "0.01", "100")).unwrap();
+        assert!(p.x.log && p.y.log);
+        assert_eq!(p.x.ticks, [0.01, 0.1, 1.0, 10.0, 100.0]);
+        assert_eq!((p.y.min, p.y.max), (0.01, 100.0));
+        assert_eq!(p.y.ticks, [0.01, 0.1, 1.0, 10.0, 100.0]);
+        assert!(p.x.minor.contains(&0.2) && p.x.minor.contains(&90.0));
+        let seg = &p.traces[0].segments;
+        assert_eq!(seg.len(), 1);
+        assert_eq!(seg[0].len(), START + 1, "straight in log space");
+        // Samples are spread evenly in log space: half of them below x = 1.
+        let below = seg[0].iter().filter(|[x, _]| *x < 1.0).count();
+        assert_eq!(below, START / 2);
+    }
+
+    #[test]
+    fn bode_magnitude_in_units() {
+        let sheet = "R = 1 kΩ
+C = 100 nF
+f_c = 1/(2π·R·C)
+H(f) = 1/sqrt(1 + (f/f_c)²)";
+        let p = plot(
+            sheet,
+            &settings(),
+            &log_log(&["H(f)"], "f", "10 Hz", "100 kHz"),
+        )
+        .unwrap();
+        assert_eq!(p.x.unit, "kHz");
+        assert_eq!(p.x.ticks, [0.01, 0.1, 1.0, 10.0, 100.0]);
+        // Flat at 1, then −20 dB/decade: 100 kHz is ≈ 63 × f_c.
+        assert_eq!(p.y.max, 1.0);
+        assert!(p.y.min <= 0.0158 && p.y.min >= 0.001, "{}", p.y.min);
+        let [x, y] = *p.traces[0].segments[0].last().unwrap();
+        assert!((x - 100.0).abs() < 1e-9);
+        assert!((y - 0.015_913).abs() < 1e-5, "{y}");
+    }
+
+    #[test]
+    fn log_axes_leave_out_zero_and_below() {
+        // x² − 1 is negative between −1 and 1: a gap on a log side axis.
+        let p = plot(
+            "",
+            &settings(),
+            &Spec {
+                y_log: true,
+                ..spec(&["x² − 1"], "x", "-3", "3")
+            },
+        )
+        .unwrap();
+        assert_eq!(p.traces[0].segments.len(), 2);
+        assert!(p.traces[0].segments.iter().flatten().all(|[_, y]| *y > 0.0));
+        assert_eq!(p.y.max, 10.0);
+        // A log bottom axis cannot start at 0.
+        let e = plot(BEAM, &settings(), &log_log(&["w(x)"], "x", "0", "L")).unwrap_err();
+        assert_eq!(e.code, "E-PLOT-LOG");
+        // Nothing above zero.
+        let p = plot(
+            "",
+            &settings(),
+            &Spec {
+                y_log: true,
+                ..spec(&["-x"], "x", "1", "2")
+            },
+        )
+        .unwrap();
+        assert_eq!(p.warnings[0].code, "W-PLOT-EMPTY");
+        // A limit line at 0 cannot be shown; one at 1 mm can.
+        let p = plot(
+            BEAM,
+            &settings(),
+            &Spec {
+                ref_lines: vec![
+                    RefLineSpec {
+                        axis: 'y',
+                        value: "0".into(),
+                        label: String::new(),
+                    },
+                    RefLineSpec {
+                        axis: 'y',
+                        value: "1 mm".into(),
+                        label: String::new(),
+                    },
+                ],
+                ..log_log(&["w(x)"], "x", "L/100", "L")
+            },
+        )
+        .unwrap();
+        assert_eq!(p.ref_lines.len(), 1);
+        assert_eq!(p.warnings.len(), 1);
+        assert!(p.warnings[0].message.contains("above zero"));
+        // °C has a shifted zero.
+        let e = plot(
+            "T(t) = 20 °C + t·1 K/s",
+            &settings(),
+            &Spec {
+                y_log: true,
+                y_unit: Some("°C".into()),
+                ..spec(&["T(t)"], "t", "1 s", "10 s")
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "E-PLOT-LOG", "{e:?}");
+    }
+
+    #[test]
+    fn log_tick_choice() {
+        assert_eq!(log_ticks(1.0, 50.0).0, [1.0, 2.0, 5.0, 10.0, 20.0, 50.0]);
+        assert_eq!(log_ticks(1.0, 1000.0).0, [1.0, 10.0, 100.0, 1000.0]);
+        let (major, minor) = log_ticks(1.0, 1e12);
+        assert_eq!(major, [1.0, 1e2, 1e4, 1e6, 1e8, 1e10, 1e12]);
+        assert!(minor.contains(&10.0) && !minor.contains(&20.0));
+        // Less than a decade: 1-2-5 steps.
+        let (major, minor) = log_ticks(2.0, 7.0);
+        assert_eq!(major, [2.0, 4.0, 6.0]);
+        assert_eq!(minor, [3.0, 5.0, 7.0]);
     }
 
     #[test]

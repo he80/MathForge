@@ -294,6 +294,14 @@ pub fn plot_spec(r: &Region) -> lemma_plot::Spec {
         to,
         x_unit: str_at(axis("x").and_then(|x| x.get("unit"))),
         y_unit: str_at(axis("y").and_then(|y| y.get("unit"))),
+        x_log: axis("x")
+            .and_then(|x| x.get("scale"))
+            .and_then(|v| v.as_str())
+            == Some("log"),
+        y_log: axis("y")
+            .and_then(|y| y.get("scale"))
+            .and_then(|v| v.as_str())
+            == Some("log"),
         ref_lines: r
             .extra
             .get("refLines")

@@ -219,8 +219,8 @@ export function freshCarry(): Carry {
 /** A plot box as a SPEC-001 `plot` region (BLUEPRINT §2.5); `orig` is the region as read. */
 function plotRegion(text: string, orig: Json | undefined): Json {
   const s = parseSpec(text);
-  const axis = (old: unknown, unit: string, range: unknown): Json => {
-    const a: Json = { ...((old as Json | undefined) ?? {}), range };
+  const axis = (old: unknown, unit: string, range: unknown, log: boolean): Json => {
+    const a: Json = { ...((old as Json | undefined) ?? {}), range, scale: log ? "log" : "linear" };
     if (unit.trim()) a.unit = [unit.trim()];
     else delete a.unit;
     return a;
@@ -234,8 +234,8 @@ function plotRegion(text: string, orig: Json | undefined): Json {
       .filter((m) => m.at.trim())
       .map((m) => ({ at: [m.at.trim()], ...(m.label.trim() ? { label: m.label.trim() } : {}) })),
     traces: s.traces.filter((t) => t.trim()).map((t) => ({ y: [t.trim()], x: s.var })),
-    x: axis(orig?.x, s.xUnit, [`${s.from} ‥ ${s.to}`]),
-    y: axis(orig?.y, s.yUnit, (orig?.y as Json | undefined)?.range ?? "auto"),
+    x: axis(orig?.x, s.xUnit, [`${s.from} ‥ ${s.to}`], s.xLog),
+    y: axis(orig?.y, s.yUnit, (orig?.y as Json | undefined)?.range ?? "auto", s.yLog),
   };
 }
 
@@ -263,6 +263,8 @@ function plotSpecOf(r: Json): string {
       at: Array.isArray(m.at) && typeof m.at[0] === "string" ? m.at[0] : "",
       label: typeof m.label === "string" ? m.label : "",
     })),
+    xLog: x.scale === "log",
+    yLog: y.scale === "log",
   });
 }
 

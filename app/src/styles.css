@@ -1269,6 +1269,15 @@ kbd {
   gap: 5px;
 }
 
+.plot-field select {
+  font: 13px var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 4px;
+}
+
 .plot-field input {
   font: 14px var(--mono);
   color: var(--ink);
@@ -1300,6 +1309,10 @@ kbd {
 .plot-grid {
   stroke: var(--grid-major);
   stroke-width: 1;
+}
+
+.plot-grid.minor {
+  stroke-opacity: 0.45;
 }
 
 .plot-zero {

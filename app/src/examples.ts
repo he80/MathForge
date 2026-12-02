@@ -118,6 +118,60 @@ w(x) = P·x²·(3L − x) / (6·E·I)`,
           yUnit: "",
           refLines: [{ axis: "y", value: "L/250", label: "limit L/250" }],
           markers: [{ at: "L", label: "δ" }],
+          xLog: false,
+          yLog: false,
+        }),
+      },
+    ],
+  },
+  {
+    name: "RC filter (log axes)",
+    boxes: [
+      {
+        kind: "text",
+        x: 40,
+        y: 30,
+        w: 840,
+        text: `## Low-pass filter: a Bode plot
+The gain is flat up to the corner frequency, then falls 10× per decade of frequency: a straight line on log–log axes. Change **C** and the corner moves.`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 150,
+        w: 400,
+        text: `R = 1 kΩ
+C = 100 nF
+f_c = 1/(2π·R·C) == Hz`,
+      },
+      {
+        kind: "math",
+        x: 480,
+        y: 150,
+        w: 400,
+        text: `# Gain at frequency f
+H(f) = 1/sqrt(1 + (f/f_c)²)
+H(f_c) ==`,
+      },
+      {
+        kind: "plot",
+        x: 40,
+        y: 300,
+        w: 840,
+        text: JSON.stringify({
+          traces: ["H(f)"],
+          var: "f",
+          from: "10 Hz",
+          to: "100 kHz",
+          xUnit: "",
+          yUnit: "",
+          refLines: [
+            { axis: "y", value: "1/sqrt(2)", label: "−3 dB" },
+            { axis: "x", value: "f_c", label: "f_c" },
+          ],
+          markers: [],
+          xLog: true,
+          yLog: true,
         }),
       },
     ],

@@ -71,6 +71,9 @@ export interface PlotSpec {
   refLines: { axis: "x" | "y"; value: string; label: string }[];
   /** Labelled points on the curves, e.g. at `x = L`. */
   markers: { at: string; label: string }[];
+  /** Logarithmic axes (Bode plots, S-N curves). */
+  xLog: boolean;
+  yLog: boolean;
 }
 
 export interface PlotAxis {
@@ -78,6 +81,10 @@ export interface PlotAxis {
   min: number;
   max: number;
   ticks: number[];
+  /** Logarithmic: positions go by log₁₀, and every value is above zero. */
+  log: boolean;
+  /** Unlabelled grid lines (2 … 9 × 10ⁿ on a log axis). */
+  minor: number[];
 }
 
 export interface PlotData {
@@ -100,7 +107,7 @@ export function computePlot(source: string, units: UnitSystem, mode: Mode, spec:
   const refs = spec.refLines.map((r) => `${r.axis}\t${clean(r.value)}\t${clean(r.label)}`).join("\n");
   const marks = spec.markers.map((m) => `${clean(m.at)}\t${clean(m.label)}`).join("\n");
   return JSON.parse(
-    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, refs, marks),
+    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, refs, marks, spec.xLog, spec.yLog),
   ) as PlotResult;
 }
 

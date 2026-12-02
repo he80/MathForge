@@ -141,8 +141,14 @@ fn rejects_files_that_are_not_lemma() {
 }
 
 fn export(nb: &Notebook, to: &str) -> String {
+    // Tests run in parallel: every export gets its own file.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir();
-    let input = dir.join(format!("lemma-export-{}-{to}.lemma", std::process::id()));
+    let input = dir.join(format!(
+        "lemma-export-{}-{n}-{to}.lemma",
+        std::process::id()
+    ));
     std::fs::write(&input, lemma_format::write(nb).unwrap()).unwrap();
     let (code, out) = lemma(&["export", &input.to_string_lossy(), "--to", to, "-o", "-"]);
     let _ = std::fs::remove_file(input);
@@ -270,4 +276,45 @@ fn exports_plots() {
         md.contains("- δ_max at x = 2.5 m: w(x) = 31.26 mm\n"),
         "{md}"
     );
+}
+
+#[test]
+fn exports_log_axes() {
+    let rc = "R = 1 kΩ\nC = 100 nF\nf_c = 1/(2π·R·C)\nH(f) = 1/sqrt(1 + (f/f_c)²)";
+    let nb = notebook(
+        "Filter",
+        vec![sheet("S", 1000, 0, rc), {
+            let mut p = plot_region("G", 5000, "H(f)", "10 Hz ‥ 100 kHz");
+            p.extra
+                .insert("traces".into(), json!([{ "y": ["H(f)"], "x": "f" }]));
+            p.extra.insert(
+                "x".into(),
+                json!({ "range": ["10 Hz ‥ 100 kHz"], "scale": "log" }),
+            );
+            p.extra
+                .insert("y".into(), json!({ "range": "auto", "scale": "log" }));
+            p
+        }],
+    );
+
+    let tex = export(&nb, "tex");
+    for expected in [
+        "xmode=log, log basis x=10, xticklabels={{0.01},{0.1},{1},{10},{100}},",
+        "ymode=log, log basis y=10,",
+        "minor xtick={0.02,",
+        "grid=both",
+        r"xlabel={$f$ (kHz)}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected}:\n{tex}");
+    }
+
+    let html = export(&nb, "html");
+    assert!(html.contains(">f (kHz)</text>"), "{html}");
+    assert!(html.contains("stroke=\"#f0f2f5\""), "minor grid: {html}");
+
+    // Values at the decades.
+    let md = export(&nb, "md");
+    assert!(md.contains("| f (kHz) | H(f) |"), "{md}");
+    assert!(md.contains("| 0.01 | 1 |"), "{md}");
+    assert!(md.contains("| 100 | 0.01591 |"), "{md}");
 }
