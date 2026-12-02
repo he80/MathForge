@@ -1,5 +1,5 @@
 // Loads the Rust engine (WebAssembly) and exposes typed calls.
-import init, { engine_version, evaluate_sheet } from "./engine/pkg/lemma_wasm.js";
+import init, { engine_version, evaluate_sheet, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
 // In the single-file build this becomes a base64 data URL (vite.config.ts assetsInlineLimit).
 import wasmUrl from "./engine/pkg/lemma_wasm_bg.wasm?url";
 
@@ -53,4 +53,46 @@ export function evaluateSheet(text: string, units: UnitSystem, mode: Mode): Line
 
 export function engineVersion(): string {
   return engine_version();
+}
+
+/** What a plot box draws (stored in the box; saved as a SPEC-001 `plot` region). */
+export interface PlotSpec {
+  /** Curves, e.g. `w(x)`. */
+  traces: string[];
+  /** Horizontal variable. */
+  var: string;
+  /** Range ends (expressions such as `0` and `L`). */
+  from: string;
+  to: string;
+  /** Display units; empty = automatic. */
+  xUnit: string;
+  yUnit: string;
+}
+
+export interface PlotAxis {
+  unit: string;
+  min: number;
+  max: number;
+  ticks: number[];
+}
+
+export interface PlotData {
+  x: PlotAxis;
+  y: PlotAxis;
+  /** Segments are flat `[x, y, x, y, …]` lists in display units. */
+  traces: { label: string; segments: number[][] }[];
+  warnings: string[];
+}
+
+export type PlotResult = PlotData | { error: { code: string; message: string } };
+
+/** Plots `spec` in the scope after `source` (the calculation lines above the plot). */
+export function computePlot(source: string, units: UnitSystem, mode: Mode, spec: PlotSpec): PlotResult {
+  const traces = spec.traces.map((t) => t.trim()).filter(Boolean).join("\n");
+  return JSON.parse(plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit)) as PlotResult;
+}
+
+/** Default range for plotting the one-parameter function `name`, or null. */
+export function plotRange(source: string, units: UnitSystem, mode: Mode, name: string): { var: string; from: string; to: string } | null {
+  return JSON.parse(plot_range(source, units, mode, name)) as { var: string; from: string; to: string } | null;
 }

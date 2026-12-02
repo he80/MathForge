@@ -329,6 +329,9 @@ version = "0.0.0"
 [[package]]
 name = "lemma-plot"
 version = "0.0.0"
+dependencies = [
+ "lemma-core",
+]
 
 [[package]]
 name = "lemma-steps"
@@ -362,6 +365,7 @@ name = "lemma-wasm"
 version = "0.0.0"
 dependencies = [
  "lemma-core",
+ "lemma-plot",
  "wasm-bindgen",
 ]
 

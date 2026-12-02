@@ -2,7 +2,7 @@
 // Calculation boxes are read top to bottom, then left to right, so a box can use names
 // defined in boxes above it or to its left.
 
-export type BoxKind = "math" | "text";
+export type BoxKind = "math" | "text" | "plot";
 
 export interface BoxSeed {
   kind: BoxKind;
@@ -94,7 +94,22 @@ M = P·L == kN·m
         x: 460,
         y: 330,
         w: 420,
-        text: `> Change **L** in the Inputs box and watch δ and M update.`,
+        text: `> Change **L** in the Inputs box and watch δ, M and the curve update.`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 440,
+        w: 840,
+        text: `# Deflection along the beam
+w(x) = P·x²·(3L − x) / (6·E·I)`,
+      },
+      {
+        kind: "plot",
+        x: 40,
+        y: 580,
+        w: 840,
+        text: JSON.stringify({ traces: ["w(x)"], var: "x", from: "0", to: "L", xUnit: "", yUnit: "" }),
       },
     ],
   },

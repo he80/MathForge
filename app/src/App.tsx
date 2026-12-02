@@ -4,11 +4,14 @@
 // This is a preview of the calculation engine, not the notebook app (BLUEPRINT §3, M1–M3).
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
+  computePlot,
   engineVersion,
   evaluateSheet,
   loadEngine,
+  plotRange,
   type LineResult,
   type Mode,
+  type PlotResult,
   type UnitSystem,
 } from "./engine";
 import { EXAMPLES, type BoxKind, type BoxSeed } from "./examples";
@@ -28,6 +31,7 @@ import { CARET, MathEditor, lineWidth } from "./MathEditor";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
 import { PrintView } from "./PrintView";
+import { DEFAULT_SPEC, PLOT_HEIGHT, PlotBox, parseSpec, specText } from "./PlotBox";
 
 const STORAGE_KEY = "lemma.playground.v3";
 // Boxes whose tops are this close count as one row (SPEC-001 §3, same as the CLI).
@@ -95,6 +99,7 @@ function readingRows(boxes: Box[]): Box[][] {
 const readingOrder = (boxes: Box[]): Box[] => readingRows(boxes).flat();
 
 function estimateHeight(b: Box): number {
+  if (b.kind === "plot") return PLOT_HEIGHT + 80;
   const n = b.text.split("\n").length;
   return b.kind === "math" ? n * 34 + 52 : n * 24 + 60;
 }
@@ -422,6 +427,23 @@ export function App() {
     };
   });
 
+  // Plots see the calculation lines above them in reading order (SPEC-001 §3).
+  const plots = useMemo(() => {
+    const out = new Map<string, PlotResult>();
+    if (!ready) return out;
+    const all = readingOrder(boxes);
+    all.forEach((b, i) => {
+      if (b.kind !== "plot") return;
+      const source = all
+        .slice(0, i)
+        .filter((o) => o.kind === "math")
+        .map((o) => o.text)
+        .join("\n");
+      out.set(b.id, computePlot(source, units, mode, parseSpec(b.text)));
+    });
+    return out;
+  }, [ready, boxes, units, mode]);
+
   // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
   const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
   const resultsByBox = useMemo(() => {
@@ -447,14 +469,41 @@ export function App() {
       kind,
       x: at ? snap(at.x) : 40,
       y: at ? snap(at.y) : snap(bottom + 30),
-      w: kind === "math" ? 480 : 320,
-      text: "",
+      w: kind === "math" ? 480 : kind === "plot" ? 560 : 320,
+      text: kind === "plot" ? specText(DEFAULT_SPEC) : "",
     };
     setBoxes((bs) => [...bs, box]);
     setActiveId(box.id);
     if (kind === "text") setEditingText(box.id);
-    else requestAnimationFrame(() => editors.current.get(box.id)?.focus());
+    else if (kind === "math") requestAnimationFrame(() => editors.current.get(box.id)?.focus());
     return box;
+  };
+
+  /** 📈 on a function line: a plot of it right under its box; boxes below move down to make room. */
+  const plotFunction = (boxId: string, name: string, param: string) => {
+    const box = boxes.find((b) => b.id === boxId);
+    if (!box) return;
+    const before = readingOrder(boxes);
+    const source = before
+      .slice(0, before.indexOf(box) + 1)
+      .filter((o) => o.kind === "math")
+      .map((o) => o.text)
+      .join("\n");
+    const range = (ready && plotRange(source, units, mode, name)) || { var: param, from: "-10", to: "10" };
+    const frame = document.querySelector<HTMLElement>(`[data-box="${boxId}"]`);
+    const y = snap(box.y + (frame?.offsetHeight ?? estimateHeight(box)) + 20);
+    const plot: Box = {
+      id: newId(),
+      kind: "plot",
+      x: box.x,
+      y,
+      w: Math.max(box.w, 560),
+      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "" }),
+    };
+    const room = PLOT_HEIGHT + 110;
+    const overlaps = (b: Box) => b.x < plot.x + plot.w && plot.x < b.x + b.w;
+    setBoxes((bs) => [...bs.map((b) => (b.y >= y - 10 && overlaps(b) ? { ...b, y: b.y + room } : b)), plot]);
+    setActiveId(plot.id);
   };
 
   const removeBox = (id: string) => {
@@ -563,6 +612,7 @@ export function App() {
           <div className="add">
             <button onClick={() => addBox("math")} title="Add a calculation box">+ Calculation</button>
             <button onClick={() => addBox("text")} title="Add a text box (Markdown)">+ Text</button>
+            <button onClick={() => addBox("plot")} title="Add a plot (graph of a function)">+ Plot</button>
           </div>
           <label>
             Units
@@ -667,7 +717,7 @@ export function App() {
               const chars = isMath
                 ? Math.max(...b.text.split("\n").map((l, i) => lineWidth(l, results[i])), 20)
                 : 0;
-              const label = isMath ? `Calculation ${order.findIndex((o) => o.id === b.id) + 1}` : "Text";
+              const label = isMath ? `Calculation ${order.findIndex((o) => o.id === b.id) + 1}` : b.kind === "plot" ? "Plot" : "Text";
               return (
                 <Frame
                   key={b.id}
@@ -686,11 +736,19 @@ export function App() {
                       text={b.text}
                       results={results}
                       onChange={(text) => update(b.id, { text })}
+                      onPlot={(name, param) => plotFunction(b.id, name, param)}
                       onFocus={() => setActiveId(b.id)}
                       register={(el) => {
                         if (el) editors.current.set(b.id, el);
                         else editors.current.delete(b.id);
                       }}
+                    />
+                  ) : b.kind === "plot" ? (
+                    <PlotBox
+                      spec={parseSpec(b.text)}
+                      result={plots.get(b.id) ?? null}
+                      width={b.w - 2}
+                      onChange={(spec) => update(b.id, { text: specText(spec) })}
                     />
                   ) : (
                     <TextBox
@@ -715,6 +773,7 @@ export function App() {
               <li>Drag a box by its top bar; drag its right edge to resize; <b>×</b> deletes (with Undo).</li>
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
+              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values.</li>
             </ul>
             <h2>Writing calculations</h2>
             <table>
@@ -766,6 +825,7 @@ export function App() {
         title={title}
         rows={readingRows(boxes)}
         results={resultsByBox}
+        plots={plots}
         units={units === "SI-mm" ? "SI (mm, MPa)" : units === "US" ? "US customary" : "SI"}
         mode={mode}
         version={ready ? engineVersion() : ""}

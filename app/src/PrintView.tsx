@@ -1,14 +1,16 @@
 // Print layout (File ▾ Print / Save as PDF, or Ctrl+P): the page as a clean document in reading
 // order. Boxes that sit side by side on the canvas stay side by side; there is no toolbar, grid,
 // or editing chrome. Hidden on screen; shown only by the print stylesheet.
-import type { LineResult } from "./engine";
+import type { LineResult, PlotResult } from "./engine";
+import type { BoxKind } from "./examples";
+import { PlotChart, parseSpec } from "./PlotBox";
 import { Markdown } from "./markdown";
 import { MathView } from "./MathView";
 import { redundant } from "./MathEditor";
 
 export interface PrintBox {
   id: string;
-  kind: "math" | "text";
+  kind: BoxKind;
   x: number;
   w: number;
   text: string;
@@ -52,15 +54,22 @@ function MathBox({ text, results }: { text: string; results: LineResult[] }) {
   );
 }
 
+function PrintPlot({ spec, result, width }: { spec: string; result: PlotResult | undefined; width: number }) {
+  if (!result) return null;
+  if ("error" in result) return <div className="p-error">{result.error.message}</div>;
+  return <PlotChart data={result} spec={parseSpec(spec)} width={width} interactive={false} />;
+}
+
 export function PrintView(props: {
   title: string;
   rows: PrintBox[][];
   results: Map<string, LineResult[]>;
+  plots: Map<string, PlotResult>;
   units: string;
   mode: string;
   version: string;
 }) {
-  const { title, rows, results, units, mode, version } = props;
+  const { title, rows, results, plots, units, mode, version } = props;
   const all = rows.flat();
   const left = Math.min(...all.map((b) => b.x));
   const span = Math.max(600, ...all.map((b) => b.x + b.w)) - left;
@@ -79,6 +88,8 @@ export function PrintView(props: {
             <div className={`p-box ${b.kind}`} key={b.id} style={{ flexBasis: row.length === 1 ? "100%" : `${Math.min(100, (b.w / span) * 100)}%` }}>
               {b.kind === "math" ? (
                 <MathBox text={b.text} results={results.get(b.id) ?? []} />
+              ) : b.kind === "plot" ? (
+                <PrintPlot spec={b.text} result={plots.get(b.id)} width={b.w} />
               ) : (
                 b.text.trim() && <Markdown source={b.text} />
               )}

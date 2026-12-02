@@ -258,9 +258,69 @@ fn scan_quantities(
     (out, spans)
 }
 
+/// A sheet turned into regions, before evaluation.
+struct Prepared {
+    lines: Vec<SheetLine>,
+    regions: Vec<String>,
+    units: Vec<Option<String>>,
+    region_line: Vec<usize>,
+    defined: HashSet<String>,
+}
+
 /// Evaluates a calc sheet. Returns one entry per input line (blank lines included), so a UI
 /// can align results with the text.
 pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
+    let Prepared {
+        mut lines,
+        regions,
+        units,
+        region_line,
+        ..
+    } = prepare(text, settings);
+    for (k, r) in evaluate_regions_with_units(&regions, &units, settings)
+        .into_iter()
+        .enumerate()
+    {
+        lines[region_line[k]].result = r;
+    }
+    lines
+}
+
+/// The scope after a whole sheet, with the sheet's conveniences (`2 m`, `F = …`) for parsing
+/// further expressions in it (plots).
+pub struct SheetScope {
+    /// Definitions after the sheet.
+    pub scope: crate::eval::Scope,
+    defined: HashSet<String>,
+    settings: Settings,
+}
+
+/// See [`SheetScope`].
+pub fn sheet_scope(text: &str, settings: &Settings) -> SheetScope {
+    let p = prepare(text, settings);
+    SheetScope {
+        scope: crate::eval::scope_after(&p.regions, settings),
+        defined: p.defined,
+        settings: settings.clone(),
+    }
+}
+
+impl SheetScope {
+    /// Parses an expression the way a sheet line is read (units after numbers, `pi`, …).
+    pub fn parse(&self, text: &str) -> Result<Expr, lemma_units::Diag> {
+        let body = bracket_quantities(text.trim(), &self.defined, &self.settings);
+        match parse_region(&body) {
+            Ok(Region::Evaluate(e) | Region::Display(e)) => Ok(e),
+            Ok(_) => Err(lemma_units::Diag::new(
+                "E-PLOT-EXPR",
+                format!("`{}` is a definition; expected an expression", text.trim()),
+            )),
+            Err(e) => Err(lemma_units::Diag::new(e.code, e.message)),
+        }
+    }
+}
+
+fn prepare(text: &str, settings: &Settings) -> Prepared {
     let mut defined: HashSet<String> = HashSet::new();
     let mut lines: Vec<SheetLine> = Vec::new();
     let mut regions: Vec<String> = Vec::new();
@@ -331,13 +391,13 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
         lines.push(entry);
     }
 
-    for (k, r) in evaluate_regions_with_units(&regions, &units, settings)
-        .into_iter()
-        .enumerate()
-    {
-        lines[region_line[k]].result = r;
+    Prepared {
+        lines,
+        regions,
+        units,
+        region_line,
+        defined,
     }
-    lines
 }
 
 #[cfg(test)]

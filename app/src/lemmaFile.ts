@@ -3,6 +3,7 @@
 // engine bundle doesn't grow; the CLI reads the same files with the Rust `lemma-format` crate.
 
 import type { BoxKind } from "./examples";
+import { parseSpec, specText } from "./PlotBox";
 
 export const MIME_TYPE = "application/vnd.lemma+zip";
 export const FORMAT_VERSION = "0.1.0";
@@ -194,6 +195,8 @@ export interface Carry {
   settingsExtra: Json;
   pageExtra: Json;
   otherRegions: unknown[];
+  /** Plot regions as read, so fields this app does not edit yet (markers, scale…) survive. */
+  plotRegions: Map<string, Json>;
   otherParts: Map<string, Uint8Array>;
 }
 
@@ -208,8 +211,44 @@ export function freshCarry(): Carry {
     settingsExtra: {},
     pageExtra: {},
     otherRegions: [],
+    plotRegions: new Map(),
     otherParts: new Map(),
   };
+}
+
+/** A plot box as a SPEC-001 `plot` region (BLUEPRINT §2.5); `orig` is the region as read. */
+function plotRegion(text: string, orig: Json | undefined): Json {
+  const s = parseSpec(text);
+  const axis = (old: unknown, unit: string, range: unknown): Json => {
+    const a: Json = { ...((old as Json | undefined) ?? {}), range };
+    if (unit.trim()) a.unit = [unit.trim()];
+    else delete a.unit;
+    return a;
+  };
+  return {
+    ...orig,
+    traces: s.traces.filter((t) => t.trim()).map((t) => ({ y: [t.trim()], x: s.var })),
+    x: axis(orig?.x, s.xUnit, [`${s.from} ‥ ${s.to}`]),
+    y: axis(orig?.y, s.yUnit, (orig?.y as Json | undefined)?.range ?? "auto"),
+  };
+}
+
+/** Reads a SPEC-001 `plot` region into a plot box spec. */
+function plotSpecOf(r: Json): string {
+  const traces = Array.isArray(r.traces) ? (r.traces as Json[]) : [];
+  const x = (r.x ?? {}) as Json;
+  const y = (r.y ?? {}) as Json;
+  const range = Array.isArray(x.range) && typeof x.range[0] === "string" ? x.range[0] : "0 ‥ 1";
+  const [from, to] = range.includes("‥") ? range.split("‥").map((t: string) => t.trim()) : ["0", range];
+  const unit = (a: Json) => (Array.isArray(a.unit) && typeof a.unit[0] === "string" ? a.unit[0] : "");
+  return specText({
+    traces: traces.map((t) => (Array.isArray(t.y) && typeof t.y[0] === "string" ? t.y[0] : "")).filter(Boolean),
+    var: typeof traces[0]?.x === "string" ? traces[0].x : "x",
+    from: from ?? "0",
+    to: to ?? "1",
+    xUnit: unit(x),
+    yUnit: unit(y),
+  });
 }
 
 const omit = (obj: Json | undefined, keys: string[]): Json =>
@@ -241,13 +280,21 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
     template: state.page === "blank" ? { type: "blank" } : state.page === "lines" ? { type: "lined", spacing: 900 } : { type: "grid", spacing: 529, major: 5 },
     scope: "continue",
     regions: [
-      ...state.boxes.map((b, z) => ({
-        id: b.id,
-        kind: b.kind === "math" ? "sheet" : "text",
-        anchor: { x: toLu(b.x), y: toLu(b.y), z },
-        props: { width: toLu(b.w) },
-        ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
-      })),
+      ...state.boxes.map((b, z) => {
+        const anchor = { x: toLu(b.x), y: toLu(b.y), z };
+        if (b.kind === "plot") {
+          const orig = carry.plotRegions.get(b.id);
+          const props = { ...((orig?.props as Json | undefined) ?? {}), width: toLu(b.w) };
+          return { ...plotRegion(b.text, orig), id: b.id, kind: "plot", anchor, props };
+        }
+        return {
+          id: b.id,
+          kind: b.kind === "math" ? "sheet" : "text",
+          anchor,
+          props: { width: toLu(b.w) },
+          ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
+        };
+      }),
       ...carry.otherRegions,
     ],
   };
@@ -284,6 +331,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
   const page = JSON.parse(text(pageName));
   const boxes: PageBox[] = [];
   const otherRegions: unknown[] = [];
+  const plotRegions = new Map<string, Json>();
   for (const r of (page.regions ?? []) as RawRegion[]) {
     const canvas = r.anchor && typeof r.anchor.x === "number" && typeof r.anchor.y === "number";
     if (canvas && r.id && (r.kind === "sheet" || r.kind === "text")) {
@@ -294,6 +342,16 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
         y: toPx(r.anchor!.y!),
         w: toPx(r.props?.width ?? toLu(r.kind === "sheet" ? 480 : 320)),
         text: (r.kind === "sheet" ? r.text : r.markdown) ?? "",
+      });
+    } else if (canvas && r.id && r.kind === "plot") {
+      plotRegions.set(r.id, r as Json);
+      boxes.push({
+        id: r.id,
+        kind: "plot",
+        x: toPx(r.anchor!.x!),
+        y: toPx(r.anchor!.y!),
+        w: toPx(r.props?.width ?? toLu(560)),
+        text: plotSpecOf(r as Json),
       });
     } else {
       otherRegions.push(r); // kept untouched and written back on save
@@ -320,6 +378,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       settingsExtra: omit(settings, ["unitSystem", "mode", "rowTolerance"]),
       pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
       otherRegions,
+      plotRegions,
       otherParts,
     },
     skipped: otherRegions.length + Math.max(0, (manifest.pages?.length ?? 1) - 1),

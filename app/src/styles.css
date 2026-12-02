@@ -353,7 +353,8 @@ main.with-help {
   font: 17px var(--mono); /* sets 1ch for width sizing */
 }
 
-.frame.math {
+.frame.math,
+.frame.plot {
   background: var(--panel);
   border-color: var(--line);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
@@ -1228,5 +1229,150 @@ kbd {
   .m-hole {
     border-color: #999;
     background: none;
+  }
+}
+
+/* ------------------------------------------------------------------ plots */
+.plot-btn {
+  pointer-events: auto;
+  margin-left: 10px;
+  padding: 1px 8px;
+  font: 12px var(--sans);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.plot-btn:hover {
+  border-color: var(--accent);
+}
+
+.plot-box {
+  padding: 6px 0 4px;
+}
+
+.plot-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 0 12px 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.plot-field {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.plot-field input {
+  font: 14px var(--mono);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 6px;
+  min-width: 2.5ch;
+}
+
+.plot-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.plot-chart {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  font-family: var(--sans);
+  touch-action: none;
+}
+
+.plot-area {
+  fill: var(--paper);
+  stroke: var(--line);
+}
+
+.plot-grid {
+  stroke: var(--grid-major);
+  stroke-width: 1;
+}
+
+.plot-zero {
+  stroke: var(--op);
+  stroke-width: 1.2;
+  opacity: 0.6;
+}
+
+.plot-line {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.plot-tick {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+.plot-label {
+  font: italic 13px "Cambria", "STIX Two Text", serif;
+  fill: var(--ink);
+}
+
+.plot-legend {
+  font-size: 12px;
+  fill: var(--ink);
+}
+
+.plot-readout line {
+  stroke: var(--muted);
+  stroke-dasharray: 3 3;
+}
+
+.plot-readout text {
+  font: 12px var(--mono);
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 4px;
+}
+
+.plot-message {
+  margin: 4px 12px 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.plot-message.error {
+  color: var(--error);
+}
+
+.plot-message.warning {
+  color: var(--warn);
+}
+
+@media print {
+  .p-box.plot {
+    break-inside: avoid;
+  }
+
+  .p-box .plot-chart {
+    width: 100%;
+    height: auto;
+  }
+
+  .print-view .plot-area {
+    fill: #fff;
+    stroke: #bbb;
+  }
+
+  .print-view .plot-grid {
+    stroke: #e2e2e2;
   }
 }

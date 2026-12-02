@@ -1,6 +1,6 @@
 [package]
 name = "lemma-plot"
-description = "Plot sampling and scene building for Lemma"
+description = "Plot sampling, axes and ticks for Lemma"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+lemma-core.workspace = true
 
 [lints]
 workspace = true

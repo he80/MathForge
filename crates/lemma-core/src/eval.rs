@@ -462,6 +462,100 @@ pub fn evaluate_regions_with_units(
     result_units: &[Option<String>],
     settings: &Settings,
 ) -> Vec<RegionResult> {
+    run(regions, result_units, settings).0
+}
+
+/// The names defined after evaluating regions in reading order, for evaluating further
+/// expressions in the same scope (plots; later what-if studies).
+#[derive(Clone, Debug)]
+pub struct Scope {
+    env: Env,
+    settings: Settings,
+}
+
+/// The scope after `regions` (SPEC-001 §7.2).
+pub fn scope_after(regions: &[String], settings: &Settings) -> Scope {
+    Scope {
+        env: run(regions, &[], settings).1,
+        settings: settings.clone(),
+    }
+}
+
+impl Scope {
+    /// Value of a defined quantity.
+    pub fn quantity(&self, name: &str) -> Option<&Quantity> {
+        match self.env.vars.get(name) {
+            Some(Binding::Value(Value::Q(q))) => Some(q),
+            _ => None,
+        }
+    }
+
+    /// Parameter names of a defined function.
+    pub fn params(&self, name: &str) -> Option<&[String]> {
+        match self.env.vars.get(name) {
+            Some(Binding::Value(Value::Func(f))) => Some(&f.params),
+            _ => None,
+        }
+    }
+
+    /// Body of a defined function.
+    pub fn body(&self, name: &str) -> Option<&Expr> {
+        match self.env.vars.get(name) {
+            Some(Binding::Value(Value::Func(f))) => Some(&f.body),
+            _ => None,
+        }
+    }
+
+    /// Whether `name` is defined (even if its definition has an error).
+    pub fn defines(&self, name: &str) -> bool {
+        self.env.vars.contains_key(name)
+    }
+
+    /// Evaluates an expression in this scope. Warnings are dropped.
+    pub fn eval(&self, e: &Expr) -> Result<Quantity, Diag> {
+        let mut cx = Ctx {
+            settings: &self.settings,
+            diags: Vec::new(),
+        };
+        cx.quantity(e, &self.env)
+    }
+
+    /// An evaluator with `var` bound, for evaluating one expression at many points.
+    pub fn binder(&self, var: &str) -> Binder<'_> {
+        Binder {
+            settings: &self.settings,
+            env: self.env.clone(),
+            var: var.to_string(),
+        }
+    }
+}
+
+/// See [`Scope::binder`].
+pub struct Binder<'a> {
+    settings: &'a Settings,
+    env: Env,
+    var: String,
+}
+
+impl Binder<'_> {
+    /// Evaluates `e` with the variable set to `x`. Warnings are dropped.
+    pub fn eval(&mut self, e: &Expr, x: Quantity) -> Result<Quantity, Diag> {
+        self.env
+            .vars
+            .insert(self.var.clone(), Binding::Value(Value::Q(x)));
+        let mut cx = Ctx {
+            settings: self.settings,
+            diags: Vec::new(),
+        };
+        cx.quantity(e, &self.env)
+    }
+}
+
+fn run(
+    regions: &[String],
+    result_units: &[Option<String>],
+    settings: &Settings,
+) -> (Vec<RegionResult>, Env) {
     let parsed: Vec<_> = regions.iter().map(|s| parse_region(s)).collect();
     let mut results = vec![RegionResult::default(); regions.len()];
     let mut env = Env::default();
@@ -572,7 +666,7 @@ pub fn evaluate_regions_with_units(
             record(&mut results[i], x);
         }
     }
-    results
+    (results, env)
 }
 
 #[cfg(test)]

@@ -159,6 +159,136 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
     out
 }
 
+fn json_num(out: &mut String, v: f64) {
+    if v.is_finite() {
+        // 6 significant digits: plenty for drawing, and keeps the JSON small.
+        let digits = if v == 0.0 {
+            0
+        } else {
+            5_i32.saturating_sub(v.abs().log10().floor() as i32)
+        };
+        let r = if v == 0.0 || !(-290..=290).contains(&digits) {
+            v
+        } else {
+            let scale = 10f64.powi(digits);
+            (v * scale).round() / scale
+        };
+        out.push_str(&format!("{r}"));
+    } else {
+        out.push_str("null");
+    }
+}
+
+/// Computes a plot (BLUEPRINT §2.5) in the scope after `source` (the calculation lines above
+/// the plot). `traces` holds one expression per line. Empty units mean automatic.
+///
+/// Returns `{"x": axis, "y": axis, "traces": [{"label", "segments": [[x, y, x, y, …]…]}],
+/// "warnings": [text…]}` with `axis = {"unit", "min", "max", "ticks": […]}`, or
+/// `{"error": {"code", "message"}}`.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn plot(
+    source: &str,
+    unit_system: &str,
+    mode: &str,
+    traces: &str,
+    var: &str,
+    from: &str,
+    to: &str,
+    x_unit: &str,
+    y_unit: &str,
+) -> String {
+    let spec = lemma_plot::Spec {
+        traces: traces.lines().map(str::to_string).collect(),
+        var: var.to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
+        x_unit: Some(x_unit.to_string()).filter(|u| !u.trim().is_empty()),
+        y_unit: Some(y_unit.to_string()).filter(|u| !u.trim().is_empty()),
+    };
+    let mut out = String::new();
+    match lemma_plot::plot(source, &settings(unit_system, mode), &spec) {
+        Err(e) => {
+            out.push_str("{\"error\":{\"code\":");
+            json_str(&mut out, e.code);
+            out.push_str(",\"message\":");
+            json_str(&mut out, &e.message);
+            out.push_str("}}");
+        }
+        Ok(p) => {
+            let axis = |out: &mut String, a: &lemma_plot::Axis| {
+                out.push_str("{\"unit\":");
+                json_str(out, &a.unit);
+                out.push_str(",\"min\":");
+                json_num(out, a.min);
+                out.push_str(",\"max\":");
+                json_num(out, a.max);
+                out.push_str(",\"ticks\":[");
+                for (i, t) in a.ticks.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    json_num(out, *t);
+                }
+                out.push_str("]}");
+            };
+            out.push_str("{\"x\":");
+            axis(&mut out, &p.x);
+            out.push_str(",\"y\":");
+            axis(&mut out, &p.y);
+            out.push_str(",\"traces\":[");
+            for (i, t) in p.traces.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str("{\"label\":");
+                json_str(&mut out, &t.label);
+                out.push_str(",\"segments\":[");
+                for (k, seg) in t.segments.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    out.push('[');
+                    for (j, [x, y]) in seg.iter().enumerate() {
+                        if j > 0 {
+                            out.push(',');
+                        }
+                        json_num(&mut out, *x);
+                        out.push(',');
+                        json_num(&mut out, *y);
+                    }
+                    out.push(']');
+                }
+                out.push_str("]}");
+            }
+            out.push_str("],\"warnings\":");
+            let w: Vec<String> = p.warnings.iter().map(|w| w.message.clone()).collect();
+            json_list(&mut out, &w);
+            out.push('}');
+        }
+    }
+    out
+}
+
+/// Default plot range for the one-parameter function `name` defined in `source`:
+/// `{"var", "from", "to"}`, or `null` if `name` is not such a function.
+#[wasm_bindgen]
+pub fn plot_range(source: &str, unit_system: &str, mode: &str, name: &str) -> String {
+    match lemma_plot::default_range(source, &settings(unit_system, mode), name) {
+        Some((var, from, to)) => {
+            let mut out = String::from("{\"var\":");
+            json_str(&mut out, &var);
+            out.push_str(",\"from\":");
+            json_str(&mut out, &from);
+            out.push_str(",\"to\":");
+            json_str(&mut out, &to);
+            out.push('}');
+            out
+        }
+        None => "null".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +348,31 @@ mod pretty_tests {
         );
         let comment = evaluate_sheet("# note", "SI", "student");
         assert!(comment.contains(r#""pretty":null"#), "{comment}");
+    }
+}
+
+#[cfg(test)]
+mod plot_tests {
+    use super::*;
+
+    #[test]
+    fn plot_json() {
+        let src = "L = 2 m\nf(x) = x²/L";
+        assert_eq!(
+            plot_range(src, "SI", "student", "f"),
+            r#"{"var":"x","from":"0","to":"L"}"#
+        );
+        let json = plot(src, "SI", "student", "f(x)", "x", "0", "L", "", "");
+        assert!(
+            json.starts_with(r#"{"x":{"unit":"m","min":0,"max":2,"#),
+            "{json}"
+        );
+        assert!(json.contains(r#""y":{"unit":"m""#), "{json}");
+        assert!(json.contains(r#""label":"f(x)""#), "{json}");
+        let bad = plot(src, "SI", "student", "f(x)", "x", "0 s", "L", "", "");
+        assert!(
+            bad.starts_with(r#"{"error":{"code":"E-PLOT-RANGE""#),
+            "{bad}"
+        );
     }
 }

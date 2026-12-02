@@ -129,15 +129,23 @@ function Result(props: {
   );
 }
 
+/** `w(x) = …`: a function of one variable that can be plotted → [name, variable]. */
+export function plottable(line: string, r: LineResult | undefined): [string, string] | null {
+  if (!r || r.kind !== "define" || r.diagnostics.some((c) => c.startsWith("E-"))) return null;
+  const m = /^\s*(\p{L}[\p{L}\p{N}_′₀-₉]*)\s*\(\s*(\p{L}[\p{L}\p{N}_₀-₉]*)\s*\)\s*(?::=|≔|=(?!=))/u.exec(line);
+  return m ? [m[1]!, m[2]!] : null;
+}
+
 export function MathEditor(props: {
   view: "math" | "text";
   text: string;
   results: LineResult[];
   onChange: (text: string) => void;
   onFocus: () => void;
+  onPlot?: (name: string, variable: string) => void;
   register: (el: HTMLTextAreaElement | null) => void;
 }) {
-  const { view, text, results, onChange, onFocus, register } = props;
+  const { view, text, results, onChange, onFocus, onPlot, register } = props;
   const [menuLine, setMenuLine] = useState<number | null>(null);
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
@@ -298,6 +306,20 @@ export function MathEditor(props: {
                 onToggle={() => setMenuLine(menuLine === i ? null : i)}
                 onPick={(u) => pickUnit(i, u)}
               />
+              {onPlot && plottable(line, r) && (
+                <button
+                  className="plot-btn"
+                  title="Plot this function under the box"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    const f = plottable(line, r);
+                    if (f) onPlot(f[0], f[1]);
+                  }}
+                >
+                  📈 plot
+                </button>
+              )}
             </div>
           );
         })}

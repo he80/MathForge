@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 lemma-core.workspace = true
+lemma-plot.workspace = true
 wasm-bindgen.workspace = true
 
 # Not `workspace = true`: wasm-bindgen's generated glue needs `unsafe`, which the

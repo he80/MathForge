@@ -297,6 +297,59 @@ try {
   check(flow.includes("≈ 31.26 mm") && flow.includes("= 25 kN·m"), "results flow between boxes");
   check(dialogs.some((d) => d.includes("not saved")), "asks before replacing a changed page");
 
+  // 7b. Plots: the deflection curve with units on both axes, a hover readout, a range that
+  // follows L, and 📈 on a function line adding a plot under its box.
+  const plotInfo = `() => [...document.querySelectorAll('.frame.plot')].map(box => ({
+    labels: [...box.querySelectorAll('.plot-label')].map(e => e.textContent),
+    ticks: [...box.querySelectorAll('.plot-tick')].map(e => e.textContent),
+    lines: box.querySelectorAll('path.plot-line').length,
+    fields: [...box.querySelectorAll('.plot-field input')].map(e => e.value),
+    message: box.querySelector('.plot-message')?.textContent ?? null,
+  }))`;
+  const setL = (from, to) => run(`async () => {
+    const ta = [...document.querySelectorAll('.editor textarea')].find(t => t.value.includes('${from}'));
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(ta, ta.value.replace('${from}', '${to}'));
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 250));
+  }`);
+  const plots = { first: (await run(plotInfo))[0] };
+  const area = await run(`async () => {
+    document.querySelector('.frame.plot').scrollIntoView({ block: 'center' });
+    await new Promise(r => setTimeout(r, 100));
+    const r = document.querySelector('.frame.plot .plot-area').getBoundingClientRect();
+    return { x: r.right - 1, y: r.top + r.height / 2 };
+  }`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: area.x, y: area.y });
+  await sleep(150);
+  plots.readout = await run(`() => document.querySelector('.frame.plot .plot-readout text')?.textContent ?? null`);
+  if (process.env.SCREENSHOT) {
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(process.env.SCREENSHOT.replace(/\.png$/, "-plot.png"), Buffer.from(shot.data, "base64"));
+  }
+  await setL("L = 2.5[m]", "L = 3[m]");
+  plots.longer = (await run(plotInfo))[0];
+  await setL("L = 3[m]", "L = 2.5[m]");
+  await run(`async () => {
+    [...document.querySelectorAll('.plot-btn')][0].click();
+    await new Promise(r => setTimeout(r, 250));
+  }`);
+  plots.after = await run(plotInfo);
+  console.log("plots:", JSON.stringify(plots));
+  check(
+    plots.first?.lines === 1 && plots.first.message === null &&
+      plots.first.labels.includes("w(x) (mm)") && plots.first.labels.includes("x (m)") && plots.first.ticks.includes("2.5"),
+    "plot draws the deflection curve with units on both axes",
+  );
+  check(/x = 2\.5 m.*w\(x\) = 31\.26 mm/.test(plots.readout ?? ""), "hover readout shows values with units");
+  check(plots.longer?.ticks.includes("3") && !plots.longer.ticks.includes("3.5"), "plot range follows L");
+  check(
+    plots.after.length === 2 && plots.after.every((p) => p.lines === 1) &&
+      JSON.stringify(plots.after.map((p) => p.fields.slice(0, 4))).includes('["w(x)","x","0","L"]'),
+    "📈 on a function line adds a plot of it",
+  );
+
   // 8. Save → .lemma bytes → open again: same boxes and the same results.
   await run(`async () => {
     [...document.querySelectorAll(".view-toggle button")].find(b => b.textContent === "Text").click();

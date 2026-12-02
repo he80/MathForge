@@ -30,6 +30,7 @@ lemma-tree = { path = "crates/lemma-tree" }
 lemma-core = { path = "crates/lemma-core" }
 lemma-format = { path = "crates/lemma-format" }
 lemma-export = { path = "crates/lemma-export" }
+lemma-plot = { path = "crates/lemma-plot" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -24,3 +24,7 @@ Unit safety is the product's core promise. Options were an existing units librar
 - All S3 thresholds were met: conformance cases, 1M randomized round-trips, 82/82 agreement with Pint, WASM 298 KB.
 - Adding a unit means editing `units.toml`. Format errors fail the build, and the Pint cross-check script verifies the value.
 - The WASM budget is tight. `wasm-opt` or a budget revision is needed when the evaluator grows (M1).
+
+## Amendment (2026-12-02): budget 350 KB
+
+The 300 KB budget was set in spike S3 for the units engine alone (298 KB then). The shipped engine now also contains the sheet adapter, textbook display trees and plot sampling (BLUEPRINT §2.5), and was 301.5 KB after `wasm-opt -Oz --converge`. The budget is raised to **350 KB** and stays enforced in CI (today: 301.5 KB, 131 KB gzip-compressed). Before the next revision, measure where the bytes go (`twiggy`) and shrink the largest items first, such as the unit tables.
