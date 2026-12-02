@@ -181,8 +181,11 @@ fn json_num(out: &mut String, v: f64) {
 
 /// Computes a plot (BLUEPRINT §2.5) in the scope after `source` (the calculation lines above
 /// the plot). `traces` holds one expression per line. Empty units mean automatic.
+/// `ref_lines` has one `axis<TAB>value<TAB>label` per line (axis `x` or `y`); `markers` one
+/// `at<TAB>label` per line.
 ///
 /// Returns `{"x": axis, "y": axis, "traces": [{"label", "segments": [[x, y, x, y, …]…]}],
+/// "refLines": [{"axis", "value", "label"}], "markers": [{"x", "ys": [y|null…], "label"}],
 /// "warnings": [text…]}` with `axis = {"unit", "min", "max", "ticks": […]}`, or
 /// `{"error": {"code", "message"}}`.
 #[allow(clippy::too_many_arguments)]
@@ -197,7 +200,10 @@ pub fn plot(
     to: &str,
     x_unit: &str,
     y_unit: &str,
+    ref_lines: &str,
+    markers: &str,
 ) -> String {
+    let field = |line: &str, i: usize| line.split('\t').nth(i).unwrap_or("").to_string();
     let spec = lemma_plot::Spec {
         traces: traces.lines().map(str::to_string).collect(),
         var: var.to_string(),
@@ -205,6 +211,21 @@ pub fn plot(
         to: to.to_string(),
         x_unit: Some(x_unit.to_string()).filter(|u| !u.trim().is_empty()),
         y_unit: Some(y_unit.to_string()).filter(|u| !u.trim().is_empty()),
+        ref_lines: ref_lines
+            .lines()
+            .map(|l| lemma_plot::RefLineSpec {
+                axis: if field(l, 0) == "x" { 'x' } else { 'y' },
+                value: field(l, 1),
+                label: field(l, 2),
+            })
+            .collect(),
+        markers: markers
+            .lines()
+            .map(|l| lemma_plot::MarkerSpec {
+                at: field(l, 0),
+                label: field(l, 1),
+            })
+            .collect(),
     };
     let mut out = String::new();
     match lemma_plot::plot(source, &settings(unit_system, mode), &spec) {
@@ -260,6 +281,42 @@ pub fn plot(
                     out.push(']');
                 }
                 out.push_str("]}");
+            }
+            out.push_str("],\"refLines\":[");
+            for (i, r) in p.ref_lines.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(if r.axis == 'x' {
+                    "{\"axis\":\"x\",\"value\":"
+                } else {
+                    "{\"axis\":\"y\",\"value\":"
+                });
+                json_num(&mut out, r.value);
+                out.push_str(",\"label\":");
+                json_str(&mut out, &r.label);
+                out.push('}');
+            }
+            out.push_str("],\"markers\":[");
+            for (i, m) in p.markers.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str("{\"x\":");
+                json_num(&mut out, m.x);
+                out.push_str(",\"ys\":[");
+                for (k, y) in m.ys.iter().enumerate() {
+                    if k > 0 {
+                        out.push(',');
+                    }
+                    match y {
+                        Some(y) => json_num(&mut out, *y),
+                        None => out.push_str("null"),
+                    }
+                }
+                out.push_str("],\"label\":");
+                json_str(&mut out, &m.label);
+                out.push('}');
             }
             out.push_str("],\"warnings\":");
             let w: Vec<String> = p.warnings.iter().map(|w| w.message.clone()).collect();
@@ -362,14 +419,36 @@ mod plot_tests {
             plot_range(src, "SI", "student", "f"),
             r#"{"var":"x","from":"0","to":"L"}"#
         );
-        let json = plot(src, "SI", "student", "f(x)", "x", "0", "L", "", "");
+        let json = plot(
+            src,
+            "SI",
+            "student",
+            "f(x)",
+            "x",
+            "0",
+            "L",
+            "",
+            "",
+            "y\tL/4\tquarter",
+            "L\tend",
+        );
         assert!(
             json.starts_with(r#"{"x":{"unit":"m","min":0,"max":2,"#),
             "{json}"
         );
         assert!(json.contains(r#""y":{"unit":"m""#), "{json}");
         assert!(json.contains(r#""label":"f(x)""#), "{json}");
-        let bad = plot(src, "SI", "student", "f(x)", "x", "0 s", "L", "", "");
+        assert!(
+            json.contains(r#""refLines":[{"axis":"y","value":0.5,"label":"quarter"}]"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""markers":[{"x":2,"ys":[2],"label":"end"}]"#),
+            "{json}"
+        );
+        let bad = plot(
+            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "",
+        );
         assert!(
             bad.starts_with(r#"{"error":{"code":"E-PLOT-RANGE""#),
             "{bad}"

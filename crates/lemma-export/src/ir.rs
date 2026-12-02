@@ -294,6 +294,45 @@ pub fn plot_spec(r: &Region) -> lemma_plot::Spec {
         to,
         x_unit: str_at(axis("x").and_then(|x| x.get("unit"))),
         y_unit: str_at(axis("y").and_then(|y| y.get("unit"))),
+        ref_lines: r
+            .extra
+            .get("refLines")
+            .and_then(|v| v.as_array())
+            .map(|ls| {
+                ls.iter()
+                    .map(|l| lemma_plot::RefLineSpec {
+                        axis: if l.get("axis").and_then(|a| a.as_str()) == Some("x") {
+                            'x'
+                        } else {
+                            'y'
+                        },
+                        value: str_at(l.get("value")).unwrap_or_default(),
+                        label: l
+                            .get("label")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        markers: r
+            .extra
+            .get("markers")
+            .and_then(|v| v.as_array())
+            .map(|ms| {
+                ms.iter()
+                    .map(|m| lemma_plot::MarkerSpec {
+                        at: str_at(m.get("at")).unwrap_or_default(),
+                        label: m
+                            .get("label")
+                            .and_then(|s| s.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 

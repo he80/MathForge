@@ -10,7 +10,16 @@ export const PLOT_HEIGHT = 250;
 const COLORS = ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"];
 const DASHES = ["", "7 4", "2 3", "9 3 2 3", "4 4", "1 2"];
 
-export const DEFAULT_SPEC: PlotSpec = { traces: ["sin(x)"], var: "x", from: "0", to: "2π", xUnit: "", yUnit: "" };
+export const DEFAULT_SPEC: PlotSpec = {
+  traces: ["sin(x)"],
+  var: "x",
+  from: "0",
+  to: "2π",
+  xUnit: "",
+  yUnit: "",
+  refLines: [],
+  markers: [],
+};
 
 /** A plot box stores its spec as JSON text. */
 export function parseSpec(text: string): PlotSpec {
@@ -23,6 +32,10 @@ export function parseSpec(text: string): PlotSpec {
       to: typeof v.to === "string" ? v.to : "1",
       xUnit: typeof v.xUnit === "string" ? v.xUnit : "",
       yUnit: typeof v.yUnit === "string" ? v.yUnit : "",
+      refLines: Array.isArray(v.refLines)
+        ? v.refLines.map((r) => ({ axis: r.axis === "x" ? "x" : "y", value: String(r.value ?? ""), label: String(r.label ?? "") }))
+        : [],
+      markers: Array.isArray(v.markers) ? v.markers.map((m) => ({ at: String(m.at ?? ""), label: String(m.label ?? "") })) : [],
     };
   } catch {
     return DEFAULT_SPEC;
@@ -40,6 +53,10 @@ export function fmt(v: number, digits = 6): string {
 }
 
 const withUnit = (v: number, unit: string, digits = 4) => (unit ? `${fmt(v, digits)} ${unit}` : fmt(v, digits));
+
+/** `limit = 10 mm`, or just the value without a label. */
+const labelled = (label: string, v: number, unit: string) =>
+  label.trim() ? `${label.trim()} = ${withUnit(v, unit)}` : withUnit(v, unit);
 
 export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number; height?: number; interactive?: boolean }) {
   const { data, spec, width, height = PLOT_HEIGHT, interactive = true } = props;
@@ -89,7 +106,7 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
 
   return (
     <svg
-      className="plot-chart"
+      className={`plot-chart${hover !== null ? " hovering" : ""}`}
       viewBox={`0 0 ${width} ${height}`}
       width={width}
       height={height}
@@ -132,7 +149,41 @@ export function PlotChart(props: { data: PlotData; spec: PlotSpec; width: number
             strokeDasharray={DASHES[i % DASHES.length] || undefined}
           />
         ))}
+        {data.refLines.map((r, i) =>
+          r.axis === "x" ? (
+            <line key={`ref${i}`} className="plot-ref" x1={sx(r.value)} x2={sx(r.value)} y1={m.top} y2={m.top + ph} />
+          ) : (
+            <line key={`ref${i}`} className="plot-ref" x1={m.left} x2={m.left + pw} y1={sy(r.value)} y2={sy(r.value)} />
+          ),
+        )}
       </g>
+      {data.refLines.map((r, i) => (
+        <text
+          key={`reft${i}`}
+          className="plot-ref-label"
+          x={r.axis === "x" ? sx(r.value) + 4 : m.left + pw - 4}
+          y={r.axis === "x" ? m.top + 12 : sy(r.value) - 5}
+          textAnchor={r.axis === "x" ? "start" : "end"}
+        >
+          {labelled(r.label, r.value, r.axis === "x" ? x.unit : y.unit)}
+        </text>
+      ))}
+      {data.markers.map((mk, k) =>
+        mk.ys.map((yv, i) => {
+          if (yv === null || !inside(yv, y.min, y.max)) return null;
+          const cx = sx(mk.x);
+          const cy = sy(yv);
+          const right = cx > m.left + pw * 0.7;
+          return (
+            <g key={`mk${k}-${i}`} className="plot-marker">
+              <circle cx={cx} cy={cy} r={4} fill={COLORS[i % COLORS.length]} />
+              <text x={right ? cx - 7 : cx + 7} y={cy - 7} textAnchor={right ? "end" : "start"} fill={COLORS[i % COLORS.length]}>
+                {labelled(mk.label, yv, y.unit)}
+              </text>
+            </g>
+          );
+        }),
+      )}
       <text className="plot-label" x={m.left} y={m.top - 9}>
         {yLabel}
       </text>
@@ -186,6 +237,39 @@ function Field(props: { label: string; value: string; onChange: (v: string) => v
   );
 }
 
+/**
+ * Where each curve first reaches each horizontal limit line, e.g. "w(x) reaches limit L/250
+ * (10 mm) at x = 1.33 m" — the check an engineer makes by eye, done exactly on the samples.
+ */
+export function crossings(data: PlotData, spec: PlotSpec): string[] {
+  const out: string[] = [];
+  for (const r of data.refLines) {
+    if (r.axis !== "y") continue;
+    const name = r.label.trim() || "the line";
+    for (const t of data.traces) {
+      let at: number | null = null;
+      let startsAbove = false;
+      for (const seg of t.segments) {
+        for (let i = 0; i + 3 < seg.length && at === null; i += 2) {
+          const [x0, y0, x1, y1] = [seg[i]!, seg[i + 1]! - r.value, seg[i + 2]!, seg[i + 3]! - r.value];
+          if (i === 0 && seg === t.segments[0] && y0 > 0) startsAbove = true;
+          if (y0 === 0) at = x0;
+          else if (y0 * y1 < 0) at = x0 + ((x1 - x0) * -y0) / (y1 - y0);
+        }
+        if (at !== null) break;
+      }
+      const limit = `${name} (${withUnit(r.value, data.y.unit)})`;
+      if (at !== null) {
+        out.push(`${t.label} ${startsAbove ? "drops below" : "reaches"} ${limit} at ${spec.var} = ${withUnit(at, data.x.unit)}`);
+      } else if (t.segments.length > 0) {
+        const above = (t.segments[0]![1] ?? 0) > r.value;
+        out.push(`${t.label} stays ${above ? "above" : "below"} ${limit} in this range`);
+      }
+    }
+  }
+  return out;
+}
+
 export function PlotBox(props: { spec: PlotSpec; result: PlotResult | null; width: number; onChange: (s: PlotSpec) => void }) {
   const { spec, result, width, onChange } = props;
   const set = (patch: Partial<PlotSpec>) => onChange({ ...spec, ...patch });
@@ -205,6 +289,85 @@ export function PlotBox(props: { spec: PlotSpec; result: PlotResult | null; widt
         <Field label="units" value={spec.xUnit} size={4} placeholder="auto" title="Unit of the bottom axis (empty = automatic)" onChange={(v) => set({ xUnit: v })} />
         <Field label="/" value={spec.yUnit} size={4} placeholder="auto" title="Unit of the side axis (empty = automatic)" onChange={(v) => set({ yUnit: v })} />
       </div>
+      <div className="plot-extras">
+        {spec.refLines.map((r, i) => {
+          const change = (patch: Partial<PlotSpec["refLines"][number]>) =>
+            set({ refLines: spec.refLines.map((o, k) => (k === i ? { ...o, ...patch } : o)) });
+          return (
+            <span className="plot-extra ref" key={`r${i}`}>
+              <select
+                value={r.axis}
+                aria-label="Line direction"
+                onChange={(e) => change({ axis: e.target.value === "x" ? "x" : "y" })}
+              >
+                <option value="y">line at value</option>
+                <option value="x">line at {spec.var || "x"}</option>
+              </select>
+              <input
+                value={r.value}
+                size={Math.max(6, r.value.length + 1)}
+                placeholder="L/250"
+                aria-label="Line position"
+                spellCheck={false}
+                onChange={(e) => change({ value: e.target.value })}
+              />
+              <input
+                value={r.label}
+                size={Math.max(6, r.label.length + 1)}
+                placeholder="label"
+                aria-label="Line label"
+                spellCheck={false}
+                onChange={(e) => change({ label: e.target.value })}
+              />
+              <button className="plot-remove" title="Remove this line" onClick={() => set({ refLines: spec.refLines.filter((_, k) => k !== i) })}>
+                ×
+              </button>
+            </span>
+          );
+        })}
+        {spec.markers.map((mk, i) => {
+          const change = (patch: Partial<PlotSpec["markers"][number]>) =>
+            set({ markers: spec.markers.map((o, k) => (k === i ? { ...o, ...patch } : o)) });
+          return (
+            <span className="plot-extra marker" key={`m${i}`}>
+              <span>marker at {spec.var || "x"} =</span>
+              <input
+                value={mk.at}
+                size={Math.max(4, mk.at.length + 1)}
+                placeholder="L"
+                aria-label="Marker position"
+                spellCheck={false}
+                onChange={(e) => change({ at: e.target.value })}
+              />
+              <input
+                value={mk.label}
+                size={Math.max(6, mk.label.length + 1)}
+                placeholder="label"
+                aria-label="Marker label"
+                spellCheck={false}
+                onChange={(e) => change({ label: e.target.value })}
+              />
+              <button className="plot-remove" title="Remove this marker" onClick={() => set({ markers: spec.markers.filter((_, k) => k !== i) })}>
+                ×
+              </button>
+            </span>
+          );
+        })}
+        <button
+          className="plot-add"
+          title="A dashed line at a value, e.g. an allowed deflection L/250 or a yield stress"
+          onClick={() => set({ refLines: [...spec.refLines, { axis: "y", value: "", label: "limit" }] })}
+        >
+          + limit line
+        </button>
+        <button
+          className="plot-add"
+          title="A labelled point on each curve, e.g. at the end of the beam"
+          onClick={() => set({ markers: [...spec.markers, { at: spec.to, label: "" }] })}
+        >
+          + marker
+        </button>
+      </div>
       {!result ? (
         <div className="plot-message">Loading the engine…</div>
       ) : "error" in result ? (
@@ -214,6 +377,11 @@ export function PlotBox(props: { spec: PlotSpec; result: PlotResult | null; widt
       ) : (
         <>
           <PlotChart data={result} spec={spec} width={width} />
+          {crossings(result, spec).map((c, i) => (
+            <div className="plot-message info" key={`c${i}`}>
+              <span className="badge">i</span> {c}
+            </div>
+          ))}
           {result.warnings.map((w, i) => (
             <div className="plot-message warning" key={i}>
               <span className="badge">!</span> {w}

@@ -67,6 +67,10 @@ export interface PlotSpec {
   /** Display units; empty = automatic. */
   xUnit: string;
   yUnit: string;
+  /** Reference lines, e.g. a deflection limit `y = L/250`. */
+  refLines: { axis: "x" | "y"; value: string; label: string }[];
+  /** Labelled points on the curves, e.g. at `x = L`. */
+  markers: { at: string; label: string }[];
 }
 
 export interface PlotAxis {
@@ -81,6 +85,9 @@ export interface PlotData {
   y: PlotAxis;
   /** Segments are flat `[x, y, x, y, …]` lists in display units. */
   traces: { label: string; segments: number[][] }[];
+  refLines: { axis: "x" | "y"; value: number; label: string }[];
+  /** `ys[i]` is curve i at `x` (null where it is undefined). */
+  markers: { x: number; ys: (number | null)[]; label: string }[];
   warnings: string[];
 }
 
@@ -89,7 +96,12 @@ export type PlotResult = PlotData | { error: { code: string; message: string } }
 /** Plots `spec` in the scope after `source` (the calculation lines above the plot). */
 export function computePlot(source: string, units: UnitSystem, mode: Mode, spec: PlotSpec): PlotResult {
   const traces = spec.traces.map((t) => t.trim()).filter(Boolean).join("\n");
-  return JSON.parse(plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit)) as PlotResult;
+  const clean = (t: string) => t.replace(/[\t\n]/g, " ");
+  const refs = spec.refLines.map((r) => `${r.axis}\t${clean(r.value)}\t${clean(r.label)}`).join("\n");
+  const marks = spec.markers.map((m) => `${clean(m.at)}\t${clean(m.label)}`).join("\n");
+  return JSON.parse(
+    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, refs, marks),
+  ) as PlotResult;
 }
 
 /** Default range for plotting the one-parameter function `name`, or null. */

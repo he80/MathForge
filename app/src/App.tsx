@@ -498,7 +498,7 @@ export function App() {
       x: box.x,
       y,
       w: Math.max(box.w, 560),
-      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "" }),
+      text: specText({ traces: [`${name}(${range.var})`], var: range.var, from: range.from, to: range.to, xUnit: "", yUnit: "", refLines: [], markers: [] }),
     };
     const room = PLOT_HEIGHT + 110;
     const overlaps = (b: Box) => b.x < plot.x + plot.w && plot.x < b.x + b.w;
@@ -773,7 +773,7 @@ export function App() {
               <li>Drag a box by its top bar; drag its right edge to resize; <b>×</b> deletes (with Undo).</li>
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
-              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values.</li>
+              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>.</li>
             </ul>
             <h2>Writing calculations</h2>
             <table>

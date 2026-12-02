@@ -229,7 +229,16 @@ fn exports_plots() {
             // Above the definitions: it sees nothing, so it reports why instead of a curve.
             plot_region("G0", 0, "w(x)", "0 ‥ L"),
             sheet("S", 1000, 1000, beam),
-            plot_region("G1", 9000, "w(x)", "0 ‥ L"),
+            {
+                let mut p = plot_region("G1", 9000, "w(x)", "0 ‥ L");
+                p.extra.insert(
+                    "refLines".into(),
+                    json!([{ "axis": "y", "value": ["L/250"], "label": "limit" }]),
+                );
+                p.extra
+                    .insert("markers".into(), json!([{ "at": ["L"], "label": "δ_max" }]));
+                p
+            },
         ],
     );
 
@@ -238,6 +247,8 @@ fn exports_plots() {
     assert!(html.contains(">w(x) (mm)</text>"), "{html}");
     assert!(html.contains(">x (m)</text>"), "{html}");
     assert!(html.contains("<p class=\"err\">Plot: "), "{html}");
+    assert!(html.contains(">limit = 10 mm</text>"), "{html}");
+    assert!(html.contains(">δ_max = 31.26 mm</text>"), "{html}");
 
     let tex = export(&nb, "tex");
     for expected in [
@@ -245,6 +256,8 @@ fn exports_plots() {
         r"\addplot[color=lemmaA, solid, thick, no markers]",
         "xtick={0,0.5,1,1.5,2,2.5}",
         r"xlabel={$x$ (m)}",
+        r"{limit = 10 mm};",
+        r"\addplot[only marks, mark=*, color=lemmaA, forget plot]",
     ] {
         assert!(tex.contains(expected), "missing {expected}:\n{tex}");
     }
@@ -252,4 +265,9 @@ fn exports_plots() {
     let md = export(&nb, "md");
     assert!(md.contains("| x (m) | w(x) (mm) |"), "{md}");
     assert!(md.contains("| 2.5 | 31.26 |"), "{md}");
+    assert!(md.contains("- limit: y = 10 mm\n"), "{md}");
+    assert!(
+        md.contains("- δ_max at x = 2.5 m: w(x) = 31.26 mm\n"),
+        "{md}"
+    );
 }

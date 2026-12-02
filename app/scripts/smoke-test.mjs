@@ -304,7 +304,10 @@ try {
     ticks: [...box.querySelectorAll('.plot-tick')].map(e => e.textContent),
     lines: box.querySelectorAll('path.plot-line').length,
     fields: [...box.querySelectorAll('.plot-field input')].map(e => e.value),
-    message: box.querySelector('.plot-message')?.textContent ?? null,
+    message: box.querySelector('.plot-message.error, .plot-message.warning')?.textContent ?? null,
+    refs: [...box.querySelectorAll('.plot-ref-label')].map(e => e.textContent),
+    marks: [...box.querySelectorAll('.plot-marker text')].map(e => e.textContent),
+    notes: [...box.querySelectorAll('.plot-message.info')].map(e => e.textContent.trim()),
   }))`;
   const setL = (from, to) => run(`async () => {
     const ta = [...document.querySelectorAll('.editor textarea')].find(t => t.value.includes('${from}'));
@@ -345,6 +348,15 @@ try {
   check(/x = 2\.5 m.*w\(x\) = 31\.26 mm/.test(plots.readout ?? ""), "hover readout shows values with units");
   check(plots.longer?.ticks.includes("3") && !plots.longer.ticks.includes("3.5"), "plot range follows L");
   check(
+    plots.first?.refs.includes("limit L/250 = 10 mm") && plots.first.marks.includes("δ = 31.26 mm"),
+    "limit line and marker show their values with units",
+  );
+  check(plots.longer?.refs.includes("limit L/250 = 12 mm"), "limit line follows L");
+  check(
+    /w\(x\) reaches limit L\/250 \(10 mm\) at x = 1\.266 m/.test(plots.first?.notes.join(" ") ?? ""),
+    "plot reports where the curve reaches the limit",
+  );
+  check(
     plots.after.length === 2 && plots.after.every((p) => p.lines === 1) &&
       JSON.stringify(plots.after.map((p) => p.fields.slice(0, 4))).includes('["w(x)","x","0","L"]'),
     "📈 on a function line adds a plot of it",
@@ -357,16 +369,19 @@ try {
   }`);
   const saved = await run(`async () => {
     const before = [...document.querySelectorAll('.res .value')].map(e => e.textContent);
+    const labels = () => [...document.querySelectorAll('.plot-ref-label, .plot-marker text')].map(e => e.textContent).sort().join('|');
+    const plotLabels = labels();
     const boxes = document.querySelectorAll('.frame').length;
     const b64 = await window.lemmaPlayground.exportFile();
     await window.lemmaPlayground.importFile(b64, 'roundtrip.lemma');
     await new Promise(r => setTimeout(r, 300));
     const after = [...document.querySelectorAll('.res .value')].map(e => e.textContent);
-    return { b64, before, after, boxes, boxesAfter: document.querySelectorAll('.frame').length };
+    return { b64, before, after, boxes, boxesAfter: document.querySelectorAll('.frame').length, plotLabels, plotLabelsAfter: labels() };
   }`);
   const bytes = Buffer.from(saved.b64, "base64");
   check(bytes.subarray(0, 2).toString() === "PK" && bytes.subarray(30, 38).toString() === "mimetype", ".lemma container: ZIP with mimetype first");
   check(JSON.stringify(saved.before) === JSON.stringify(saved.after) && saved.boxes === saved.boxesAfter, "save → open round trip keeps boxes and results");
+  check(saved.plotLabels.includes("limit L/250") && saved.plotLabels === saved.plotLabelsAfter, "save → open keeps limit lines and markers");
 
   // 9. The CLI reads the browser's file and gets the same results (if a lemma binary is built).
   const { writeFileSync } = await import("node:fs");

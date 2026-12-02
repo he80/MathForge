@@ -25,6 +25,52 @@ pub struct Spec {
     pub x_unit: Option<String>,
     /// Display unit of the vertical axis (automatic if `None`).
     pub y_unit: Option<String>,
+    /// Reference lines (allowable stress, deflection limit …).
+    pub ref_lines: Vec<RefLineSpec>,
+    /// Labelled points on the curves.
+    pub markers: Vec<MarkerSpec>,
+}
+
+/// A reference line: `y = L/250` (horizontal) or `x = a` (vertical).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RefLineSpec {
+    /// `'y'` for a horizontal line at a value, `'x'` for a vertical one.
+    pub axis: char,
+    /// Expression, e.g. `L/250`.
+    pub value: String,
+    /// Shown next to the line.
+    pub label: String,
+}
+
+/// A marker at a position along the bottom axis, on every curve.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MarkerSpec {
+    /// Expression, e.g. `L`.
+    pub at: String,
+    /// Shown next to the points.
+    pub label: String,
+}
+
+/// A computed reference line, in display units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefLine {
+    /// `'x'` or `'y'`.
+    pub axis: char,
+    /// Position.
+    pub value: f64,
+    /// Label.
+    pub label: String,
+}
+
+/// A computed marker, in display units.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    /// Position along the bottom axis.
+    pub x: f64,
+    /// Value of each curve there (`None` where a curve is undefined).
+    pub ys: Vec<Option<f64>>,
+    /// Label.
+    pub label: String,
 }
 
 /// One axis, in its display unit.
@@ -58,6 +104,10 @@ pub struct Plot {
     pub y: Axis,
     /// Curves.
     pub traces: Vec<Trace>,
+    /// Reference lines inside the plot.
+    pub ref_lines: Vec<RefLine>,
+    /// Markers inside the plot.
+    pub markers: Vec<Marker>,
     /// Warnings (`W-PLOT-ALIASING`, traces that are undefined everywhere, …).
     pub warnings: Vec<Diag>,
 }
@@ -420,8 +470,80 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         all_y.extend(uniform);
         raw.push((text.trim().to_string(), pts));
     }
-    let (lo, hi) = value_range(&all_y);
+    let (mut lo, mut hi) = value_range(&all_y);
     let span = hi - lo;
+
+    // Reference lines and markers: evaluated in the same scope, units checked against the axis.
+    // A problem with one of them is a warning; the curves are still drawn.
+    let fits = |q: &Quantity, like: &Quantity| {
+        q.dim.compatible(&like.dim) || (q.dim == Dim::DIMENSIONLESS && q.value.to_f64() == 0.0)
+    };
+    let mut refs = Vec::new();
+    for r in spec.ref_lines.iter().filter(|r| !r.value.trim().is_empty()) {
+        let like = if r.axis == 'x' { &x_like } else { &y_like };
+        match s.parse(&r.value).and_then(|e| s.scope.eval(&e)) {
+            Ok(q) if fits(&q, like) => {
+                let v = q.value.to_f64();
+                if r.axis != 'x' && v.is_finite() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                refs.push((r.axis, v, r.label.clone()));
+            }
+            Ok(q) => warnings.push(err(
+                "W-PLOT-REF",
+                format!(
+                    "line `{}` is {}, but the {} axis is {}",
+                    r.value.trim(),
+                    q.dim.describe(),
+                    if r.axis == 'x' { "bottom" } else { "side" },
+                    like.dim.describe()
+                ),
+            )),
+            Err(d) => warnings.push(err(
+                "W-PLOT-REF",
+                format!("line `{}`: {}", r.value.trim(), d.message),
+            )),
+        }
+    }
+    let mut marks = Vec::new();
+    for m in spec.markers.iter().filter(|m| !m.at.trim().is_empty()) {
+        match s.parse(&m.at).and_then(|e| s.scope.eval(&e)) {
+            Ok(q) if fits(&q, &x_like) => {
+                let x = q.value.to_f64();
+                let ys: Vec<Option<f64>> = exprs
+                    .iter()
+                    .map(|e| {
+                        binder
+                            .eval(e, with_value(&x_like, x))
+                            .ok()
+                            .map(|q| q.value.to_f64())
+                            .filter(|v| v.is_finite())
+                    })
+                    .collect();
+                if (a..=b).contains(&x) {
+                    for y in ys.iter().flatten() {
+                        lo = lo.min(*y);
+                        hi = hi.max(*y);
+                    }
+                }
+                marks.push((x, ys, m.label.clone()));
+            }
+            Ok(q) => warnings.push(err(
+                "W-PLOT-REF",
+                format!(
+                    "marker `{}` is {}, but the bottom axis is {}",
+                    m.at.trim(),
+                    q.dim.describe(),
+                    x_like.dim.describe()
+                ),
+            )),
+            Err(d) => warnings.push(err(
+                "W-PLOT-REF",
+                format!("marker `{}`: {}", m.at.trim(), d.message),
+            )),
+        }
+    }
 
     // Display units, picked from the largest values (as a result would be shown).
     let x_unit = display_unit(
@@ -463,6 +585,29 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
 
     let (xa, xb) = (x_unit.show(a), x_unit.show(b));
     let (xa, xb) = (xa.min(xb), xa.max(xb));
+    let inside_x = |v: f64| v >= xa - 1e-9 * (xb - xa) && v <= xb + 1e-9 * (xb - xa);
+    let ref_lines = refs
+        .into_iter()
+        .map(|(axis, v, label)| RefLine {
+            axis,
+            value: if axis == 'x' {
+                x_unit.show(v)
+            } else {
+                y_unit.show(v)
+            },
+            label,
+        })
+        .filter(|r| r.axis != 'x' || inside_x(r.value))
+        .collect();
+    let markers = marks
+        .into_iter()
+        .map(|(x, ys, label)| Marker {
+            x: x_unit.show(x),
+            ys: ys.into_iter().map(|y| y.map(|y| y_unit.show(y))).collect(),
+            label,
+        })
+        .filter(|m| inside_x(m.x))
+        .collect();
     let x_step = nice_step(xb - xa, 6.0);
     let (ya, yb) = (y_unit.show(lo), y_unit.show(hi));
     let (ya, yb) = (ya.min(yb), ya.max(yb));
@@ -485,6 +630,8 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
             ticks: ticks(ya, yb, y_step),
         },
         traces,
+        ref_lines,
+        markers,
         warnings,
     })
 }
@@ -591,6 +738,8 @@ mod tests {
             to: to.into(),
             x_unit: None,
             y_unit: None,
+            ref_lines: vec![],
+            markers: vec![],
         }
     }
 
@@ -689,6 +838,42 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.code, "E-PLOT-UNIT");
+    }
+
+    #[test]
+    fn limit_lines_and_markers() {
+        let line = |value: &str, label: &str| RefLineSpec {
+            axis: 'y',
+            value: value.into(),
+            label: label.into(),
+        };
+        let p = plot(
+            BEAM,
+            &settings(),
+            &Spec {
+                ref_lines: vec![
+                    line("L/250", "limit"),
+                    line("P", "wrong"),
+                    line("50 mm", "high"),
+                ],
+                markers: vec![MarkerSpec {
+                    at: "L".into(),
+                    label: "δ_max".into(),
+                }],
+                ..spec(&["w(x)"], "x", "0", "L")
+            },
+        )
+        .unwrap();
+        let values: Vec<f64> = p.ref_lines.iter().map(|r| r.value).collect();
+        assert_eq!(values.len(), 2, "the force line is left out");
+        assert!((values[0] - 10.0).abs() < 1e-9, "L/250 = 10 mm: {values:?}");
+        assert!(p.y.max >= 50.0, "the axis grows to show the 50 mm line");
+        assert_eq!(p.warnings.len(), 1);
+        assert_eq!(p.warnings[0].code, "W-PLOT-REF");
+        assert!(p.warnings[0].message.contains("force"), "{:?}", p.warnings);
+        let m = &p.markers[0];
+        assert!((m.x - 2.5).abs() < 1e-12);
+        assert!((m.ys[0].unwrap() - 31.2625).abs() < 1e-3, "{:?}", m.ys);
     }
 
     #[test]

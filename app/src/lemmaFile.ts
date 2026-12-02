@@ -227,6 +227,12 @@ function plotRegion(text: string, orig: Json | undefined): Json {
   };
   return {
     ...orig,
+    refLines: s.refLines
+      .filter((r) => r.value.trim())
+      .map((r) => ({ axis: r.axis, value: [r.value.trim()], ...(r.label.trim() ? { label: r.label.trim() } : {}) })),
+    markers: s.markers
+      .filter((m) => m.at.trim())
+      .map((m) => ({ at: [m.at.trim()], ...(m.label.trim() ? { label: m.label.trim() } : {}) })),
     traces: s.traces.filter((t) => t.trim()).map((t) => ({ y: [t.trim()], x: s.var })),
     x: axis(orig?.x, s.xUnit, [`${s.from} ‥ ${s.to}`]),
     y: axis(orig?.y, s.yUnit, (orig?.y as Json | undefined)?.range ?? "auto"),
@@ -248,6 +254,15 @@ function plotSpecOf(r: Json): string {
     to: to ?? "1",
     xUnit: unit(x),
     yUnit: unit(y),
+    refLines: (Array.isArray(r.refLines) ? (r.refLines as Json[]) : []).map((l) => ({
+      axis: l.axis === "x" ? "x" : "y",
+      value: Array.isArray(l.value) && typeof l.value[0] === "string" ? l.value[0] : "",
+      label: typeof l.label === "string" ? l.label : "",
+    })),
+    markers: (Array.isArray(r.markers) ? (r.markers as Json[]) : []).map((m) => ({
+      at: Array.isArray(m.at) && typeof m.at[0] === "string" ? m.at[0] : "",
+      label: typeof m.label === "string" ? m.label : "",
+    })),
   });
 }
 

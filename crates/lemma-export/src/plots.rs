@@ -41,6 +41,26 @@ fn num_sig(v: f64, sig: i32) -> String {
     s.replace('-', "−")
 }
 
+/// `10 mm`: a value as results are shown (4 significant digits).
+fn value(v: f64, unit: &str) -> String {
+    if unit.is_empty() {
+        num_sig(v, 4)
+    } else {
+        format!("{} {unit}", num_sig(v, 4))
+    }
+}
+
+/// `limit = 10 mm` (or just the value when the label is empty).
+fn labelled(label: &str, v: f64, unit: &str) -> String {
+    if label.trim().is_empty() {
+        value(v, unit)
+    } else {
+        format!("{} = {}", label.trim(), value(v, unit))
+    }
+}
+
+const REF_COLOR: &str = "#b3202c";
+
 fn with_unit(label: &str, unit: &str) -> String {
     if unit.is_empty() {
         label.to_string()
@@ -160,7 +180,56 @@ pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
             }
         ));
     }
+    for r in &plot.ref_lines {
+        if r.axis == 'x' {
+            out.push_str(&format!(
+                "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"{REF_COLOR}\" stroke-width=\"1.4\" stroke-dasharray=\"6 4\"/>",
+                sx(r.value),
+                mt + ph
+            ));
+        } else if r.value >= y.min && r.value <= y.max {
+            out.push_str(&format!(
+                "<line x1=\"{ml}\" x2=\"{0}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"{REF_COLOR}\" stroke-width=\"1.4\" stroke-dasharray=\"6 4\"/>",
+                ml + pw,
+                sy(r.value)
+            ));
+        }
+    }
     out.push_str("</g>");
+    for r in &plot.ref_lines {
+        let text = labelled(
+            &r.label,
+            r.value,
+            if r.axis == 'x' { &x.unit } else { &y.unit },
+        );
+        let (tx, ty, anchor) = if r.axis == 'x' {
+            (sx(r.value) + 4.0, mt + 12.0, "start")
+        } else {
+            (ml + pw - 4.0, sy(r.value) - 5.0, "end")
+        };
+        out.push_str(&format!(
+            "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" class=\"tick\" style=\"fill:{REF_COLOR}\">{}</text>",
+            esc(&text)
+        ));
+    }
+    for m in &plot.markers {
+        for (i, yv) in m.ys.iter().enumerate() {
+            let Some(yv) = yv.filter(|v| *v >= y.min && *v <= y.max) else {
+                continue;
+            };
+            let (cx, cy) = (sx(m.x), sy(yv));
+            let right = cx > ml + pw * 0.7;
+            out.push_str(&format!(
+                "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"4\" fill=\"{0}\" stroke=\"#fff\" stroke-width=\"1.5\"/>\
+                 <text x=\"{1:.1}\" y=\"{2:.1}\" text-anchor=\"{3}\" class=\"tick\" style=\"fill:{0}\">{4}</text>",
+                COLORS[i % COLORS.len()].0,
+                if right { cx - 7.0 } else { cx + 7.0 },
+                cy - 7.0,
+                if right { "end" } else { "start" },
+                esc(&labelled(&m.label, yv, &y.unit))
+            ));
+        }
+    }
     out.push_str(&format!(
         "<text x=\"{ml}\" y=\"{}\" class=\"axis\">{}</text>\
          <text x=\"{}\" y=\"{}\" text-anchor=\"end\" class=\"axis\">{}</text>",
@@ -263,6 +332,40 @@ pub(crate) fn pgfplots(plot: &Plot, spec: &Spec) -> String {
             .collect();
         out.push_str(&format!("\\legend{{{}}}\n", names.join(",")));
     }
+    for r in &plot.ref_lines {
+        let text = latex::text(&labelled(
+            &r.label,
+            r.value,
+            if r.axis == 'x' {
+                &plot.x.unit
+            } else {
+                &plot.y.unit
+            },
+        ));
+        if r.axis == 'x' {
+            out.push_str(&format!(
+                "\\draw[red!70!black, dashed, thick] (axis cs:{0},{1}) -- (axis cs:{0},{2}) node[pos=1, anchor=north west, font=\\footnotesize] {{{text}}};\n",
+                r.value, plot.y.min, plot.y.max
+            ));
+        } else {
+            out.push_str(&format!(
+                "\\draw[red!70!black, dashed, thick] (axis cs:{1},{0}) -- (axis cs:{2},{0}) node[pos=1, anchor=south east, font=\\footnotesize] {{{text}}};\n",
+                r.value, plot.x.min, plot.x.max
+            ));
+        }
+    }
+    for m in &plot.markers {
+        for (i, yv) in m.ys.iter().enumerate() {
+            let Some(yv) = yv else { continue };
+            out.push_str(&format!(
+                "\\addplot[only marks, mark=*, color=lemma{}, forget plot] coordinates {{({},{})}} node[pos=1, anchor=south east, font=\\footnotesize] {{{}}};\n",
+                (b'A' + (i % COLORS.len()) as u8) as char,
+                m.x,
+                yv,
+                latex::text(&labelled(&m.label, *yv, &plot.y.unit))
+            ));
+        }
+    }
     out.push_str("\\end{axis}\n\\end{tikzpicture}\n\\end{center}\n");
     out
 }
@@ -292,6 +395,48 @@ pub(crate) fn table(plot: &Plot, spec: &Spec) -> String {
             }
         }
         out.push('\n');
+    }
+    if !plot.ref_lines.is_empty() || !plot.markers.is_empty() {
+        out.push('\n');
+    }
+    for r in &plot.ref_lines {
+        let unit = if r.axis == 'x' {
+            &plot.x.unit
+        } else {
+            &plot.y.unit
+        };
+        let name = if r.label.trim().is_empty() {
+            "line"
+        } else {
+            r.label.trim()
+        };
+        out.push_str(&format!(
+            "- {name}: {} = {}\n",
+            if r.axis == 'x' {
+                spec.var.as_str()
+            } else {
+                "y"
+            },
+            value(r.value, unit)
+        ));
+    }
+    for m in &plot.markers {
+        let name = if m.label.trim().is_empty() {
+            "marker"
+        } else {
+            m.label.trim()
+        };
+        let at = format!("{} = {}", spec.var, value(m.x, &plot.x.unit));
+        let ys: Vec<String> = plot
+            .traces
+            .iter()
+            .zip(&m.ys)
+            .map(|(t, y)| match y {
+                Some(y) => format!("{} = {}", t.label, value(*y, &plot.y.unit)),
+                None => format!("{} undefined", t.label),
+            })
+            .collect();
+        out.push_str(&format!("- {name} at {at}: {}\n", ys.join(", ")));
     }
     out
 }
