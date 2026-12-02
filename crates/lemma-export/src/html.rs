@@ -57,7 +57,10 @@ pub fn mathml(p: &Pretty) -> String {
             format!("<msub>{}{sub}</msub>", group(a))
         }
         Pretty::Sqrt(a) => format!("<msqrt>{}</msqrt>", mathml(a)),
-        Pretty::Paren(a) => format!("<mrow><mo>(</mo>{}<mo>)</mo></mrow>", mathml(a)),
+        Pretty::Paren(a) => format!(
+            "<mrow><mo lspace=\"0\" rspace=\"0\">(</mo>{}<mo lspace=\"0\" rspace=\"0\">)</mo></mrow>",
+            mathml(a)
+        ),
         Pretty::Abs(a) => format!("<mrow><mo>|</mo>{}<mo>|</mo></mrow>", mathml(a)),
     }
 }
@@ -163,6 +166,9 @@ mi.v { font-style: italic; }
 .hole { color: #2f6fdb; }
 .res { color: #1f56b3; font: 600 1.15rem 'Cambria Math', 'STIX Two Math', serif; }
 .err { color: #c62f3a; font-size: .85rem; }
+svg.plot { display: block; width: 100%; max-width: 44rem; height: auto; break-inside: avoid; }
+svg.plot .tick { font: 11px 'Segoe UI', system-ui, sans-serif; fill: #6b7686; }
+svg.plot .axis { font: italic 13px Cambria, 'STIX Two Text', serif; fill: #1b2330; }
 .note { font-style: italic; color: #6b7686; margin: .3rem 0; }
 .gap { height: .5rem; }
 .md h2, .md h3, .md h4 { margin: .2rem 0 .4rem; }
@@ -197,6 +203,10 @@ pub fn write(doc: &Document, engine: &str) -> String {
                     match &item.block {
                         Block::Text(md) => markdown(md),
                         Block::Calc(ls) => calc(ls),
+                        Block::Plot(plot) => match &plot.result {
+                            Ok(p) => crate::plots::svg(p, &plot.spec),
+                            Err(e) => format!("<p class=\"err\">Plot: {}</p>", esc(e)),
+                        },
                     }
                 ));
             }

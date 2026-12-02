@@ -385,8 +385,9 @@ try {
     const html = execFileSync(exe, ["export", fileOut, "--to", "html", "-o", "-"], { encoding: "utf8" });
     const tex = execFileSync(exe, ["export", fileOut, "--to", "tex", "-o", "-"], { encoding: "utf8" });
     check(
-      html.includes("<mfrac>") && html.includes("≈ 31.26 mm") && tex.includes("\\approx 31.26\\,\\mathrm{mm}"),
-      "CLI `lemma export` writes HTML and LaTeX from the browser's file",
+      html.includes("<mfrac>") && html.includes("≈ 31.26 mm") && tex.includes("\\approx 31.26\\,\\mathrm{mm}") &&
+        html.includes('<svg class="plot"') && tex.includes("\\addplot"),
+      "CLI `lemma export` writes HTML and LaTeX (with the plots) from the browser's file",
     );
   } else {
     console.log("skip: no built lemma binary for the CLI cross-check");

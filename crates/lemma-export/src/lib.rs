@@ -14,5 +14,6 @@ pub mod ir;
 pub mod latex;
 pub mod markdown;
 mod md_parse;
+mod plots;
 
 pub use ir::{Block, BoxResult, Document, Item, Line, Row, document, evaluate};

@@ -1,0 +1,297 @@
+//! Plots in exports: SVG (HTML), pgfplots (LaTeX) and a value table (Markdown), all from the
+//! same computed plot, so they show what the app shows.
+
+use crate::html::esc;
+use crate::latex;
+use lemma_plot::{Plot, Spec};
+
+/// Okabe–Ito colors (colorblind-safe), the app's order.
+const COLORS: [(&str, [u8; 3]); 6] = [
+    ("#0072B2", [0, 114, 178]),
+    ("#D55E00", [213, 94, 0]),
+    ("#009E73", [0, 158, 115]),
+    ("#CC79A7", [204, 121, 167]),
+    ("#E69F00", [230, 159, 0]),
+    ("#56B4E9", [86, 180, 233]),
+];
+const DASHES: [&str; 6] = ["", "7 4", "2 3", "9 3 2 3", "4 4", "1 2"];
+
+/// Short number for ticks (6 significant digits, real minus sign).
+pub(crate) fn num(v: f64) -> String {
+    num_sig(v, 6)
+}
+
+/// `v` with `sig` significant digits, trailing zeros removed, real minus sign.
+fn num_sig(v: f64, sig: i32) -> String {
+    if v == 0.0 || !v.is_finite() {
+        return "0".into();
+    }
+    let a = v.abs();
+    let s = if !(1e-3..1e6).contains(&a) {
+        format!("{v:.2e}")
+    } else {
+        let digits = (sig - 1 - a.log10().floor() as i32).clamp(0, 12) as usize;
+        let t = format!("{v:.digits$}");
+        if t.contains('.') {
+            t.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            t
+        }
+    };
+    s.replace('-', "−")
+}
+
+fn with_unit(label: &str, unit: &str) -> String {
+    if unit.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} ({unit})")
+    }
+}
+
+fn y_name(spec: &Spec, plot: &Plot) -> String {
+    match plot.traces.as_slice() {
+        [one] => one.label.clone(),
+        _ => spec.traces.join(", "),
+    }
+}
+
+/// At most `max` points of a polyline (every k-th, keeping the last).
+fn thin(seg: &[[f64; 2]], max: usize) -> Vec<[f64; 2]> {
+    if seg.len() <= max {
+        return seg.to_vec();
+    }
+    let step = seg.len().div_ceil(max);
+    let mut out: Vec<[f64; 2]> = seg.iter().step_by(step).copied().collect();
+    if let Some(last) = seg.last() {
+        if out.last() != Some(last) {
+            out.push(*last);
+        }
+    }
+    out
+}
+
+/// Values far outside the axis are pulled in (still outside, so clipping hides them): TeX
+/// cannot handle 10¹⁶, and the visible part of the curve does not change noticeably.
+fn clamp_y(plot: &Plot, y: f64) -> f64 {
+    let span = (plot.y.max - plot.y.min).abs().max(f64::MIN_POSITIVE);
+    y.clamp(plot.y.min - 20.0 * span, plot.y.max + 20.0 * span)
+}
+
+/// The chart as standalone SVG (the app's look, without the hover readout).
+pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
+    let (w, h) = (640.0, 280.0);
+    let (ml, mr, mt, mb) = (58.0, 16.0, 26.0, 38.0);
+    let (pw, ph) = (w - ml - mr, h - mt - mb);
+    let (x, y) = (&plot.x, &plot.y);
+    let sx = |v: f64| ml + (v - x.min) / (x.max - x.min).max(f64::MIN_POSITIVE) * pw;
+    let sy = |v: f64| mt + ph - (v - y.min) / (y.max - y.min).max(f64::MIN_POSITIVE) * ph;
+    let mut out = format!(
+        "<svg class=\"plot\" viewBox=\"0 0 {w} {h}\" role=\"img\" aria-label=\"{}\" xmlns=\"http://www.w3.org/2000/svg\">",
+        esc(&format!(
+            "Plot of {} for {} from {} to {}",
+            spec.traces.join(", "),
+            spec.var,
+            spec.from,
+            spec.to
+        ))
+    );
+    let id = format!("c{:x}", (x.min.to_bits() ^ y.max.to_bits()) & 0xffff_ffff);
+    out.push_str(&format!(
+        "<defs><clipPath id=\"{id}\"><rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\"/></clipPath></defs>\
+         <rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\" fill=\"#fff\" stroke=\"#c8ced8\"/>"
+    ));
+    for t in &x.ticks {
+        out.push_str(&format!(
+            "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#e4e8ee\"/>\
+             <text x=\"{0:.1}\" y=\"{2}\" text-anchor=\"middle\" class=\"tick\">{3}</text>",
+            sx(*t),
+            mt + ph,
+            mt + ph + 15.0,
+            num(*t)
+        ));
+    }
+    for t in &y.ticks {
+        out.push_str(&format!(
+            "<line x1=\"{ml}\" x2=\"{0}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#e4e8ee\"/>\
+             <text x=\"{2}\" y=\"{3:.1}\" text-anchor=\"end\" class=\"tick\">{4}</text>",
+            ml + pw,
+            sy(*t),
+            ml - 6.0,
+            sy(*t) + 4.0,
+            num(*t)
+        ));
+    }
+    if y.min < 0.0 && y.max > 0.0 {
+        out.push_str(&format!(
+            "<line x1=\"{ml}\" x2=\"{}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#4f5a6b\" stroke-opacity=\".6\"/>",
+            ml + pw,
+            sy(0.0)
+        ));
+    }
+    if x.min < 0.0 && x.max > 0.0 {
+        out.push_str(&format!(
+            "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#4f5a6b\" stroke-opacity=\".6\"/>",
+            sx(0.0),
+            mt + ph
+        ));
+    }
+    out.push_str(&format!("<g clip-path=\"url(#{id})\">"));
+    for (i, t) in plot.traces.iter().enumerate() {
+        let mut d = String::new();
+        for seg in &t.segments {
+            for (k, [px, py]) in thin(seg, 1500).iter().enumerate() {
+                d.push_str(&format!(
+                    "{}{:.1} {:.1}",
+                    if k == 0 { "M" } else { "L" },
+                    sx(*px),
+                    sy(clamp_y(plot, *py))
+                ));
+            }
+        }
+        let dash = DASHES[i % DASHES.len()];
+        out.push_str(&format!(
+            "<path d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2.2\" stroke-linejoin=\"round\"{}/>",
+            COLORS[i % COLORS.len()].0,
+            if dash.is_empty() {
+                String::new()
+            } else {
+                format!(" stroke-dasharray=\"{dash}\"")
+            }
+        ));
+    }
+    out.push_str("</g>");
+    out.push_str(&format!(
+        "<text x=\"{ml}\" y=\"{}\" class=\"axis\">{}</text>\
+         <text x=\"{}\" y=\"{}\" text-anchor=\"end\" class=\"axis\">{}</text>",
+        mt - 9.0,
+        esc(&with_unit(&y_name(spec, plot), &y.unit)),
+        ml + pw,
+        h - 4.0,
+        esc(&with_unit(&spec.var, &x.unit))
+    ));
+    if plot.traces.len() > 1 {
+        for (i, t) in plot.traces.iter().enumerate() {
+            let (lx, ly) = (ml + 10.0 + i as f64 * 130.0, mt + 12.0);
+            out.push_str(&format!(
+                "<line x1=\"{lx}\" x2=\"{}\" y1=\"{ly}\" y2=\"{ly}\" stroke=\"{}\" stroke-width=\"2.2\"/>\
+                 <text x=\"{}\" y=\"{}\" class=\"tick\">{}</text>",
+                lx + 22.0,
+                COLORS[i % COLORS.len()].0,
+                lx + 27.0,
+                ly + 4.0,
+                esc(&t.label)
+            ));
+        }
+    }
+    out.push_str("</svg>");
+    out
+}
+
+/// Color definitions for the LaTeX preamble.
+pub(crate) fn latex_colors() -> String {
+    COLORS
+        .iter()
+        .enumerate()
+        .map(|(i, (_, [r, g, b]))| {
+            format!(
+                "\\definecolor{{lemma{}}}{{RGB}}{{{r},{g},{b}}}\n",
+                (b'A' + i as u8) as char
+            )
+        })
+        .collect()
+}
+
+/// The chart as a pgfplots axis.
+pub(crate) fn pgfplots(plot: &Plot, spec: &Spec) -> String {
+    let list = |v: &[f64]| {
+        v.iter()
+            .map(|t| format!("{t}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let label = |name: &str, unit: &str| {
+        let math = format!("${}$", latex::math_text(name));
+        if unit.is_empty() {
+            math
+        } else {
+            format!("{math} ({})", latex::text(unit))
+        }
+    };
+    let mut out = format!(
+        "\\begin{{center}}\n\\begin{{tikzpicture}}\n\\begin{{axis}}[width=0.92\\linewidth, height=6.2cm,\n  \
+         xmin={}, xmax={}, ymin={}, ymax={},\n  xtick={{{}}}, ytick={{{}}},\n  \
+         xlabel={{{}}}, ylabel={{{}}},\n  grid=major, grid style={{gray!25}}, axis background/.style={{fill=white}},\n  \
+         legend pos=north west, legend cell align=left]\n",
+        plot.x.min,
+        plot.x.max,
+        plot.y.min,
+        plot.y.max,
+        list(&plot.x.ticks),
+        list(&plot.y.ticks),
+        label(&spec.var, &plot.x.unit),
+        label(&y_name(spec, plot), &plot.y.unit),
+    );
+    let styles = [
+        "solid",
+        "dashed",
+        "dotted",
+        "dashdotted",
+        "densely dashed",
+        "loosely dotted",
+    ];
+    for (i, t) in plot.traces.iter().enumerate() {
+        for (k, seg) in t.segments.iter().enumerate() {
+            let coords: String = thin(seg, 400)
+                .iter()
+                .map(|[x, y]| format!("({x:.6e},{:.6e})", clamp_y(plot, *y)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!(
+                "\\addplot[color=lemma{}, {}, thick, no markers{}] coordinates {{{coords}}};\n",
+                (b'A' + (i % COLORS.len()) as u8) as char,
+                styles[i % styles.len()],
+                if k > 0 { ", forget plot" } else { "" }
+            ));
+        }
+    }
+    if plot.traces.len() > 1 {
+        let names: Vec<String> = plot
+            .traces
+            .iter()
+            .map(|t| format!("${}$", latex::math_text(&t.label)))
+            .collect();
+        out.push_str(&format!("\\legend{{{}}}\n", names.join(",")));
+    }
+    out.push_str("\\end{axis}\n\\end{tikzpicture}\n\\end{center}\n");
+    out
+}
+
+/// Values at the bottom-axis ticks, as a Markdown table (Markdown has no drawings).
+pub(crate) fn table(plot: &Plot, spec: &Spec) -> String {
+    let mut out = format!("| {} |", with_unit(&spec.var, &plot.x.unit));
+    for t in &plot.traces {
+        out.push_str(&format!(" {} |", with_unit(&t.label, &plot.y.unit)));
+    }
+    out.push_str(&format!("\n|---|{}\n", "---:|".repeat(plot.traces.len())));
+    for x in &plot.x.ticks {
+        out.push_str(&format!("| {} |", num(*x)));
+        for t in &plot.traces {
+            let near = t
+                .segments
+                .iter()
+                .flatten()
+                .min_by(|a, b| (a[0] - x).abs().total_cmp(&(b[0] - x).abs()));
+            let tol = (plot.x.max - plot.x.min).abs() * 1e-3;
+            match near {
+                Some([px, py]) if (px - x).abs() <= tol => {
+                    // As results are shown: 4 significant digits.
+                    out.push_str(&format!(" {} |", num_sig(*py, 4)));
+                }
+                _ => out.push_str(" — |"),
+            }
+        }
+        out.push('\n');
+    }
+    out
+}

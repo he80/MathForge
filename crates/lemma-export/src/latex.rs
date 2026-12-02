@@ -390,6 +390,14 @@ fn calc(ls: &[Line], out: &mut String) {
     flush(&mut group, out);
 }
 
+fn has_plots(doc: &Document) -> bool {
+    doc.pages
+        .iter()
+        .flatten()
+        .flat_map(|r| &r.items)
+        .any(|i| matches!(i.block, Block::Plot(_)))
+}
+
 /// The whole document. `source` names the file it came from (for the header comment).
 pub fn write(doc: &Document, source: &str, engine: &str) -> String {
     let paper = if doc.unit_system == "US" {
@@ -405,6 +413,7 @@ pub fn write(doc: &Document, source: &str, engine: &str) -> String {
          \\usepackage{{amsmath,amssymb}}\n\
          \\usepackage{{xcolor}}\n\
          \\usepackage[hidelinks]{{hyperref}}\n\
+         {}\
          \\setlength{{\\parindent}}{{0pt}}\n\
          \\setlength{{\\parskip}}{{0.5em}}\n\
          \\begin{{document}}\n\n\
@@ -412,6 +421,14 @@ pub fn write(doc: &Document, source: &str, engine: &str) -> String {
          {{\\small {}\\par}}\n\
          \\medskip\\hrule\\medskip\n\n",
         source.replace(['\n', '\r'], " "),
+        if has_plots(doc) {
+            format!(
+                "\\usepackage{{pgfplots}}\n\\pgfplotsset{{compat=1.16}}\n{}",
+                crate::plots::latex_colors()
+            )
+        } else {
+            String::new()
+        },
         text(if doc.title.is_empty() {
             "Untitled"
         } else {
@@ -432,6 +449,14 @@ pub fn write(doc: &Document, source: &str, engine: &str) -> String {
                 match &item.block {
                     Block::Text(md) => markdown(md, &mut body),
                     Block::Calc(ls) => calc(ls, &mut body),
+                    Block::Plot(plot) => match &plot.result {
+                        Ok(p) => body.push_str(&crate::plots::pgfplots(p, &plot.spec)),
+                        Err(e) => body.push_str(&format!(
+                            "\\textit{{\\color{{red}}Plot of {}: {}}}\\par\n",
+                            text(&plot.spec.traces.join(", ")),
+                            text(e)
+                        )),
+                    },
                 }
                 if n == 1 {
                     out.push_str(&body);

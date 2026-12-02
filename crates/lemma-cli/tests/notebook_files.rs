@@ -208,3 +208,48 @@ fn pdf_export_explains_what_to_do_instead() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("Print / Save as PDF"));
 }
+
+fn plot_region(id: &str, y: i64, trace: &str, range: &str) -> Region {
+    let mut r = sheet(id, 1000, y, "");
+    r.kind = "plot".into();
+    r.text = None;
+    r.extra
+        .insert("traces".into(), json!([{ "y": [trace], "x": "x" }]));
+    r.extra.insert("x".into(), json!({ "range": [range] }));
+    r.extra.insert("y".into(), json!({ "range": "auto" }));
+    r
+}
+
+#[test]
+fn exports_plots() {
+    let beam = "L = 2.5 m\nP = 10 kN\nE = 200 GPa\nI = 8.33e6 mm^4\nw(x) = P·x²·(3L − x)/(6·E·I)";
+    let nb = notebook(
+        "Beam",
+        vec![
+            // Above the definitions: it sees nothing, so it reports why instead of a curve.
+            plot_region("G0", 0, "w(x)", "0 ‥ L"),
+            sheet("S", 1000, 1000, beam),
+            plot_region("G1", 9000, "w(x)", "0 ‥ L"),
+        ],
+    );
+
+    let html = export(&nb, "html");
+    assert!(html.contains("<svg class=\"plot\""), "{html}");
+    assert!(html.contains(">w(x) (mm)</text>"), "{html}");
+    assert!(html.contains(">x (m)</text>"), "{html}");
+    assert!(html.contains("<p class=\"err\">Plot: "), "{html}");
+
+    let tex = export(&nb, "tex");
+    for expected in [
+        r"\usepackage{pgfplots}",
+        r"\addplot[color=lemmaA, solid, thick, no markers]",
+        "xtick={0,0.5,1,1.5,2,2.5}",
+        r"xlabel={$x$ (m)}",
+    ] {
+        assert!(tex.contains(expected), "missing {expected}:\n{tex}");
+    }
+
+    let md = export(&nb, "md");
+    assert!(md.contains("| x (m) | w(x) (mm) |"), "{md}");
+    assert!(md.contains("| 2.5 | 31.26 |"), "{md}");
+}

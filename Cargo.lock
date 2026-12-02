@@ -303,6 +303,8 @@ version = "0.0.0"
 dependencies = [
  "lemma-core",
  "lemma-format",
+ "lemma-plot",
+ "serde_json",
 ]
 
 [[package]]

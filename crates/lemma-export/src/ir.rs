@@ -125,6 +125,16 @@ pub enum Block {
     Text(String),
     /// Calculation lines.
     Calc(Vec<Line>),
+    /// A plot (BLUEPRINT §2.5) and what was computed for it.
+    Plot(Box<PlotBlock>),
+}
+
+/// See [`Block::Plot`].
+pub struct PlotBlock {
+    /// What to draw.
+    pub spec: lemma_plot::Spec,
+    /// The curves, or why there are none.
+    pub result: Result<lemma_plot::Plot, String>,
 }
 
 /// One calculation line.
@@ -255,6 +265,38 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
         .collect()
 }
 
+/// Reads a SPEC-001 `plot` region (`traces[].y`, `traces[0].x`, `x.range ["a ‥ b"]`, units).
+pub fn plot_spec(r: &Region) -> lemma_plot::Spec {
+    let str_at = |v: Option<&serde_json::Value>| -> Option<String> {
+        v.and_then(|v| v.as_array())
+            .and_then(|a| a.first())
+            .and_then(|s| s.as_str())
+            .map(str::to_string)
+    };
+    let traces = r.extra.get("traces").and_then(|t| t.as_array());
+    let axis = |name: &str| r.extra.get(name);
+    let range = str_at(axis("x").and_then(|x| x.get("range"))).unwrap_or_default();
+    let (from, to) = range
+        .split_once('‥')
+        .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+        .unwrap_or(("0".into(), range.trim().to_string()));
+    lemma_plot::Spec {
+        traces: traces
+            .map(|ts| ts.iter().filter_map(|t| str_at(t.get("y"))).collect())
+            .unwrap_or_default(),
+        var: traces
+            .and_then(|ts| ts.first())
+            .and_then(|t| t.get("x"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("x")
+            .to_string(),
+        from,
+        to,
+        x_unit: str_at(axis("x").and_then(|x| x.get("unit"))),
+        y_unit: str_at(axis("y").and_then(|y| y.get("unit"))),
+    }
+}
+
 fn width_lu(r: &Region) -> i64 {
     r.props
         .get("width")
@@ -274,26 +316,26 @@ pub fn document(nb: &Notebook) -> Document {
             .unwrap_or_default()
     };
     let tolerance = nb.row_tolerance();
+    let settings = settings(nb);
+    let shown_kind = |r: &Region| matches!(r.kind.as_str(), "sheet" | "text" | "plot");
+    // Plots see the calculation lines before them in reading order (SPEC-001 §3, §7.2).
+    let mut sheet_so_far: Vec<String> = Vec::new();
     let mut pages = Vec::new();
     for page in nb.pages_in_order() {
+        if page.scope == "isolated" {
+            sheet_so_far.clear();
+        }
         let x = |r: &Region| match r.anchor {
             Anchor::Canvas { x, .. } => x,
             Anchor::Flow { .. } => 0,
         };
-        let shown: Vec<&Region> = page
-            .regions
-            .iter()
-            .filter(|r| r.kind == "sheet" || r.kind == "text")
-            .collect();
+        let shown: Vec<&Region> = page.regions.iter().filter(|r| shown_kind(r)).collect();
         let left = shown.iter().map(|r| x(r)).min().unwrap_or(0);
         let right = shown.iter().map(|r| x(r) + width_lu(r)).max().unwrap_or(1);
         let span = (right - left).max(1) as f64;
         let mut rows = Vec::new();
         for row in reading_rows(&page.regions, tolerance) {
-            let row: Vec<&Region> = row
-                .into_iter()
-                .filter(|r| r.kind == "sheet" || r.kind == "text")
-                .collect();
+            let row: Vec<&Region> = row.into_iter().filter(|r| shown_kind(r)).collect();
             let single = row.len() == 1;
             let items: Vec<Item> = row
                 .into_iter()
@@ -303,10 +345,19 @@ pub fn document(nb: &Notebook) -> Document {
                     } else {
                         (width_lu(r) as f64 / span).min(1.0)
                     },
-                    block: if r.kind == "sheet" {
-                        Block::Calc(lines_of(&r.id))
-                    } else {
-                        Block::Text(r.markdown.clone().unwrap_or_default())
+                    block: match r.kind.as_str() {
+                        "sheet" => {
+                            sheet_so_far.push(r.text.clone().unwrap_or_default());
+                            Block::Calc(lines_of(&r.id))
+                        }
+                        "plot" => {
+                            let spec = plot_spec(r);
+                            let result =
+                                lemma_plot::plot(&sheet_so_far.join("\n"), &settings, &spec)
+                                    .map_err(|d| d.message);
+                            Block::Plot(Box::new(PlotBlock { spec, result }))
+                        }
+                        _ => Block::Text(r.markdown.clone().unwrap_or_default()),
                     },
                 })
                 .collect();

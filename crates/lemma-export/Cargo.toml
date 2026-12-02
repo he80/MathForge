@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 lemma-core.workspace = true
 lemma-format.workspace = true
+lemma-plot.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

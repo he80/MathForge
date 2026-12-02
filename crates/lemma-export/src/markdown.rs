@@ -70,6 +70,23 @@ pub fn write(doc: &Document, engine: &str) -> String {
                         }
                     }
                     Block::Calc(ls) => calc(ls, &mut out),
+                    Block::Plot(plot) => {
+                        let (spec, result) = (&plot.spec, &plot.result);
+                        let what = format!(
+                            "*Plot of {} for {} from {} to {}*",
+                            spec.traces.join(", "),
+                            spec.var,
+                            spec.from,
+                            spec.to
+                        );
+                        match result {
+                            Ok(p) => out.push_str(&format!(
+                                "{what} (values; the HTML and LaTeX exports draw it):\n\n{}\n",
+                                crate::plots::table(p, spec)
+                            )),
+                            Err(e) => out.push_str(&format!("{what}\n\n> ✕ {e}\n\n")),
+                        }
+                    }
                 }
             }
         }
