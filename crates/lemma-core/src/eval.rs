@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use lemma_units::{
-    BaseDim, Diag, Dim, DisplayOptions, Number, Quantity, System, Unit, UnitContext, db,
+    BaseDim, Diag, Dim, DisplayOptions, Exp, Number, Quantity, System, Unit, UnitContext, db,
     format_quantity,
 };
 use num_bigint::BigInt;
@@ -16,6 +16,7 @@ use num_traits::{One, ToPrimitive};
 use crate::RegionResult;
 use crate::ast::{Expr, Region, RelOp};
 use crate::linear::parse_region;
+use crate::numeric;
 
 /// Solver mode (SPEC-001 §7.8). Modes never change values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,7 +208,575 @@ impl Ctx<'_> {
             Expr::ApplyOrMul(name, args) => self.apply_or_mul(name, args, env),
             Expr::Compare(first, chain) => self.compare(first, chain, env),
             Expr::Hole => Err(d("E-PARSE-EMPTY-SLOT", "fill in the empty box □")),
+            Expr::Integral { var, lo, hi, body } => q(self.integral(var, lo, hi, body, env)?),
+            Expr::Sum { var, lo, hi, body } => q(self.sum(var, lo, hi, body, env)?),
+            Expr::Derivative { var, body } => q(self.derivative(var, body, env)?),
+            Expr::Root { var, body, range } => {
+                let start = match range {
+                    Some((lo, hi)) => {
+                        let (a, b) = self.limits(lo, hi, env)?;
+                        Start::Range(a, b)
+                    }
+                    None => self.start_of(var, None, &[body], env)?,
+                };
+                q(self.root(var, body, start, env)?)
+            }
         }
+    }
+
+    /// Limits of an integral or a search range: a plain 0 takes the other end's unit (`0 … L`).
+    fn limits(&mut self, lo: &Expr, hi: &Expr, env: &Env) -> Result<(Quantity, Quantity), Diag> {
+        let (mut a, mut b) = (self.quantity(lo, env)?, self.quantity(hi, env)?);
+        let zero = |q: &Quantity| q.dim == Dim::DIMENSIONLESS && q.value.is_zero();
+        if zero(&a) {
+            a = Quantity {
+                value: a.value.clone(),
+                point: false,
+                ..b.clone()
+            };
+        } else if zero(&b) {
+            b = Quantity {
+                value: b.value.clone(),
+                point: false,
+                ..a.clone()
+            };
+        }
+        if !a.dim.compatible(&b.dim) {
+            return Err(d(
+                "E-DIM-LIMITS",
+                format!(
+                    "the limits are {} and {}",
+                    a.dim.describe(),
+                    b.dim.describe()
+                ),
+            ));
+        }
+        let (fa, fb) = (a.value.to_f64(), b.value.to_f64());
+        if !(fa.is_finite() && fb.is_finite()) {
+            return Err(d("E-DOMAIN", "the limits must be finite numbers"));
+        }
+        Ok((a, b))
+    }
+
+    /// `∫_lo^hi body dvar`: adaptive Gauss–Kronrod in SI; the result carries body·var units.
+    fn integral(
+        &mut self,
+        var: &str,
+        lo: &Expr,
+        hi: &Expr,
+        body: &Expr,
+        env: &Env,
+    ) -> Result<Quantity, Diag> {
+        let (a, b) = self.limits(lo, hi, env)?;
+        let like = Quantity {
+            point: false,
+            kind: None,
+            ..b.clone()
+        };
+        let (fa, fb) = (a.value.to_f64(), b.value.to_f64());
+        let mut local = env.clone();
+        // The integrand's dimension (and its warnings, once) from the midpoint.
+        bind(&mut local, var, &like, 0.5 * (fa + fb));
+        let dim = self.quantity(body, &local)?.dim;
+        let settings = self.settings;
+        let mut f = |t: f64| -> Result<f64, Diag> {
+            bind(&mut local, var, &like, t);
+            let q = Ctx {
+                settings,
+                diags: Vec::new(),
+            }
+            .quantity(body, &local)?;
+            let v = q.value.to_f64();
+            if !q.dim.compatible(&dim) || !v.is_finite() {
+                return Err(d(
+                    "E-DOMAIN",
+                    format!("the integrand is undefined or changes dimension at {var} = {t} (SI)"),
+                ));
+            }
+            Ok(v)
+        };
+        let (v, err) = numeric::integrate(&mut f, fa, fb, 1e-10)?;
+        if err > 1e-6 * v.abs().max(f64::MIN_POSITIVE) {
+            self.diags.push(d(
+                "W-INTEGRAL-ACCURACY",
+                format!(
+                    "the integral is uncertain by about {}% (the integrand may jump or blow up)",
+                    percent(err, v)
+                ),
+            ));
+        }
+        let value = Quantity {
+            value: Number::Float(v),
+            dim,
+            point: false,
+            kind: None,
+        };
+        value.times(&unit_of(&like), &mut self.diags)
+    }
+
+    /// `Σ_{var=lo}^{hi} body`, exactly.
+    fn sum(
+        &mut self,
+        var: &str,
+        lo: &Expr,
+        hi: &Expr,
+        body: &Expr,
+        env: &Env,
+    ) -> Result<Quantity, Diag> {
+        let whole = |q: Quantity| {
+            q.value
+                .as_integer()
+                .filter(|_| q.dim == Dim::DIMENSIONLESS)
+                .and_then(|n| n.to_i64())
+                .ok_or_else(|| d("E-DOMAIN", "the limits of a sum must be whole numbers"))
+        };
+        let (a, b) = (
+            whole(self.quantity(lo, env)?)?,
+            whole(self.quantity(hi, env)?)?,
+        );
+        if b.saturating_sub(a) > 100_000 {
+            return Err(d("E-DOMAIN", "a sum of more than 100000 terms"));
+        }
+        let mut local = env.clone();
+        let mut total: Option<Quantity> = None;
+        for k in a..=b {
+            local.vars.insert(
+                var.to_string(),
+                Binding::Value(Value::Q(Quantity::number(Number::int(k)))),
+            );
+            let t = self.quantity(body, &local)?;
+            total = Some(match total {
+                None => t,
+                Some(s) => s.plus(&t)?,
+            });
+        }
+        Ok(total.unwrap_or_else(|| Quantity::number(Number::int(0))))
+    }
+
+    /// `d/dvar(body)` at the current value of `var` (Ridders' extrapolation).
+    fn derivative(&mut self, var: &str, body: &Expr, env: &Env) -> Result<Quantity, Diag> {
+        let x = match self.lookup(var, env) {
+            Ok(Value::Q(q)) => q,
+            Ok(_) => return Err(d("E-DOMAIN", format!("`{var}` is not a number"))),
+            Err(_) => {
+                return Err(d(
+                    "E-UNDEFINED",
+                    format!("define `{var}` above: the derivative is taken at its value"),
+                ));
+            }
+        };
+        let dim = self.quantity(body, env)?.dim;
+        let x0 = x.value.to_f64();
+        let like = Quantity {
+            kind: None,
+            ..x.clone()
+        };
+        let mut local = env.clone();
+        let settings = self.settings;
+        let mut f = |t: f64| -> Result<f64, Diag> {
+            bind(&mut local, var, &like, t);
+            let v = Ctx {
+                settings,
+                diags: Vec::new(),
+            }
+            .quantity(body, &local)?
+            .value
+            .to_f64();
+            if v.is_finite() {
+                Ok(v)
+            } else {
+                Err(d(
+                    "E-DOMAIN",
+                    "the expression is undefined next to this point",
+                ))
+            }
+        };
+        let h = if x0 == 0.0 { 1e-3 } else { 0.1 * x0.abs() };
+        let (v, _) = numeric::derivative(&mut f, x0, h)?;
+        let value = Quantity {
+            value: Number::Float(v),
+            dim,
+            point: false,
+            kind: None,
+        };
+        value.divided_by(&unit_of(&like), &mut self.diags)
+    }
+
+    /// Where a search for `var` starts: its guess, its current value, or 1 in the dimension
+    /// inferred from `exprs` (with `W-SOLVE-DEFAULT-GUESS`).
+    fn start_of(
+        &mut self,
+        var: &str,
+        guess: Option<&Expr>,
+        exprs: &[&Expr],
+        env: &Env,
+    ) -> Result<Start, Diag> {
+        let given = match guess {
+            Some(g) => Some(self.quantity(g, env)?),
+            None => match env.vars.get(var) {
+                Some(Binding::Value(Value::Q(q))) => Some(q.clone()),
+                _ => None,
+            },
+        };
+        match given {
+            Some(q) if q.dim != Dim::DIMENSIONLESS => Ok(Start::Guess(q)),
+            given => {
+                let dims = self.infer_dims(&[var.to_string()], exprs, env)?;
+                let value = given.map_or(Number::int(1), |q| q.value);
+                if guess.is_none() {
+                    self.diags.push(d(
+                        "W-SOLVE-DEFAULT-GUESS",
+                        format!(
+                            "no guess for `{var}`: starting from {} in SI; define `{var}` above or give a range",
+                            value.to_f64()
+                        ),
+                    ));
+                }
+                Ok(Start::Guess(Quantity {
+                    value,
+                    dim: dims[0],
+                    point: false,
+                    kind: None,
+                }))
+            }
+        }
+    }
+
+    /// `lhs − rhs` of an equation (or the expression itself), and the size of its terms, with
+    /// `var` set to `v` (SI). `None` where it cannot be evaluated.
+    fn residual(
+        &self,
+        body: &Expr,
+        local: &mut Env,
+        var: &str,
+        like: &Quantity,
+        v: f64,
+    ) -> Option<(f64, f64)> {
+        bind(local, var, like, v);
+        residual_in(self.settings, body, local)
+    }
+
+    /// The value of `var` where `body` (an equation `a ⩵ b`, or an expression) is zero:
+    /// Brent on a sign change in the range or nearest the guess, else Levenberg–Marquardt (for
+    /// roots that touch zero without crossing it).
+    fn root(&mut self, var: &str, body: &Expr, start: Start, env: &Env) -> Result<Quantity, Diag> {
+        let mut local = env.clone();
+        let (like, guess, bracket) = match start {
+            Start::Range(a, b) => {
+                let like = Quantity {
+                    point: false,
+                    kind: None,
+                    ..b.clone()
+                };
+                let (fa, fb) = (a.value.to_f64(), b.value.to_f64());
+                let mut g = |v: f64| self.residual(body, &mut local, var, &like, v).map(|r| r.0);
+                let bracket = numeric::scan_bracket(&mut g, fa, fb, 200);
+                if bracket.is_none() {
+                    return Err(d(
+                        "E-SOLVE-NO-CONVERGE",
+                        format!(
+                            "no solution for `{var}` in this range (the two sides never cross)"
+                        ),
+                    ));
+                }
+                (like, 0.5 * (fa + fb), bracket)
+            }
+            Start::Guess(q) => {
+                let x0 = q.value.to_f64();
+                let like = Quantity { kind: None, ..q };
+                let scale = if x0 == 0.0 { 1.0 } else { x0.abs() };
+                let mut g = |v: f64| self.residual(body, &mut local, var, &like, v).map(|r| r.0);
+                let bracket = numeric::bracket_near(&mut g, x0, scale);
+                (like, x0, bracket)
+            }
+        };
+        // The size against which "zero" is judged: the terms at the start, and at the answer.
+        let size_at = |v: f64, local: &mut Env| {
+            bind(local, var, &like, v);
+            residual_in(self.settings, body, local).map_or(0.0, |r| r.0.abs().max(r.1))
+        };
+        let mut size = size_at(guess, &mut local);
+        let found = match bracket {
+            Some((a, b, fa, fb)) => {
+                size = size.max(fa.abs()).max(fb.abs());
+                let mut g = |v: f64| self.residual(body, &mut local, var, &like, v).map(|r| r.0);
+                numeric::brent(&mut g, a, b, fa, fb)
+            }
+            None => {
+                let s = if guess == 0.0 { 1.0 } else { guess.abs() };
+                let r0 = size.max(f64::MIN_POSITIVE);
+                let mut g = |u: &[f64]| {
+                    self.residual(body, &mut local, var, &like, u[0] * s)
+                        .map(|r| vec![r.0 / r0])
+                };
+                numeric::solve_system(&mut g, &[guess / s], 200).map(|sol| sol.x[0] * s)
+            }
+        };
+        let accepted = found.filter(|&v| {
+            let at = self.residual(body, &mut local, var, &like, v);
+            at.is_some_and(|(res, terms)| {
+                res.abs() <= 1e-8 * terms.max(size).max(f64::MIN_POSITIVE)
+            })
+        });
+        match accepted {
+            Some(v) => Ok(Quantity {
+                value: Number::Float(v),
+                ..like
+            }),
+            None => Err(d(
+                "E-SOLVE-NO-CONVERGE",
+                format!("no solution found for `{var}`; try another guess or give a range"),
+            )),
+        }
+    }
+
+    /// A solve block (SPEC-001 §8): one unknown and one equation goes through [`Self::root`];
+    /// systems through Levenberg–Marquardt on unknowns scaled by their guesses.
+    fn solve_block(
+        &mut self,
+        unknowns: &[(String, Option<Expr>)],
+        constraints: &[Expr],
+        env: &Env,
+    ) -> Result<Vec<(String, Quantity)>, Diag> {
+        let names: Vec<String> = unknowns.iter().map(|u| u.0.clone()).collect();
+        if constraints.len() < unknowns.len() {
+            return Err(d(
+                "E-SOLVE-COUNT",
+                format!(
+                    "{} unknowns need at least {} equations, got {}",
+                    unknowns.len(),
+                    unknowns.len(),
+                    constraints.len()
+                ),
+            ));
+        }
+        let exprs: Vec<&Expr> = constraints.iter().collect();
+        if let ([(name, guess)], [one]) = (unknowns, constraints) {
+            let start = self.start_of(name, guess.as_ref(), &exprs, env)?;
+            return Ok(vec![(name.clone(), self.root(name, one, start, env)?)]);
+        }
+        // Guesses: given, the current value, or none (dimension inferred, value 1).
+        let mut given: Vec<Option<Quantity>> = Vec::new();
+        for (name, guess) in unknowns {
+            given.push(match guess {
+                Some(g) => Some(self.quantity(g, env)?),
+                None => match env.vars.get(name) {
+                    Some(Binding::Value(Value::Q(q))) => Some(q.clone()),
+                    _ => None,
+                },
+            });
+        }
+        let open: Vec<String> = names
+            .iter()
+            .zip(&given)
+            .filter(|(_, g)| g.as_ref().is_none_or(|q| q.dim == Dim::DIMENSIONLESS))
+            .map(|(n, _)| n.clone())
+            .collect();
+        let mut known = env.clone();
+        for (n, g) in names.iter().zip(&given) {
+            if let Some(q) = g.as_ref().filter(|q| q.dim != Dim::DIMENSIONLESS) {
+                known
+                    .vars
+                    .insert(n.clone(), Binding::Value(Value::Q(q.clone())));
+            }
+        }
+        let inferred = if open.is_empty() {
+            Vec::new()
+        } else {
+            self.infer_dims(&open, &exprs, &known)?
+        };
+        let mut likes = Vec::new();
+        let mut defaulted = Vec::new();
+        for (n, g) in names.iter().zip(&given) {
+            let dim = open.iter().position(|o| o == n).map(|i| inferred[i]);
+            likes.push(match (g, dim) {
+                (Some(q), None) => Quantity {
+                    kind: None,
+                    ..q.clone()
+                },
+                (Some(q), Some(dim)) => Quantity {
+                    value: q.value.clone(),
+                    dim,
+                    point: false,
+                    kind: None,
+                },
+                (None, dim) => {
+                    defaulted.push(n.clone());
+                    Quantity {
+                        value: Number::int(1),
+                        dim: dim.unwrap_or(Dim::DIMENSIONLESS),
+                        point: false,
+                        kind: None,
+                    }
+                }
+            });
+        }
+        if !defaulted.is_empty() {
+            self.diags.push(d(
+                "W-SOLVE-DEFAULT-GUESS",
+                format!(
+                    "no guess for {}: starting from 1 in SI; define them above or write `x ← guess`",
+                    defaulted.join(", ")
+                ),
+            ));
+        }
+        let x0: Vec<f64> = likes.iter().map(|q| q.value.to_f64()).collect();
+        let scales: Vec<f64> = x0
+            .iter()
+            .map(|v| if *v == 0.0 { 1.0 } else { v.abs() })
+            .collect();
+        let settings = self.settings;
+        let mut local = env.clone();
+        let eval_at = |x: &[f64], local: &mut Env| -> Option<Vec<(f64, f64)>> {
+            for ((n, like), v) in names.iter().zip(&likes).zip(x) {
+                bind(local, n, like, *v);
+            }
+            constraints
+                .iter()
+                .map(|c| residual_in(settings, c, local))
+                .collect()
+        };
+        let sizes: Vec<f64> = match eval_at(&x0, &mut local) {
+            Some(r) => r
+                .iter()
+                .map(|(res, t)| res.abs().max(*t))
+                .map(|s| if s > 0.0 { s } else { 1.0 })
+                .collect(),
+            None => {
+                return Err(d(
+                    "E-SOLVE-NO-CONVERGE",
+                    "the equations cannot be evaluated at the guess; give other guesses (`x ← …`)",
+                ));
+            }
+        };
+        let mut f = |u: &[f64]| -> Option<Vec<f64>> {
+            let x: Vec<f64> = u.iter().zip(&scales).map(|(a, s)| a * s).collect();
+            let r = eval_at(&x, &mut local)?;
+            Some(r.iter().zip(&sizes).map(|((res, _), s)| res / s).collect())
+        };
+        let u0: Vec<f64> = x0.iter().zip(&scales).map(|(a, s)| a / s).collect();
+        let sol = numeric::solve_system(&mut f, &u0, 200)
+            .ok_or_else(|| d("E-SOLVE-NO-CONVERGE", "the solver could not continue"))?;
+        let x: Vec<f64> = sol.x.iter().zip(&scales).map(|(a, s)| a * s).collect();
+        let ok = eval_at(&x, &mut local).is_some_and(|r| {
+            r.iter()
+                .zip(&sizes)
+                .all(|((res, terms), s)| res.abs() <= 1e-9 * terms.max(*s))
+        });
+        if !ok {
+            return Err(d(
+                "E-SOLVE-NO-CONVERGE",
+                format!(
+                    "no solution found (the equations still differ by about {}%); try other guesses",
+                    percent(sol.residual, 1.0)
+                ),
+            ));
+        }
+        Ok(names
+            .into_iter()
+            .zip(likes)
+            .zip(x)
+            .map(|((n, like), v)| {
+                (
+                    n,
+                    Quantity {
+                        value: Number::Float(v),
+                        ..like
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// Dimensions of the `unknowns` that make the `exprs` consistent (SPEC-001 §8.4): every
+    /// sum, difference and equation equates two dimensions, each linear in the unknowns'
+    /// dimension vectors; the linear systems (one per base dimension, angle ignored) are solved
+    /// by elimination. Unknowns left free are plain numbers.
+    fn infer_dims(
+        &mut self,
+        unknowns: &[String],
+        exprs: &[&Expr],
+        env: &Env,
+    ) -> Result<Vec<Dim>, Diag> {
+        let mut inf = Infer {
+            unknowns,
+            eqs: Vec::new(),
+        };
+        for e in exprs {
+            inf.form(self.settings, e, env, &HashMap::new(), true);
+        }
+        let n = unknowns.len();
+        let mut exps = vec![[0.0f64; 8]; n];
+        for (b, _) in BaseDim::ALL.iter().enumerate().take(7) {
+            // Rows: k·D = −c for this base dimension.
+            let mut rows: Vec<Vec<f64>> = inf
+                .eqs
+                .iter()
+                .filter(|f| f.k.iter().any(|v| *v != 0.0) || f.c[b] != 0.0)
+                .map(|f| {
+                    let mut r = f.k.clone();
+                    r.push(-f.c[b]);
+                    r
+                })
+                .collect();
+            let mut pivots = Vec::new();
+            let mut row = 0;
+            for col in 0..n {
+                let Some(p) = (row..rows.len())
+                    .max_by(|&i, &j| rows[i][col].abs().total_cmp(&rows[j][col].abs()))
+                else {
+                    break;
+                };
+                if rows[p][col].abs() < 1e-9 {
+                    continue;
+                }
+                rows.swap(row, p);
+                let pv = rows[row][col];
+                for v in rows[row].iter_mut() {
+                    *v /= pv;
+                }
+                for i in 0..rows.len() {
+                    if i != row && rows[i][col] != 0.0 {
+                        let k = rows[i][col];
+                        for c in 0..=n {
+                            rows[i][c] -= k * rows[row][c];
+                        }
+                    }
+                }
+                pivots.push((row, col));
+                row += 1;
+            }
+            if rows[row..].iter().any(|r| r[n].abs() > 1e-9) {
+                return Err(d(
+                    "E-DIM-SOLVE-INCONSISTENT",
+                    "the equations need different dimensions for the same unknown (their units do not fit together)",
+                ));
+            }
+            for (r, c) in pivots {
+                exps[c][b] = rows[r][n];
+            }
+        }
+        exps.iter()
+            .map(|e| {
+                let mut dim = Dim::DIMENSIONLESS;
+                for (b, base) in BaseDim::ALL.iter().enumerate().take(7) {
+                    let twelfths = (e[b] * 12.0).round() as i64;
+                    if twelfths == 0 {
+                        continue;
+                    }
+                    let exp = Exp::new(twelfths, 12)
+                        .map_err(|_| d("E-DIM-SOLVE-INCONSISTENT", "unusable dimension"))?;
+                    dim = dim
+                        .mul(
+                            &Dim::base(*base)
+                                .pow(exp)
+                                .map_err(|_| d("E-DIM-SOLVE-INCONSISTENT", "unusable dimension"))?,
+                        )
+                        .map_err(|_| d("E-DIM-SOLVE-INCONSISTENT", "unusable dimension"))?;
+                }
+                Ok(dim)
+            })
+            .collect()
     }
 
     fn lookup(&mut self, name: &str, env: &Env) -> Result<Value, Diag> {
@@ -369,6 +938,264 @@ impl Ctx<'_> {
             left = right;
         }
         Ok(Value::Bool(all))
+    }
+}
+
+/// `part` as a short percentage of `whole` (`0.3`, `12`), for messages.
+fn percent(part: f64, whole: f64) -> String {
+    let p = 100.0 * (part / whole.abs().max(f64::MIN_POSITIVE)).abs();
+    if p >= 1.0 {
+        format!("{}", p.round())
+    } else {
+        format!("{}", (p * 1000.0).round() / 1000.0)
+    }
+}
+
+/// Where a root search starts.
+enum Start {
+    /// Between two values.
+    Range(Quantity, Quantity),
+    /// Near a guess (its dimension is the unknown's).
+    Guess(Quantity),
+}
+
+/// Sets `var` to `v` (SI) in the dimension of `like`.
+fn bind(env: &mut Env, var: &str, like: &Quantity, v: f64) {
+    env.vars.insert(
+        var.to_string(),
+        Binding::Value(Value::Q(Quantity {
+            value: Number::Float(v),
+            ..like.clone()
+        })),
+    );
+}
+
+/// One unit of `q`'s dimension (to give a result the units of `dx`).
+fn unit_of(q: &Quantity) -> Quantity {
+    Quantity {
+        value: Number::int(1),
+        dim: q.dim,
+        point: false,
+        kind: None,
+    }
+}
+
+/// `lhs − rhs` of an equation `a ⩵ b` (or the value of an expression), and the size of its
+/// sides, in SI. `None` where it cannot be evaluated or the sides do not fit together.
+fn residual_in(settings: &Settings, body: &Expr, env: &Env) -> Option<(f64, f64)> {
+    let mut cx = Ctx {
+        settings,
+        diags: Vec::new(),
+    };
+    let (l, r) = match body {
+        Expr::Compare(a, chain) if chain.len() == 1 && chain[0].0 == RelOp::Eq => {
+            let (lhs, rhs) = (
+                cx.quantity(a, env).ok()?,
+                cx.quantity(&chain[0].1, env).ok()?,
+            );
+            if !lhs.dim.compatible(&rhs.dim) {
+                return None;
+            }
+            (lhs.value.to_f64(), rhs.value.to_f64())
+        }
+        e => (cx.quantity(e, env).ok()?.value.to_f64(), 0.0),
+    };
+    let res = l - r;
+    res.is_finite().then_some((res, l.abs().max(r.abs())))
+}
+
+/// A dimension as `c + Σ kᵢ·Dᵢ`: a constant exponent vector plus multiples of the unknowns'
+/// dimensions (SPEC-001 §8.4).
+#[derive(Clone, Debug)]
+struct Form {
+    c: [f64; 8],
+    k: Vec<f64>,
+}
+
+impl Form {
+    fn zero(n: usize) -> Form {
+        Form {
+            c: [0.0; 8],
+            k: vec![0.0; n],
+        }
+    }
+
+    fn of(dim: &Dim, n: usize) -> Form {
+        let mut f = Form::zero(n);
+        for (c, e) in f.c.iter_mut().zip(dim.exps()) {
+            *c = f64::from(e.num()) / f64::from(e.den());
+        }
+        f
+    }
+
+    fn unknown(i: usize, n: usize) -> Form {
+        let mut f = Form::zero(n);
+        f.k[i] = 1.0;
+        f
+    }
+
+    fn combine(&self, o: &Form, s: f64) -> Form {
+        Form {
+            c: std::array::from_fn(|b| self.c[b] + s * o.c[b]),
+            k: self.k.iter().zip(&o.k).map(|(a, b)| a + s * b).collect(),
+        }
+    }
+
+    fn scaled(&self, p: f64) -> Form {
+        Form {
+            c: self.c.map(|v| v * p),
+            k: self.k.iter().map(|v| v * p).collect(),
+        }
+    }
+}
+
+/// Collects the dimension equations of expressions with unknowns.
+struct Infer<'u> {
+    unknowns: &'u [String],
+    /// Forms that must be zero.
+    eqs: Vec<Form>,
+}
+
+impl Infer<'_> {
+    /// The dimension of `e` as a [`Form`]. `top`: names in `unknowns` are the unknowns here
+    /// (inside a function's body, names are the function's own). `None`: not determinable.
+    fn form(
+        &mut self,
+        settings: &Settings,
+        e: &Expr,
+        env: &Env,
+        params: &HashMap<String, Form>,
+        top: bool,
+    ) -> Option<Form> {
+        let n = self.unknowns.len();
+        let involved = (top && self.unknowns.iter().any(|u| e.mentions(u)))
+            || params.keys().any(|p| e.mentions(p));
+        if !involved {
+            let q = Ctx {
+                settings,
+                diags: Vec::new(),
+            }
+            .quantity(e, env)
+            .ok()?;
+            return Some(Form::of(&q.dim, n));
+        }
+        let sub = |me: &mut Self, x: &Expr| me.form(settings, x, env, params, top);
+        let both = |a: Option<Form>, b: Option<Form>, s: f64| match (a, b) {
+            (Some(a), Some(b)) => Some(a.combine(&b, s)),
+            _ => None,
+        };
+        match e {
+            Expr::Ident(name) => params.get(name).cloned().or_else(|| {
+                top.then(|| self.unknowns.iter().position(|u| u == name))
+                    .flatten()
+                    .map(|i| Form::unknown(i, n))
+            }),
+            Expr::Num(_) => Some(Form::zero(n)),
+            Expr::Hole => None,
+            Expr::WithUnit(x, u) => {
+                let unit = db().parse(u, &settings.units, &mut Vec::new()).ok()?;
+                Some(sub(self, x)?.combine(&Form::of(&unit.dim, n), 1.0))
+            }
+            Expr::Degree(x) | Expr::Neg(x) | Expr::Percent(x) | Expr::Factorial(x) => sub(self, x),
+            Expr::Add(a, b) | Expr::Sub(a, b) => {
+                let (fa, fb) = (sub(self, a), sub(self, b));
+                match (fa, fb) {
+                    (Some(fa), Some(fb)) => {
+                        self.eqs.push(fa.combine(&fb, -1.0));
+                        Some(fa)
+                    }
+                    (Some(f), None) | (None, Some(f)) => Some(f),
+                    (None, None) => None,
+                }
+            }
+            Expr::Mul(a, b) => {
+                let fa = sub(self, a);
+                both(fa, sub(self, b), 1.0)
+            }
+            Expr::Div(a, b) => {
+                let fa = sub(self, a);
+                both(fa, sub(self, b), -1.0)
+            }
+            Expr::PowLit(a, p) => Some(sub(self, a)?.scaled(*p as f64)),
+            Expr::Pow(a, b) => {
+                if self.unknowns.iter().any(|u| b.mentions(u))
+                    || params.keys().any(|p| b.mentions(p))
+                {
+                    return None;
+                }
+                let p = Ctx {
+                    settings,
+                    diags: Vec::new(),
+                }
+                .quantity(b, env)
+                .ok()?
+                .value
+                .to_f64();
+                Some(sub(self, a)?.scaled(p))
+            }
+            Expr::Sqrt(a) => Some(sub(self, a)?.scaled(0.5)),
+            Expr::Call(name, args) => match (name.as_str(), args.as_slice()) {
+                ("sqrt", [a]) => Some(sub(self, a)?.scaled(0.5)),
+                ("abs", [a]) => sub(self, a),
+                _ => {
+                    for a in args {
+                        if let Some(f) = sub(self, a) {
+                            self.eqs.push(f);
+                        }
+                    }
+                    Some(Form::zero(n))
+                }
+            },
+            Expr::ApplyOrMul(name, args) => match env.vars.get(name) {
+                Some(Binding::Value(Value::Func(f))) => {
+                    let f = Rc::clone(f);
+                    let mut inner = HashMap::new();
+                    for (p, a) in f.params.iter().zip(args) {
+                        inner.insert(p.clone(), sub(self, a)?);
+                    }
+                    self.form(settings, &f.body, &f.env, &inner, false)
+                }
+                _ => {
+                    let [arg] = args.as_slice() else {
+                        return None;
+                    };
+                    let fname = sub(self, &Expr::Ident(name.clone()));
+                    both(fname, sub(self, arg), 1.0)
+                }
+            },
+            Expr::Compare(a, chain) => {
+                let mut prev = sub(self, a);
+                for (_, x) in chain {
+                    let next = sub(self, x);
+                    if let (Some(p), Some(q)) = (&prev, &next) {
+                        self.eqs.push(p.combine(q, -1.0));
+                    }
+                    prev = next;
+                }
+                Some(Form::zero(n))
+            }
+            Expr::Integral { var, lo, hi, body } => {
+                let (fl, fh) = (sub(self, lo), sub(self, hi));
+                if let (Some(a), Some(b)) = (&fl, &fh) {
+                    self.eqs.push(a.combine(b, -1.0));
+                }
+                let fx = fl.or(fh)?;
+                let mut inner = params.clone();
+                inner.insert(var.clone(), fx.clone());
+                let fb = self.form(settings, body, env, &inner, top)?;
+                Some(fb.combine(&fx, 1.0))
+            }
+            Expr::Sum { var, body, .. } => {
+                let mut inner = params.clone();
+                inner.insert(var.clone(), Form::zero(n));
+                self.form(settings, body, env, &inner, top)
+            }
+            Expr::Derivative { var, body } => {
+                let fb = sub(self, body);
+                both(fb, sub(self, &Expr::Ident(var.clone())), -1.0)
+            }
+            Expr::Root { range, .. } => sub(self, &range.as_ref()?.0),
+        }
     }
 }
 
@@ -597,6 +1424,48 @@ fn run(
         let (value, show): (Option<Result<Value, Diag>>, bool) = match p {
             Err(e) => {
                 record(&mut results[i], &Diag::new(e.code, e.message.clone()));
+                continue;
+            }
+            Ok(Region::Solve {
+                unknowns,
+                constraints,
+            }) => {
+                // Defines each unknown at this position (SPEC-001 §8.2); shows `x = …, y = …`.
+                let solved =
+                    cx.solve_block(unknowns, constraints, &env).and_then(|v| {
+                        match promoted(settings, &cx.diags) {
+                            Some(err) => Err(err),
+                            None => Ok(v),
+                        }
+                    });
+                let mut errors = Vec::new();
+                match solved {
+                    Ok(values) => {
+                        let mut parts = Vec::new();
+                        for (n, q) in &values {
+                            env.vars
+                                .insert(n.clone(), Binding::Value(Value::Q(q.clone())));
+                            match display(&Value::Q(q.clone()), None, settings, &mut cx.diags) {
+                                Ok(Some(t)) => parts.push(format!("{n} = {t}")),
+                                Ok(None) => {}
+                                Err(e) => errors.push(e),
+                            }
+                        }
+                        results[i].display = Some(parts.join(", "));
+                        if let [(_, q)] = values.as_slice() {
+                            results[i].dim = Some(q.dim);
+                        }
+                    }
+                    Err(e) => {
+                        for (n, _) in unknowns {
+                            env.vars.insert(n.clone(), Binding::Errored);
+                        }
+                        errors.push(e);
+                    }
+                }
+                for x in cx.diags.iter().chain(&errors) {
+                    record(&mut results[i], x);
+                }
                 continue;
             }
             Ok(Region::Display(_)) => (None, false),

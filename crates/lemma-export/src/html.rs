@@ -38,6 +38,7 @@ pub fn mathml(p: &Pretty) -> String {
                 "const" if s == "e" => "<mi mathvariant=\"normal\">e</mi>".into(),
                 "const" => format!("<mi>{s}</mi>"),
                 "hole" => "<mi class=\"hole\">□</mi>".into(),
+                "big" => format!("<mo largeop=\"true\">{s}</mo>"),
                 _ => format!("<mo>{s}</mo>"),
             }
         }

@@ -165,6 +165,38 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
         }
         Call(name, list) => row(vec![text("fn", name.clone()), args(list)]),
         ApplyOrMul(name, list) => row(vec![ident(name), args(list)]),
+        Integral { var, lo, hi, body } => row(vec![
+            limits("∫", expr(lo, 1), expr(hi, 1)),
+            wrap(body, 2, depth),
+            text("fn", "d"),
+            ident(var),
+        ]),
+        Sum { var, lo, hi, body } => row(vec![
+            limits(
+                "Σ",
+                row(vec![ident(var), text("eq", "="), expr(lo, 1)]),
+                expr(hi, 1),
+            ),
+            wrap(body, 2, depth),
+        ]),
+        Derivative { var, body } => row(vec![
+            Pretty::Frac(
+                Box::new(text("fn", "d")),
+                Box::new(row(vec![text("fn", "d"), ident(var)])),
+            ),
+            Pretty::Paren(Box::new(expr(body, depth))),
+        ]),
+        Root { var, body, range } => {
+            // The equation reads `w(x) = L/250`, not the `≟` of a check.
+            let mut items = vec![equation_or_expr(body), text("op", ","), ident(var)];
+            if let Some((a, b)) = range {
+                items.extend([text("op", ","), expr(a, 0), text("op", ","), expr(b, 0)]);
+            }
+            row(vec![
+                text("fn", "root"),
+                Pretty::Paren(Box::new(row(items))),
+            ])
+        }
         Compare(first, chain) => {
             let mut items = vec![expr(first, depth)];
             for (op, x) in chain {
@@ -181,6 +213,32 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
             }
             row(items)
         }
+    }
+}
+
+/// `∫` or `Σ` with its limits below and above.
+fn limits(sym: &str, lo: Pretty, hi: Pretty) -> Pretty {
+    Pretty::Sup(
+        Box::new(Pretty::Sub(Box::new(text("big", sym)), Box::new(lo))),
+        Box::new(hi),
+    )
+}
+
+/// An equation shown with `=`; any other expression as it is.
+fn equation_or_expr(e: &Expr) -> Pretty {
+    match e {
+        Expr::Compare(_, chain) if chain.len() == 1 && chain[0].0 == RelOp::Eq => equation(e),
+        e => expr(e, 0),
+    }
+}
+
+/// An equation to solve shown with `=` (a check `a ⩵ b` elsewhere shows `≟`).
+pub fn equation(e: &Expr) -> Pretty {
+    match e {
+        Expr::Compare(a, chain) if chain.len() == 1 && chain[0].0 == RelOp::Eq => {
+            row(vec![expr(a, 0), text("eq", "="), expr(&chain[0].1, 0)])
+        }
+        e => row(vec![expr(e, 0), text("eq", "="), text("num", "0")]),
     }
 }
 
@@ -203,6 +261,30 @@ pub fn region(r: &Region) -> Pretty {
             row(lhs)
         }
         Region::Global { name, expr: e, .. } => row(vec![ident(name), text("eq", "≡"), expr(e, 0)]),
+        Region::Solve {
+            unknowns,
+            constraints,
+        } => {
+            let mut items = vec![text("fn", "solve")];
+            for (i, (name, guess)) in unknowns.iter().enumerate() {
+                if i > 0 {
+                    items.push(text("op", ","));
+                }
+                items.push(ident(name));
+                if let Some(g) = guess {
+                    items.push(text("op", "≈"));
+                    items.push(expr(g, 0));
+                }
+            }
+            items.push(text("op", ":"));
+            for (i, c) in constraints.iter().enumerate() {
+                if i > 0 {
+                    items.push(text("op", ";"));
+                }
+                items.push(equation(c));
+            }
+            row(items)
+        }
         Region::Evaluate(e) | Region::Display(e) => expr(e, 0),
     }
 }

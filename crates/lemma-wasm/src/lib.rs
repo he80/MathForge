@@ -104,7 +104,7 @@ fn json_pretty(out: &mut String, p: &Pretty) {
 ///
 /// `unit_system` is `SI`, `SI-mm` or `US`; `mode` is `student` or `engineer`. Returns a JSON
 /// array with one object per input line:
-/// `{"kind": "define"|"evaluate"|"comment"|"empty"|"error", "display": string|null,
+/// `{"kind": "define"|"evaluate"|"comment"|"empty"|"error"|"solve"|"constraint", "display": string|null,
 ///   "diagnostics": [code…], "messages": [text…], "units": [unit choices for the result],
 ///   "unitSpans": [[start, end]…]}` (character ranges of units typed without brackets).
 #[wasm_bindgen]
@@ -121,6 +121,8 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
             LineKind::Define => "define",
             LineKind::Evaluate => "evaluate",
             LineKind::Error => "error",
+            LineKind::Solve => "solve",
+            LineKind::Constraint => "constraint",
         };
         out.push_str("{\"kind\":\"");
         out.push_str(kind);

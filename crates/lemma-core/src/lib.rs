@@ -8,6 +8,7 @@
 pub mod ast;
 pub mod eval;
 pub mod linear;
+pub mod numeric;
 pub mod pretty;
 pub mod sheet;
 

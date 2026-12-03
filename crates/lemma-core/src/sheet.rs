@@ -10,6 +10,8 @@
 //!   `expr == 50 MPa` checks the result (true / false)
 //! * definitions and bare expressions show their value
 //! * lines starting with `#` or `//` are comments
+//! * `solve x, y:` followed by indented equations is a solve block (SPEC-001 §8); guesses are
+//!   written `x ≈ 1 m`, and one equation can follow the colon: `solve x: x² = 2`
 //!
 //! In the real editor these decisions are made while typing and recorded explicitly in the math
 //! tree (SPEC-001 §1.1); this module is the stand-in until then.
@@ -36,6 +38,10 @@ pub enum LineKind {
     Evaluate,
     /// The line could not be parsed.
     Error,
+    /// `solve x, y:` — the header of a solve block; its result lists the solution.
+    Solve,
+    /// An equation of the solve block above.
+    Constraint,
 }
 
 /// One evaluated sheet line.
@@ -320,6 +326,50 @@ impl SheetScope {
     }
 }
 
+/// `solve x ≈ 1 m, y:` → the unknowns (with guesses in linear notation) and what follows the
+/// colon. `None` if the line is not a solve header.
+fn solve_header<'a>(
+    line: &'a str,
+    defined: &HashSet<String>,
+    settings: &Settings,
+) -> Option<(Vec<String>, &'a str)> {
+    let rest = line.strip_prefix("solve")?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let (head, after) = rest.split_once(':')?;
+    let mut unknowns = Vec::new();
+    for item in head.split(',') {
+        let item = item.trim();
+        let split = item
+            .split_once('≈')
+            .or_else(|| item.split_once('~'))
+            .or_else(|| item.split_once('←'));
+        let (name, guess) = match split {
+            Some((n, g)) => (n.trim(), Some(g.trim())),
+            None => (item, None),
+        };
+        if !is_identifier(name) {
+            return None;
+        }
+        unknowns.push(match guess {
+            Some(g) if !g.is_empty() => {
+                format!("{name} ← {}", bracket_quantities(g, defined, settings))
+            }
+            _ => name.to_string(),
+        });
+    }
+    Some((unknowns, after.trim()))
+}
+
+/// An equation of a solve block as an expression (`=` inside the parentheses is an equation).
+fn constraint_expr(text: &str) -> Result<Expr, crate::linear::ParseError> {
+    match parse_region(&format!("({text})"))? {
+        Region::Evaluate(e) | Region::Display(e) => Ok(e),
+        _ => unreachable!("a parenthesized expression is not a definition"),
+    }
+}
+
 fn prepare(text: &str, settings: &Settings) -> Prepared {
     let mut defined: HashSet<String> = HashSet::new();
     let mut lines: Vec<SheetLine> = Vec::new();
@@ -327,7 +377,11 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
     let mut units: Vec<Option<String>> = Vec::new();
     let mut region_line: Vec<usize> = Vec::new();
 
-    for raw in text.lines() {
+    let raw_lines: Vec<&str> = text.lines().collect();
+    let mut idx = 0;
+    while idx < raw_lines.len() {
+        let raw = raw_lines[idx];
+        idx += 1;
         let line = raw.trim();
         let mut entry = SheetLine {
             kind: LineKind::Empty,
@@ -346,6 +400,76 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             continue;
         }
         entry.unit_spans = scan_quantities(raw, &defined, settings).1;
+        if let Some((unknowns, first)) = solve_header(line, &defined, settings) {
+            // The block: an equation after the colon, then the indented lines below.
+            let mut equations: Vec<(Option<usize>, String)> = Vec::new();
+            if !first.is_empty() {
+                equations.push((None, first.to_string()));
+            }
+            let mut members = Vec::new();
+            while idx < raw_lines.len()
+                && raw_lines[idx].starts_with([' ', '\t'])
+                && !raw_lines[idx].trim().is_empty()
+            {
+                let member = raw_lines[idx].trim();
+                idx += 1;
+                if member.starts_with('#') || member.starts_with("//") {
+                    members.push((member.to_string(), LineKind::Comment));
+                    continue;
+                }
+                equations.push((Some(members.len()), member.to_string()));
+                members.push((member.to_string(), LineKind::Constraint));
+            }
+            let names: Vec<String> = unknowns
+                .iter()
+                .map(|u| u.split('←').next().unwrap_or(u).trim().to_string())
+                .collect();
+            let mut scope_names = defined.clone();
+            scope_names.extend(names.iter().cloned());
+            let bodies: Vec<String> = equations
+                .iter()
+                .map(|(_, e)| bracket_quantities(e, &scope_names, settings))
+                .collect();
+            let body = format!("⟦{}; {}⟧", unknowns.join(", "), bodies.join("; "));
+            let parsed = parse_region(&body);
+            entry.pretty = parsed.as_ref().ok().map(|r| match r {
+                Region::Solve { unknowns, .. } => crate::pretty::region(&Region::Solve {
+                    unknowns: unknowns.clone(),
+                    constraints: Vec::new(),
+                }),
+                other => crate::pretty::region(other),
+            });
+            entry.kind = LineKind::Solve;
+            entry.rewritten = body.clone();
+            defined.extend(names);
+            region_line.push(lines.len());
+            regions.push(body);
+            units.push(None);
+            lines.push(entry);
+            // Each equation line shows itself as math and its own parse error.
+            let mut k = usize::from(!first.is_empty());
+            for (text, kind) in members {
+                let mut m = SheetLine {
+                    kind,
+                    rewritten: text.clone(),
+                    result: RegionResult::default(),
+                    unit_spans: Vec::new(),
+                    pretty: None,
+                };
+                if kind == LineKind::Constraint {
+                    match constraint_expr(&bodies[k]) {
+                        Ok(e) => m.pretty = Some(crate::pretty::equation(&e)),
+                        Err(e) => {
+                            m.result.diagnostics.push(e.code.to_string());
+                            m.result.messages.push(format!("{}: {}", e.code, e.message));
+                        }
+                    }
+                    k += 1;
+                }
+                lines.push(m);
+            }
+            continue;
+        }
         let (body, mut unit) = split_result_unit(line, settings);
         let body = bracket_quantities(&to_definition(&body), &defined, settings);
         let parsed = parse_region(&body);
@@ -378,6 +502,10 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
                     LineKind::Define,
                     if show { body } else { format!("{body}=") },
                 )
+            }
+            Ok(Region::Solve { unknowns, .. }) => {
+                defined.extend(unknowns.into_iter().map(|u| u.0));
+                (LineKind::Solve, body)
             }
             Ok(Region::Evaluate(_)) => (LineKind::Evaluate, body),
             Ok(Region::Display(_)) => (LineKind::Evaluate, format!("{body}=")),
@@ -512,6 +640,119 @@ mod tests {
     fn subscript_digits_in_names() {
         let out = shown("x₁ = 3 m\nx₂ = 4 m\nx₁ + x₂ ==");
         assert_eq!(out[2].as_deref(), Some("7 m"));
+    }
+
+    const BEAM: &str =
+        "L = 2.5 m\nP = 10 kN\nE = 200 GPa\nI = 8.33e6 mm^4\nw(x) = P·x²·(3L − x)/(6·E·I)";
+
+    #[test]
+    fn root_finds_where_a_limit_is_reached() {
+        // The cantilever question the plot asks: where does w reach L/250?
+        let out = run(&format!(
+            "{BEAM}\nx_lim = root(w(x) = L/250, x, 0, L)\nx_lim == m"
+        ));
+        assert_eq!(
+            out[6].result.display.as_deref(),
+            Some("1.266 m"),
+            "{:?}",
+            out[5]
+        );
+        // Near a guess (the value defined above), and with the dimension inferred and a default
+        // guess (a warning).
+        let out = shown(&format!("{BEAM}\nx = 1 m\nroot(w(x) = L/250, x) == m"));
+        assert_eq!(out[6].as_deref(), Some("1.266 m"));
+        let out = run(&format!("{BEAM}\nroot(w(x) = L/250, x) == m"));
+        assert_eq!(out[5].result.display.as_deref(), Some("1.266 m"));
+        assert_eq!(out[5].result.diagnostics, ["W-SOLVE-DEFAULT-GUESS"]);
+        // No crossing in the range.
+        let out = run(&format!("{BEAM}\nroot(w(x) = 1 m, x, 0, L) =="));
+        assert_eq!(out[5].result.diagnostics, ["E-SOLVE-NO-CONVERGE"]);
+        // A pole is not a root: tan changes sign at π/2 without being zero.
+        let out = run("root(tan(x), x, 1.5, 1.7) ==");
+        assert_eq!(out[0].result.diagnostics, ["E-SOLVE-NO-CONVERGE"]);
+        // A root that touches zero without crossing.
+        assert_eq!(
+            shown("x = 0.8\nroot((x − 1)², x) ==")[1].as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn solve_blocks() {
+        // Two equations, two unknowns; dimensions inferred, guesses from the line above.
+        let text = "v = 10 m/s\ns = 25 m\nsolve a, t:\n  v = a·t\n  s = a·t²/2\na ==\nt ==";
+        let out = run(text);
+        let kinds: Vec<_> = out.iter().map(|l| l.kind).collect();
+        assert_eq!(
+            kinds[2..5],
+            [LineKind::Solve, LineKind::Constraint, LineKind::Constraint]
+        );
+        assert_eq!(
+            out[2].result.display.as_deref(),
+            Some("a = 2 m/s², t = 5 s")
+        );
+        assert_eq!(out[2].result.diagnostics, ["W-SOLVE-DEFAULT-GUESS"]);
+        assert_eq!(out[5].result.display.as_deref(), Some("2 m/s²"));
+        assert!(out[3].pretty.is_some(), "an equation line renders as math");
+        // One line, a guess with a unit, and a nonlinear system.
+        let out = shown("solve x ≈ 1: x² = 2\nsolve p ≈ 1 m, q ≈ 1 m:\n  p² + q² = 4 m²\n  p = q");
+        assert_eq!(out[0].as_deref(), Some("x = 1.414"));
+        assert_eq!(out[1].as_deref(), Some("p = 1.414 m, q = 1.414 m"));
+        // Mistakes are explained.
+        let out = run("solve x, y:\n  x + y = 3");
+        assert_eq!(out[0].result.diagnostics, ["E-SOLVE-COUNT"]);
+        let out = run("m = 2 kg\nsolve a:\n  a + m = 3 s");
+        assert_eq!(out[1].result.diagnostics, ["E-DIM-SOLVE-INCONSISTENT"]);
+        let out = run("solve x ≈ 1:\n  x² = −1");
+        assert_eq!(out[0].result.diagnostics, ["E-SOLVE-NO-CONVERGE"]);
+        let out = run("solve x ≈ 1:\n  x² = (2");
+        assert_eq!(out[1].kind, LineKind::Constraint);
+        assert!(out[1].result.diagnostics[0].starts_with("E-PARSE"));
+        // In Engineer mode a default guess withholds the value (SPEC-001 §7.8).
+        let eng = Settings::from_pairs(&[("mode".into(), "engineer".into())]).unwrap();
+        let out = evaluate_sheet("F = 10 N\nm = 2 kg\nsolve a:\n  F = m·a\na ==", &eng);
+        assert_eq!(out[2].result.display, None);
+        assert_eq!(out[4].result.diagnostics, ["E-UPSTREAM"]);
+    }
+
+    #[test]
+    fn integrals_sums_and_derivatives_in_a_sheet() {
+        let out = shown(&format!(
+            "{BEAM}\nA_w = integral(w(x), x, 0, L) == mm·m\nq = 2 kN/m\nM = ∫_0^L q·x dx == kN·m\nn = 4\nΣ_{{k=1}}^{{n}} k² ==\nx = 2 m\nd/dx(w(x)) =="
+        ));
+        // ∫₀ᴸ w dx = P·L⁴/(8·E·I) = 29.31 mm·m; ∫₀ᴸ q·x dx = q·L²/2 = 6.25 kN·m.
+        assert_eq!(out[5].as_deref(), Some("29.31 mm·m"));
+        assert_eq!(out[7].as_deref(), Some("6.25 kN·m"));
+        assert_eq!(out[9].as_deref(), Some("30"));
+        // w′(x) = P·x·(2L − x)/(2·E·I): a slope, dimensionless.
+        let slope = out[11].as_deref().unwrap();
+        assert!(slope.starts_with("0.018"), "{slope}");
+    }
+
+    #[test]
+    fn solve_and_integrate_example() {
+        // The playground's "Solve & integrate" example, worked by hand.
+        let text = "v₀ = 25 m/s\ns = 40 m\nsolve a, t:\n  v₀ = a·t\n  s = v₀·t − a·t²/2\na == m/s²\n\
+                    L = 2.5 m\nP = 10 kN\nEI = 1666 kN·m²\nw(x) = P·x²·(3L − x)/(6·EI)\n\
+                    x_lim = root(w(x) = L/250, x, 0, L) == m\n\
+                    q(x) = 4 kN/m · (1 − x/L)\nR = ∫_0^L q(x) dx == kN\nM = integral(q(x)·x, x, 0, L) == kN·m\n\
+                    x = L\nd/dx(w(x)) ==\nΣ_{k=1}^{10} k² ==";
+        let out = shown(text);
+        // s = v₀·t/2 → t = 3.2 s, a = v₀/t = 7.8125 m/s² (found numerically: 7.81249999…, so
+        // the 4th digit may round either way).
+        let a = out[2].as_deref().unwrap();
+        assert!(
+            a.starts_with("a = 7.81") && a.ends_with(" m/s², t = 3.2 s"),
+            "{a}"
+        );
+        assert!(out[5].as_deref().unwrap().starts_with("7.81"));
+        assert_eq!(out[10].as_deref(), Some("1.266 m"));
+        // R = q₀·L/2, M = q₀·L²/6.
+        assert_eq!(out[12].as_deref(), Some("5 kN"));
+        assert_eq!(out[13].as_deref(), Some("4.167 kN·m"));
+        // w′(L) = P·L²/(2·EI).
+        assert_eq!(out[15].as_deref(), Some("0.01876"));
+        assert_eq!(out[16].as_deref(), Some("385"));
     }
 
     #[test]

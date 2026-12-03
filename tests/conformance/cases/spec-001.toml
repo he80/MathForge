@@ -295,42 +295,36 @@ note = "reported at element 2"
 
 [[case]]
 id = "044"
-status = "expected-fail"
 title = "definite integral"
 regions = ["∫_0^1 x² dx="]
 expect = "0.3333"
 
 [[case]]
 id = "045"
-status = "expected-fail"
 title = "integral carries units"
 regions = ["∫_0^{2[s]} 3[m/s²]·t dt="]
 expect = "6 m"
 
 [[case]]
 id = "046"
-status = "expected-fail"
 title = "derivative at a point"
 regions = ["x:=2", "d/dx(x³)="]
 expect = "12"
 
 [[case]]
 id = "047"
-status = "expected-fail"
 title = "finite sum"
 regions = ["Σ_{k=1}^{10} k="]
 expect = "55"
 
 [[case]]
 id = "048"
-status = "expected-fail"
 title = "solve block with a guess"
 regions = ["⟦x ← 1; x²⩵2⟧", "x="]
 expect = "1.414"
 
 [[case]]
 id = "049"
-status = "expected-fail"
 title = "solve block infers the unknown's dimension"
 regions = ["F:=10[N]", "m:=2[kg]", "⟦a; F⩵m·a⟧", "a="]
 expect = "5 m/s²"

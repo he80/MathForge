@@ -914,6 +914,7 @@ export function App() {
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
+              <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units.</li>
             </ul>
             <h2>Writing calculations</h2>
             <table>

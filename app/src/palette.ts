@@ -211,6 +211,33 @@ export const SHELVES: Shelf[] = [
               fn("exp", "e to the power"),
             ],
           },
+          {
+            label: "Solve & calculus",
+            items: [
+              {
+                label: "root",
+                insert: "root(‸ = 0, x, 0, 1)",
+                title: "Where an equation holds: root(w(x) = L/250, x, 0, L). Without the range it searches near the value of x defined above.",
+              },
+              {
+                label: "solve",
+                insert: "solve x, y:\n  ‸ = 0\n  y = 0",
+                title: "A solve block: unknowns, then one equation per indented line. Guesses: solve x ≈ 1 m, y:",
+                line: true,
+              },
+              {
+                label: "∫",
+                insert: "∫_0^{1} ‸ dx",
+                title: "Definite integral with units: ∫_0^L q·x dx (or integral(f(x), x, 0, L))",
+              },
+              { label: "Σ", insert: "Σ_{k=1}^{10} ‸", title: "Sum over k = 1 … 10 (exact)" },
+              {
+                label: "d/dx",
+                insert: "d/dx(‸)",
+                title: "Derivative at the value of x defined above, e.g. d/dx(w(x)) for the slope",
+              },
+            ],
+          },
         ],
       },
       {

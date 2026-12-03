@@ -647,6 +647,39 @@ try {
     "define puts x₁ and the curve's value into the calculation, and the marker follows x₁",
   );
 
+  // 16. Solve & integrate: a solve block, root, integrals, a derivative and a sum, in both views.
+  const solved = await run(`async () => {
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Solve & integrate'));
+    select.value = 'Solve & integrate';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+    const read = () => ({
+      values: [...document.querySelectorAll('.res .value')].map(e => e.textContent),
+      errors: [...document.querySelectorAll('.res')].filter(e => e.querySelector('.badge') && /✕/.test(e.textContent)).length,
+    });
+    const text = read();
+    [...document.querySelectorAll(".view-toggle button")].find(b => b.textContent === "Math").click();
+    await new Promise(r => setTimeout(r, 300));
+    const math = { ...read(), integrals: [...document.querySelectorAll('.m-math')].filter(e => e.textContent.includes('∫')).length };
+    return { text, math };
+  }`);
+  console.log("solve:", JSON.stringify(solved));
+  if (process.env.SCREENSHOT) {
+    await run(`async () => { document.querySelector('.frame').scrollIntoView({ block: 'start' }); await new Promise(r => setTimeout(r, 150)); }`);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/[.]png$/, "-solve.png"), Buffer.from(shot.data, "base64"));
+  }
+  const v = solved.text.values.join(" | ");
+  check(/a = 7\.81\d m\/s², t = 3\.2 s/.test(v) && v.includes("= 1.266 m"), "a solve block and root() give the braking and deflection answers");
+  check(v.includes("= 5 kN") && v.includes("= 4.167 kN·m") && v.includes("= 0.01876") && v.includes("= 385"), "integrals, a derivative and a sum, with units");
+  // The Math view leaves out chips that only repeat an input (`v₀ = 25 m/s`), so compare the computed ones.
+  check(
+    solved.text.errors === 0 && solved.math.errors === 0 && solved.math.integrals > 0 &&
+      ["= 1.266 m", "= 5 kN", "= 385"].every((x) => solved.math.values.includes(x)) &&
+      solved.math.values.some((x) => x.startsWith("a = 7.81")),
+    "no errors, and the Math view draws the integral and shows the results",
+  );
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

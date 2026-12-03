@@ -56,6 +56,80 @@ pub enum Expr {
     Hole,
     /// Relation chain `a < b < c`.
     Compare(Box<Expr>, Vec<(RelOp, Expr)>),
+    /// Definite integral `∫_lo^hi body dvar` (numeric, adaptive Gauss–Kronrod).
+    Integral {
+        /// Integration variable.
+        var: String,
+        /// Lower limit.
+        lo: Box<Expr>,
+        /// Upper limit.
+        hi: Box<Expr>,
+        /// Integrand.
+        body: Box<Expr>,
+    },
+    /// Finite sum `Σ_{var=lo}^{hi} body` (exact).
+    Sum {
+        /// Index variable.
+        var: String,
+        /// First index.
+        lo: Box<Expr>,
+        /// Last index.
+        hi: Box<Expr>,
+        /// Summand.
+        body: Box<Expr>,
+    },
+    /// Derivative `d/dvar(body)` at the current value of `var` (numeric).
+    Derivative {
+        /// Variable, which must be defined.
+        var: String,
+        /// Expression to differentiate.
+        body: Box<Expr>,
+    },
+    /// `root(body, var, lo, hi)`: the value of `var` where `body` is zero (or, for an equation
+    /// `a = b`, where it holds) — near the current value of `var`, or between `lo` and `hi`.
+    Root {
+        /// Unknown.
+        var: String,
+        /// Function or equation.
+        body: Box<Expr>,
+        /// Search range, if given.
+        range: Option<(Box<Expr>, Box<Expr>)>,
+    },
+}
+
+impl Expr {
+    /// Whether the name `n` occurs free in this expression (not as the bound variable of an
+    /// integral, sum, derivative or root inside it).
+    pub fn mentions(&self, n: &str) -> bool {
+        use Expr::*;
+        match self {
+            Ident(x) => x == n,
+            Num(_) | Hole => false,
+            WithUnit(a, _)
+            | Degree(a)
+            | Neg(a)
+            | PowLit(a, _)
+            | Sqrt(a)
+            | Factorial(a)
+            | Percent(a) => a.mentions(n),
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Pow(a, b) => {
+                a.mentions(n) || b.mentions(n)
+            }
+            Call(_, args) => args.iter().any(|a| a.mentions(n)),
+            ApplyOrMul(f, args) => f == n || args.iter().any(|a| a.mentions(n)),
+            Compare(a, chain) => a.mentions(n) || chain.iter().any(|(_, x)| x.mentions(n)),
+            Integral { var, lo, hi, body } | Sum { var, lo, hi, body } => {
+                lo.mentions(n) || hi.mentions(n) || (var != n && body.mentions(n))
+            }
+            Derivative { var, body } => var == n || body.mentions(n),
+            Root { var, body, range } => {
+                range
+                    .as_ref()
+                    .is_some_and(|(a, b)| a.mentions(n) || b.mentions(n))
+                    || (var != n && body.mentions(n))
+            }
+        }
+    }
 }
 
 /// A region's top-level form (SPEC-001 §5.6).
@@ -80,6 +154,13 @@ pub enum Region {
         expr: Expr,
         /// Trailing `=`.
         show: bool,
+    },
+    /// Solve block `⟦x ← guess, y; constraint; …⟧` (SPEC-001 §8): defines each unknown.
+    Solve {
+        /// Unknowns, each with an optional guess.
+        unknowns: Vec<(String, Option<Expr>)>,
+        /// Equations (`a ⩵ b`) or expressions that must be zero.
+        constraints: Vec<Expr>,
     },
     /// `expr =`.
     Evaluate(Expr),

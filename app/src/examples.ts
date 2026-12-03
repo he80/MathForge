@@ -181,6 +181,58 @@ H(f_c) ==`,
     ],
   },
   {
+    name: "Solve & integrate",
+    boxes: [
+      {
+        kind: "text",
+        x: 40,
+        y: 30,
+        w: 980,
+        text: `## Equations, roots and integrals — with units
+**root** finds where an equation holds; a **solve** block solves several at once (indent its equations, guess with ≈). Without a guess, an unknown gets its unit from the equations.`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 150,
+        w: 520,
+        text: `# Braking: distance and time
+v₀ = 25 m/s
+d = 40 m
+solve a ≈ 5 m/s², t ≈ 2 s:
+  v₀ = a·t
+  d = v₀·t − a·t²/2
+a == m/s²`,
+      },
+      {
+        kind: "math",
+        x: 600,
+        y: 150,
+        w: 420,
+        text: `# Cantilever: where is w = L/250?
+L = 2.5 m
+P = 10 kN
+EI = 1666 kN·m²
+w(x) = P·x²·(3L − x)/(6·EI)
+x_lim = root(w(x) = L/250, x, 0, L) == m`,
+      },
+      {
+        kind: "math",
+        x: 40,
+        y: 480,
+        w: 980,
+        text: `# Distributed load: resultant and its moment about the support
+q(x) = 4 kN/m · (1 − x/L)
+R = ∫_0^L q(x) dx == kN
+M = integral(q(x)·x, x, 0, L) == kN·m
+# Slope at the free end, and a sum
+x = L
+d/dx(w(x)) ==
+Σ_{k=1}^{10} k² ==`,
+      },
+    ],
+  },
+  {
     name: "Units & temperatures",
     boxes: [
       {

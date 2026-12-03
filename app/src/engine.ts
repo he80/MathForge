@@ -5,7 +5,8 @@ import wasmUrl from "./engine/pkg/lemma_wasm_bg.wasm?url";
 
 export type UnitSystem = "SI" | "SI-mm" | "US";
 export type Mode = "student" | "engineer";
-export type LineKind = "empty" | "comment" | "define" | "evaluate" | "error";
+/** `solve`: the header of a solve block (its display lists the solution); `constraint`: one of its equations. */
+export type LineKind = "empty" | "comment" | "define" | "evaluate" | "error" | "solve" | "constraint";
 
 export interface LineResult {
   kind: LineKind;

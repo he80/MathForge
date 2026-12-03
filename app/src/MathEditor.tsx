@@ -78,15 +78,16 @@ function Result(props: {
   if (editing && onlyHoles(r)) return null;
   const sev = severity(r);
   const note = r.messages.map(plain).join(" · ");
+  // A solve block's result is already a sentence: `x = 1.414, y = 2 m`.
   const value =
-    r.display === null ? null : r.display.startsWith("≈") ? r.display : `= ${r.display}`;
+    r.display === null ? null : r.kind === "solve" || r.display.startsWith("≈") ? r.display : `= ${r.display}`;
   if (value === null && !sev) return null;
   return (
     <span className={`res ${r.kind}`}>
       {value !== null && (
         <span className="chip">
           <span className="value">{value}</span>
-          {r.units.length > 0 && (
+          {r.units.length > 0 && r.kind !== "solve" && (
             <button
               className="unit-menu"
               title="Choose the result unit"

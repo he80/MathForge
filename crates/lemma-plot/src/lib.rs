@@ -943,6 +943,19 @@ fn idents(e: &Expr, out: &mut Vec<String>) {
             idents(a, out);
             chain.iter().for_each(|(_, x)| idents(x, out));
         }
+        Integral { lo, hi, body, .. } | Sum { lo, hi, body, .. } => {
+            idents(lo, out);
+            idents(hi, out);
+            idents(body, out);
+        }
+        Derivative { body, .. } => idents(body, out),
+        Root { body, range, .. } => {
+            idents(body, out);
+            if let Some((a, b)) = range {
+                idents(a, out);
+                idents(b, out);
+            }
+        }
     }
 }
 

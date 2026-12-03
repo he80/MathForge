@@ -655,6 +655,14 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 
 **Unit-aware conditioning.** Before solving, unknowns are **nondimensionalized** by the scale of their guess or units. A system mixing MPa and mm would otherwise be badly scaled in SI; this is a real accuracy win that a units-unaware solver cannot make.
 
+**Status (2026-12-03).** First version in `lemma-core` (`numeric.rs`, evaluator and sheet):
+- **Scalar roots:** `root(f, x, a, b)` / `root(w(x) = L/250, x)` (a plain `=` inside parentheses is an equation). Brent on a sign change in the range, or on the one nearest the guess (searching outward from the current value of `x`). Otherwise Levenberg–Marquardt finds roots that touch zero, and a pole is rejected by checking the residual.
+- **Solve blocks:** `⟦x ← g; …⟧`, or in a calculation box `solve a ≈ 5 m/s², t:` followed by indented equations, or `solve x: x² = 2` on one line. Levenberg–Marquardt with a finite-difference Jacobian works on unknowns scaled by their guesses and equations scaled by their size; near the solution it is Newton's method, so linear systems take one step.
+- **Integrals, sums, derivatives:** `∫_a^b f dx` / `integral(f, x, a, b)` use adaptive Gauss–Kronrod 7–15 with units (`W-INTEGRAL-ACCURACY` when the error estimate is large); `Σ_{k=1}^{n}` is exact; `d/dx(f)` at the current value of `x` uses Ridders' extrapolation.
+- **Units:** guesses come from `x ← …`, the latest definition, or 1 in the inferred dimension (`W-SOLVE-DEFAULT-GUESS`, an error in Engineer mode). Dimension inference (SPEC-001 §8.4) solves the linear systems over the unknowns' exponent vectors, angle ignored; a contradiction is `E-DIM-SOLVE-INCONSISTENT`, too few equations `E-SOLVE-COUNT`.
+- SPEC-001 cases 44–49 pass.
+- Not yet: the polynomial companion-matrix path, condition-number reports, symbolic Jacobians, ODEs and optimization (v1.x), and the `heavy` cost class (§7.3).
+
 #### Symbolic path
 
 - `SymbolicBackend` trait: `simplify`, `expand`, `factor`, `solve`, `diff`, `integrate`, `limit`, `series`, `substitute`.

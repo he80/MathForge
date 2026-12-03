@@ -28,3 +28,17 @@ Unit safety is the product's core promise. Options were an existing units librar
 ## Amendment (2026-12-02): budget 350 KB
 
 The 300 KB budget was set in spike S3 for the units engine alone (298 KB then). The shipped engine now also contains the sheet adapter, textbook display trees and plot sampling (BLUEPRINT §2.5), and was 301.5 KB after `wasm-opt -Oz --converge`. The budget is raised to **350 KB** and stays enforced in CI (today: 301.5 KB, 131 KB gzip-compressed). Before the next revision, measure where the bytes go (`twiggy`) and shrink the largest items first, such as the unit tables.
+
+## Amendment (2026-12-03): budget 400 KB
+
+The numeric solvers (BLUEPRINT §2.3, M3) took the engine from 322 KB to 384 KB (164 KB gzip-compressed). Where the bytes went, measured by stubbing each part out of the `wasm-opt -Oz` build:
+
+| Part | Size |
+|---|---|
+| Solve blocks (systems, Levenberg–Marquardt) | ≈ 9 KB |
+| Integrals, sums, derivatives | ≈ 8 KB |
+| Dimension inference for unknowns (SPEC-001 §8.4) | ≈ 8 KB |
+| `root` (Brent, bracket search) | ≈ 4 KB |
+| Shared numerics, parser forms (`∫`, `Σ`, `d/dx`, `⟦…⟧`), display trees, sheet blocks | the rest (≈ 33 KB) |
+
+The unit tables are not the lever the 2026-12-02 amendment expected: the whole data section is 46 KB, and the other 327 KB is code. Fat LTO made no difference after `wasm-opt`, and keeping one copy of the evaluator (`#[inline(never)]`) neither. The budget is raised to **400 KB** and stays enforced in CI. The next growth (live dependencies, M3) should come with a split of rarely used code into a lazily loaded module, or a reduction elsewhere, before another revision.

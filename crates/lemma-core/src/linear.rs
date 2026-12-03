@@ -26,7 +26,7 @@ fn perr(code: &'static str, message: impl Into<String>) -> ParseError {
 /// Built-in prefix function names (SPEC-001 §5.1 rule 3).
 pub const BUILTIN_FUNCTIONS: &[&str] = &[
     "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "ln", "log", "exp",
-    "sqrt", "abs",
+    "sqrt", "abs", "root", "integral",
 ];
 
 /// True if `name` is a reserved built-in function name.
@@ -57,6 +57,20 @@ enum Tok {
     Eval,
     Define,
     Global,
+    /// `∫`
+    Integral,
+    /// `Σ` / `∑` followed by `_`
+    Sum,
+    /// `_` (limits of `∫` and `Σ`)
+    Under,
+    LBrace,
+    RBrace,
+    /// `⟦` (solve block)
+    LSolve,
+    RSolve,
+    Semi,
+    /// `←` (a guess in a solve block)
+    Arrow,
 }
 
 fn sup_digit(c: char) -> Option<i64> {
@@ -71,6 +85,8 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
     let cs: Vec<char> = s.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
+    // Inside parentheses or a solve block, `=` is an equation (`root(w(x) = L/250, x)`).
+    let mut depth = 0i32;
     let collect = |a: usize, b: usize| cs[a..b].iter().collect::<String>();
     while i < cs.len() {
         let c = cs[i];
@@ -95,6 +111,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                 }
             }
             out.push(Tok::Num(collect(start, i).replace('−', "-")));
+        } else if matches!(c, 'Σ' | '∑') && next == Some('_') {
+            out.push(Tok::Sum);
+            i += 1;
         } else if c == 'π' {
             out.push(Tok::Ident("π".into()));
             i += 1;
@@ -167,7 +186,16 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                 ('≥', _) => (Tok::Rel(RelOp::Ge), 1),
                 ('≠', _) => (Tok::Rel(RelOp::Ne), 1),
                 ('⩵', _) => (Tok::Rel(RelOp::Eq), 1),
+                ('=', _) if depth > 0 => (Tok::Rel(RelOp::Eq), 1),
                 ('=', _) => (Tok::Eval, 1),
+                ('∫', _) => (Tok::Integral, 1),
+                ('_', _) => (Tok::Under, 1),
+                ('{', _) => (Tok::LBrace, 1),
+                ('}', _) => (Tok::RBrace, 1),
+                ('⟦', _) => (Tok::LSolve, 1),
+                ('⟧', _) => (Tok::RSolve, 1),
+                (';', _) => (Tok::Semi, 1),
+                ('←', _) => (Tok::Arrow, 1),
                 ('+', _) => (Tok::Plus, 1),
                 ('-' | '−', _) => (Tok::Minus, 1),
                 ('·' | '×' | '*' | '⋅', _) => (Tok::Times, 1),
@@ -183,6 +211,11 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                 ('□', _) => (Tok::Hole, 1),
                 _ => return Err(perr("E-PARSE", format!("unsupported character `{c}`"))),
             };
+            match tok {
+                Tok::LParen | Tok::LSolve => depth += 1,
+                Tok::RParen | Tok::RSolve => depth -= 1,
+                _ => {}
+            }
             out.push(tok);
             i += width;
         }
@@ -294,6 +327,29 @@ impl Parser {
         match t {
             Tok::Num(s) => Ok(Expr::Num(s)),
             Tok::Hole => Ok(Expr::Hole),
+            Tok::Integral => self.integral(),
+            Tok::Sum => self.sum(),
+            Tok::Ident(name) if name == "d" && self.derivative_ahead() => {
+                let Some(Tok::Ident(dv)) = self.toks.get(self.pos + 1).cloned() else {
+                    unreachable!("checked by derivative_ahead")
+                };
+                self.pos += 2;
+                let mut args = self.args()?;
+                if args.len() != 1 {
+                    return Err(perr("E-PARSE-ARGS", "`d/dx(…)` takes one expression"));
+                }
+                Ok(Expr::Derivative {
+                    var: dv[1..].to_string(),
+                    body: Box::new(args.remove(0)),
+                })
+            }
+            Tok::Ident(name)
+                if matches!(name.as_str(), "root" | "integral")
+                    && self.peek() == Some(&Tok::LParen) =>
+            {
+                let args = self.args()?;
+                bound_call(&name, args)
+            }
             Tok::Ident(name) => {
                 let call = self.peek() == Some(&Tok::LParen);
                 if is_builtin_fn(&name) {
@@ -340,6 +396,108 @@ impl Parser {
         }
     }
 
+    /// `d` `/` `dx` `(`: a derivative.
+    fn derivative_ahead(&self) -> bool {
+        matches!(
+            (self.toks.get(self.pos), self.toks.get(self.pos + 1), self.toks.get(self.pos + 2)),
+            (Some(Tok::Slash), Some(Tok::Ident(dv)), Some(Tok::LParen))
+                if dv.len() > 1 && dv.starts_with('d')
+        )
+    }
+
+    /// A limit of `∫` or `Σ`: `{expr}` or one operand (`0`, `L`, `2π`'s `2`).
+    fn limit(&mut self) -> Result<Expr, ParseError> {
+        if self.eat(&Tok::LBrace) {
+            let e = self.expr(0)?;
+            if !self.eat(&Tok::RBrace) {
+                return Err(perr("E-PARSE", "expected `}`"));
+            }
+            return Ok(e);
+        }
+        self.expr(BP_POSTFIX)
+    }
+
+    /// `∫_lo^hi body dx` (after the `∫`).
+    fn integral(&mut self) -> Result<Expr, ParseError> {
+        if !self.eat(&Tok::Under) {
+            return Err(perr(
+                "E-PARSE-UNSUPPORTED",
+                "an integral without limits needs the symbolic engine; write ∫_a^b … dx",
+            ));
+        }
+        let lo = self.limit()?;
+        if !self.eat(&Tok::Caret) {
+            return Err(perr(
+                "E-PARSE",
+                "expected `^` and the upper limit after `∫_…`",
+            ));
+        }
+        let hi = self.limit()?;
+        // The integrand runs up to the differential `dx` at the same nesting level.
+        let mut depth = 0i32;
+        let mut end = None;
+        for (j, t) in self.toks.iter().enumerate().skip(self.pos) {
+            match t {
+                Tok::LParen | Tok::LBrace => depth += 1,
+                Tok::RParen | Tok::RBrace => depth -= 1,
+                Tok::Ident(dv)
+                    if depth == 0
+                        && dv.len() > 1
+                        && dv.starts_with('d')
+                        && self.toks.get(j + 1) != Some(&Tok::LParen) =>
+                {
+                    end = Some((j, dv[1..].to_string()));
+                    break;
+                }
+                _ => {}
+            }
+            if depth < 0 {
+                break;
+            }
+        }
+        let Some((j, var)) = end else {
+            return Err(perr(
+                "E-PARSE",
+                "expected the differential (`dx`) after the integrand",
+            ));
+        };
+        let body = parse_expr_tokens(self.toks[self.pos..j].to_vec())?;
+        self.pos = j + 1;
+        Ok(Expr::Integral {
+            var,
+            lo: Box::new(lo),
+            hi: Box::new(hi),
+            body: Box::new(body),
+        })
+    }
+
+    /// `Σ_{k=lo}^{hi} body` (after the `Σ`).
+    fn sum(&mut self) -> Result<Expr, ParseError> {
+        let bad = || perr("E-PARSE", "a sum is written Σ_{k=1}^{n} …");
+        if !(self.eat(&Tok::Under) && self.eat(&Tok::LBrace)) {
+            return Err(bad());
+        }
+        let Some(Tok::Ident(var)) = self.peek().cloned() else {
+            return Err(bad());
+        };
+        self.pos += 1;
+        if !(self.eat(&Tok::Eval) || self.eat(&Tok::Rel(RelOp::Eq))) {
+            return Err(bad());
+        }
+        let lo = self.expr(0)?;
+        if !(self.eat(&Tok::RBrace) && self.eat(&Tok::Caret)) {
+            return Err(bad());
+        }
+        let hi = self.limit()?;
+        let body = self.expr(BP_ADD + 1)?;
+        Ok(Expr::Sum {
+            var,
+            lo: Box::new(lo),
+            hi: Box::new(hi),
+            body: Box::new(body),
+        })
+    }
+
     /// Argument of a prefix function without parentheses (§5.5 rule 4): the following
     /// implicit-product chain, stopping at another function name.
     fn fn_arg(&mut self) -> Result<Expr, ParseError> {
@@ -354,6 +512,87 @@ impl Parser {
         }
         Ok(arg)
     }
+}
+
+/// `root(f, x)`, `root(f, x, a, b)`, `integral(f, x, a, b)`: functions with a bound variable.
+fn bound_call(name: &str, mut args: Vec<Expr>) -> Result<Expr, ParseError> {
+    let var = match args.get(1) {
+        Some(Expr::Ident(v)) => v.clone(),
+        _ => {
+            return Err(perr(
+                "E-PARSE-ARGS",
+                format!("the second argument of `{name}` is the variable, e.g. {name}(f(x), x, …)"),
+            ));
+        }
+    };
+    match (name, args.len()) {
+        ("root", 2) => Ok(Expr::Root {
+            var,
+            body: Box::new(args.remove(0)),
+            range: None,
+        }),
+        ("root", 4) => {
+            let hi = args.remove(3);
+            let lo = args.remove(2);
+            Ok(Expr::Root {
+                var,
+                body: Box::new(args.remove(0)),
+                range: Some((Box::new(lo), Box::new(hi))),
+            })
+        }
+        ("integral", 4) => {
+            let hi = args.remove(3);
+            let lo = args.remove(2);
+            Ok(Expr::Integral {
+                var,
+                lo: Box::new(lo),
+                hi: Box::new(hi),
+                body: Box::new(args.remove(0)),
+            })
+        }
+        ("root", _) => Err(perr(
+            "E-PARSE-ARGS",
+            "root takes (f, x) or (f, x, from, to)",
+        )),
+        _ => Err(perr("E-PARSE-ARGS", "integral takes (f, x, from, to)")),
+    }
+}
+
+/// `⟦x ← 1, y; x + y ⩵ 3; x − y ⩵ 1⟧`: unknowns (with optional guesses), then constraints.
+fn parse_solve(toks: &[Tok]) -> Result<Region, ParseError> {
+    let bad = || perr("E-PARSE", "a solve block is ⟦unknowns; equations⟧");
+    let inner = match toks {
+        [Tok::LSolve, inner @ .., Tok::RSolve] => inner,
+        _ => return Err(bad()),
+    };
+    let mut parts = inner.split(|t| *t == Tok::Semi);
+    let head = parts.next().ok_or_else(bad)?;
+    let mut unknowns = Vec::new();
+    for item in head.split(|t| *t == Tok::Comma) {
+        match item {
+            [Tok::Ident(n)] => unknowns.push((n.clone(), None)),
+            [Tok::Ident(n), Tok::Arrow, guess @ ..] => {
+                unknowns.push((n.clone(), Some(parse_expr_tokens(guess.to_vec())?)));
+            }
+            _ => {
+                return Err(perr(
+                    "E-PARSE",
+                    "unknowns are names, optionally `x ← guess`",
+                ));
+            }
+        }
+    }
+    let constraints = parts
+        .filter(|p| !p.is_empty())
+        .map(|p| parse_expr_tokens(p.to_vec()))
+        .collect::<Result<Vec<_>, _>>()?;
+    if unknowns.is_empty() || constraints.is_empty() {
+        return Err(bad());
+    }
+    Ok(Region::Solve {
+        unknowns,
+        constraints,
+    })
 }
 
 fn parse_expr_tokens(toks: Vec<Tok>) -> Result<Expr, ParseError> {
@@ -397,6 +636,9 @@ fn parse_lhs(toks: &[Tok]) -> Result<(String, Option<Vec<String>>), ParseError> 
 /// Parses one region in linear test notation.
 pub fn parse_region(s: &str) -> Result<Region, ParseError> {
     let toks = lex(s)?;
+    if toks.first() == Some(&Tok::LSolve) {
+        return parse_solve(&toks);
+    }
     if let Some(i) = toks
         .iter()
         .position(|t| matches!(t, Tok::Define | Tok::Global))
@@ -509,6 +751,24 @@ mod tests {
             parse_region("a=b=").unwrap_err().code,
             "E-PARSE-NESTED-ASSIGN"
         );
-        assert!(parse_region("⟦x; x⩵2⟧").is_err());
+        assert!(matches!(
+            parse_region("⟦x ← 1; x²⩵2⟧"),
+            Ok(Region::Solve { unknowns, constraints })
+                if unknowns.len() == 1 && unknowns[0].1.is_some() && constraints.len() == 1
+        ));
+        assert!(parse_region("⟦x⟧").is_err(), "a block needs equations");
+        // `=` inside parentheses is an equation, at the top level it shows the value.
+        assert!(matches!(e("root(x = 2, x)"), Root { range: None, .. }));
+        assert!(matches!(
+            e("integral(x², x, 0, 1)"),
+            Integral { ref var, .. } if var == "x"
+        ));
+        assert!(matches!(e("∫_0^{2[s]} 3·t dt"), Integral { ref var, .. } if var == "t"));
+        assert!(matches!(e("Σ_{k=1}^{10} k²"), Sum { .. }));
+        assert!(matches!(e("d/dx(x³)"), Derivative { .. }));
+        assert_eq!(
+            parse_region("∫ x dx=").unwrap_err().code,
+            "E-PARSE-UNSUPPORTED"
+        );
     }
 }

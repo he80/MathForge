@@ -502,6 +502,9 @@ Severity: **E** error (region not evaluated), **W** warning (evaluated, flagged)
 | `E-RECURSION` | E | Function calls itself (not supported in v0) |
 | `E-DOMAIN` | E | Math domain error (e.g. `ln(−1)` in real-only mode, division by zero) |
 | `E-SOLVE-NO-CONVERGE` | E | Solver failed; reports best residual |
+| `E-SOLVE-COUNT` | E | A solve block has fewer equations than unknowns |
+| `E-DIM-LIMITS` | E | The two limits of an integral or a root search have different dimensions |
+| `W-INTEGRAL-ACCURACY` | W | A numeric integral's error estimate is large (the integrand jumps or is singular) |
 | `E-TIMEOUT` | E | Evaluation exceeded its budget (retry available) |
 | `W-AFFINE-SCALE` | W | Multiplicative use of a °C/°F point |
 | `W-GAUGE-REF` | W | Gauge pressure converted using the reference |

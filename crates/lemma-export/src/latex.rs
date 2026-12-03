@@ -209,6 +209,8 @@ pub fn pretty(p: &Pretty) -> String {
             "fn" => function(s),
             "const" if s == "e" => "\\mathrm{e}".into(),
             "op" if s == "," => ",\\,".into(),
+            "big" if s == "∫" => "\\int".into(),
+            "big" => "\\sum".into(),
             _ => math_text(s),
         },
         Pretty::Row(items) => items.iter().map(pretty).collect::<Vec<_>>().join(" "),
