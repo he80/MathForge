@@ -403,6 +403,40 @@ main.with-help {
   flex: 1;
 }
 
+/* Regions written by an AI assistant over MCP, until the user accepts them. */
+.frame.ai-draft {
+  outline: 2px dashed #b26b00;
+  outline-offset: 2px;
+}
+
+.ai-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #8a5300;
+  background: #fff1d6;
+  border-radius: 4px;
+  padding: 0 6px;
+  margin-right: 6px;
+}
+
+.ai-accept {
+  font: 11px var(--sans);
+  color: var(--accent);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 6px;
+  margin-right: 6px;
+  cursor: pointer;
+}
+
+@media print {
+  .ai-badge,
+  .ai-accept {
+    display: none;
+  }
+}
+
 .frame-close {
   border: 0;
   background: transparent;

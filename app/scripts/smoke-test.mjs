@@ -5,7 +5,7 @@
 //
 //   node scripts/smoke-test.mjs [path-to-browser]
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -35,6 +35,12 @@ const proc = spawn(browser, [
 ], { stdio: "ignore" });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** The most recently built `lemma` binary (release or debug), so a stale one is never used. */
+const newestLemma = () =>
+  ["release", "debug"]
+    .map((d) => fileURLToPath(new URL(`../../target/${d}/lemma${process.platform === "win32" ? ".exe" : ""}`, import.meta.url)))
+    .filter((p) => existsSync(p))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
 const failures = [];
 const check = (ok, what) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
@@ -387,9 +393,7 @@ try {
   const { writeFileSync } = await import("node:fs");
   const fileOut = process.env.FIXTURE ?? join(profile, "roundtrip.lemma");
   writeFileSync(fileOut, bytes);
-  const exe = ["release", "debug"]
-    .map((d) => fileURLToPath(new URL(`../../target/${d}/lemma${process.platform === "win32" ? ".exe" : ""}`, import.meta.url)))
-    .find((p) => existsSync(p));
+  const exe = newestLemma();
   if (exe) {
     const { execFileSync } = await import("node:child_process");
     const report = JSON.parse(execFileSync(exe, ["eval", "--json", fileOut], { encoding: "utf8" }));
@@ -679,6 +683,47 @@ try {
       solved.math.values.some((x) => x.startsWith("a = 7.81")),
     "no errors, and the Math view draws the integral and shows the results",
   );
+
+  // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
+  const lemmaExe = newestLemma();
+  if (lemmaExe) {
+    const { execFileSync } = await import("node:child_process");
+    const { readFileSync } = await import("node:fs");
+    const dir = mkdtempSync(join(tmpdir(), "lemma-mcp-smoke-"));
+    const b64 = await run(`() => window.lemmaPlayground.exportFile()`);
+    writeFileSync(join(dir, "page.lemma"), Buffer.from(b64, "base64"));
+    const requests = [
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke-ai", version: "1" } } },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "region_insert", arguments: { path: "page.lemma", kind: "calculation", text: "check = 2 m · 3 m == m²" } } },
+    ];
+    const replies = execFileSync(lemmaExe, ["mcp", "--root", dir], { input: requests.map((r) => JSON.stringify(r)).join("\n") + "\n", encoding: "utf8" })
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    const inserted = replies.find((r) => r.id === 2)?.result?.structuredContent;
+    const edited = readFileSync(join(dir, "page.lemma")).toString("base64");
+    rmSync(dir, { recursive: true, force: true });
+    const ai = await run(`async () => {
+      await window.lemmaPlayground.importFile(${JSON.stringify(edited)}, 'page.lemma');
+      await new Promise(r => setTimeout(r, 400));
+      const draft = () => document.querySelector('.frame.ai-draft');
+      const before = { draft: !!draft(), badge: draft()?.querySelector('.ai-badge')?.textContent ?? null, value: [...(draft()?.querySelectorAll('.res .value') ?? [])].map(e => e.textContent) };
+      draft()?.querySelector('.ai-accept')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      const accepted = !draft();
+      const b64 = await window.lemmaPlayground.exportFile();
+      await window.lemmaPlayground.importFile(b64, 'page.lemma');
+      await new Promise(r => setTimeout(r, 300));
+      return { before, accepted, reopened: !!draft() };
+    }`);
+    console.log("mcp edit:", JSON.stringify({ inserted, ai }));
+    check(inserted?.results?.[0]?.result === "6 m²", "an MCP client inserts a calculation into a saved page and gets its result");
+    check(ai.before.draft && ai.before.badge === "AI draft" && ai.before.value.includes("= 6 m²"), "the page shows the AI-written box as a draft, with its result");
+    check(ai.accepted && !ai.reopened, "Accept marks it reviewed, and that is saved");
+  } else {
+    console.log("skip: no built lemma binary for the MCP check");
+  }
 
   ws.close();
   for (const p of problems) console.log("console error:", p);

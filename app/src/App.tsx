@@ -127,9 +127,12 @@ function Frame(props: {
   onResize: (w: number) => void;
   onDelete: () => void;
   onActivate: () => void;
+  /** Accepts an AI-drafted box (BLUEPRINT §1.6 "Safety"). */
+  onAccept: () => void;
   children: ReactNode;
 }) {
-  const { box, label, active, width, onMove, onResize, onDelete, onActivate, children } = props;
+  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, children } = props;
+  const draft = box.origin?.type === "ai" && box.origin.accepted === false;
   const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; x0: number; y0: number; w0: number } | null>(null);
   const start = (kind: "move" | "resize") => (e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -155,7 +158,7 @@ function Frame(props: {
   };
   return (
     <div
-      className={`frame ${box.kind}${active ? " active" : ""}`}
+      className={`frame ${box.kind}${active ? " active" : ""}${draft ? " ai-draft" : ""}`}
       style={{ left: box.x, top: box.y, width }}
       data-box={box.id}
       onMouseDown={onActivate}
@@ -163,6 +166,21 @@ function Frame(props: {
       <div className="frame-bar" onPointerDown={start("move")} onPointerMove={move} onPointerUp={end} title="Drag to move">
         <span className="grip">⠿</span>
         <span className="frame-label">{label}</span>
+        {draft && (
+          <>
+            <span className="ai-badge" title={`Written by an AI assistant (${box.origin?.client ?? "MCP client"}) and not reviewed yet`}>
+              AI draft
+            </span>
+            <button
+              className="ai-accept"
+              title="Mark as reviewed: you checked this box and keep it"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onAccept}
+            >
+              Accept
+            </button>
+          </>
+        )}
         <button
           className="frame-close"
           title="Delete box"
@@ -867,6 +885,7 @@ export function App() {
                   onResize={(w) => update(b.id, { w })}
                   onDelete={() => removeBox(b.id)}
                   onActivate={() => setActiveId(b.id)}
+                  onAccept={() => update(b.id, { origin: { ...b.origin!, accepted: true } })}
                 >
                   {isMath ? (
                     <MathEditor

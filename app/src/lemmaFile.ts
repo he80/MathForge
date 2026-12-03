@@ -19,6 +19,8 @@ export interface PageBox {
   y: number; // px
   w: number; // px
   text: string;
+  /** SPEC-001 §2.4 provenance: `{type: "ai", client, accepted: false}` for an AI-drafted region. */
+  origin?: { type: string; client?: string; accepted?: boolean };
 }
 
 export interface PageState {
@@ -330,6 +332,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
           anchor,
           props: { width: toLu(b.w) },
           ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
+          ...(b.origin ? { origin: b.origin } : {}),
         };
       }),
       ...carry.otherRegions,
@@ -350,6 +353,18 @@ interface RawRegion {
   props?: { width?: number };
   text?: string;
   markdown?: string;
+  origin?: { type?: unknown; client?: unknown; accepted?: unknown };
+}
+
+/** A region's provenance, if it says where it came from. */
+function originOf(r: RawRegion): PageBox["origin"] {
+  const o = r.origin;
+  if (!o || typeof o.type !== "string") return undefined;
+  return {
+    type: o.type,
+    ...(typeof o.client === "string" ? { client: o.client } : {}),
+    ...(typeof o.accepted === "boolean" ? { accepted: o.accepted } : {}),
+  };
 }
 
 export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promise<{ state: PageState; carry: Carry; skipped: number }> {
@@ -379,6 +394,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
         y: toPx(r.anchor!.y!),
         w: toPx(r.props?.width ?? toLu(r.kind === "sheet" ? 480 : 320)),
         text: (r.kind === "sheet" ? r.text : r.markdown) ?? "",
+        ...(originOf(r) ? { origin: originOf(r) } : {}),
       });
     } else if (canvas && r.id && r.kind === "plot") {
       plotRegions.set(r.id, r as Json);

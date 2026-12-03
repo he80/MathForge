@@ -275,6 +275,7 @@ dependencies = [
  "lemma-core",
  "lemma-export",
  "lemma-format",
+ "lemma-mcp",
  "serde_json",
 ]
 
@@ -327,6 +328,12 @@ version = "0.0.0"
 [[package]]
 name = "lemma-mcp"
 version = "0.0.0"
+dependencies = [
+ "lemma-core",
+ "lemma-export",
+ "lemma-format",
+ "serde_json",
+]
 
 [[package]]
 name = "lemma-plot"

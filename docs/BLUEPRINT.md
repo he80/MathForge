@@ -372,6 +372,14 @@ Transport is stdio by default. Optionally it serves local streamable HTTP on `12
 | `geometry_read` / `proof_check` | A diagram as constructions + facts + text description; run proof validation (§2.6) | No |
 
 - **Resources:** `lemma://notebook/{id}`, `…/page/{n}`, `lemma://units` (unit DB), `lemma://functions` (built-ins).
+
+**Status (2026-12-03).** `lemma mcp [--read-only] [--root DIR]…` serves MCP (protocol 2025-06-18, also 2025-03-26 and 2024-11-05) over stdio. It is written as newline-delimited JSON-RPC directly on `serde_json` (crate `lemma-mcp`), synchronous, with no SDK or async runtime.
+- **Read tools:** `notebook_list`, `notebook_read`, `evaluate` (standalone, or in a notebook's scope up to `after_region`), `check_units`, `convert_units`, `solve`.
+- **Write tools:** `notebook_create`, `region_insert` (below a region, or at the end of a page; what is below moves down), `region_update`, `region_delete` (needs `confirm: true`), `set_variable` (returns every changed result), `export` (tex/md/html; overwriting needs `confirm: true`).
+- **Results:** both `structuredContent` and the same JSON as text. Resources: `lemma://guide` (the calculation syntax, for the model), `lemma://functions`, `lemma://units`.
+- **Safety:** only `.lemma` files under the roots (canonicalized; the working directory by default), `--read-only` hides the write tools, and saves are atomic (temporary file, then rename). AI writes carry `origin: {type: "ai", client, accepted: false}`. The playground keeps that mark, shows such boxes as **AI draft** with an *Accept* button, and saves the acceptance.
+- **Tests:** a child-process client reads a notebook saved by the browser and evaluates with units (the M0 check). The smoke test has an MCP client edit a saved page, then reviews the draft in the browser.
+- **Not yet:** attached mode (`--attach`), HTTP transport, `explain_steps`, `render`, `plot_create`, `recognize_ink`, `geometry_read` / `proof_check`, prompts, the review queue's diff view, and leaving unaccepted regions out of a calc-report export.
 - **Prompts:** "Check this calc package", "Convert handwritten page to a calc sheet", "Build a parameter study".
 
 #### Text form `.lemma.md` (LLM-friendly, git-friendly)

@@ -1,5 +1,6 @@
-//! The `lemma` command-line tool (BLUEPRINT §1.6). Working today: `calc`, `eval` and `check`
-//! (on `.lemma` files); the other commands report that they are not implemented yet.
+//! The `lemma` command-line tool (BLUEPRINT §1.6). Working today: `calc`, `eval`, `check`,
+//! `export` (on `.lemma` files) and `mcp`; the other commands report that they are not
+//! implemented yet.
 
 mod notebook;
 
@@ -240,6 +241,27 @@ fn export_file(
     ExitCode::SUCCESS
 }
 
+/// `lemma mcp [--read-only] [--root DIR]…`: the MCP server on stdin/stdout.
+fn mcp(read_only: bool, roots: &[PathBuf], attach: bool) -> ExitCode {
+    if attach {
+        eprintln!(
+            "lemma mcp --attach: attaching to the desktop app is not available yet; serving files instead"
+        );
+    }
+    let config = lemma_mcp::Config {
+        roots: roots.to_vec(),
+        read_only,
+    };
+    let stdin = std::io::stdin();
+    match lemma_mcp::serve(config, stdin.lock(), std::io::stdout()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lemma mcp: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match &cli.command {
@@ -252,6 +274,11 @@ fn main() -> ExitCode {
             profile,
             output,
         } => export_file(file, *format, profile.as_deref(), output.as_deref()),
+        Command::Mcp {
+            read_only,
+            roots,
+            attach,
+        } => mcp(*read_only, roots, *attach),
         other => {
             eprintln!(
                 "lemma {}: not implemented yet (engine {}, pre-alpha). See docs/BLUEPRINT.md §1.6.",
