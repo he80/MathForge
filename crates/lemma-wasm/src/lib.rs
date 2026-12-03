@@ -106,7 +106,9 @@ fn json_pretty(out: &mut String, p: &Pretty) {
 /// array with one object per input line:
 /// `{"kind": "define"|"evaluate"|"comment"|"empty"|"error"|"solve"|"constraint", "display": string|null,
 ///   "diagnostics": [code…], "messages": [text…], "units": [unit choices for the result],
-///   "unitSpans": [[start, end]…]}` (character ranges of units typed without brackets).
+///   "unitSpans": [[start, end]…], "pretty": tree|null, "defines": [name…], "uses": [name…],
+///   "input": bool}` (unit spans: character ranges of units typed without brackets; `input`: a
+///   name defined as a typed value, for the Inputs panel).
 #[wasm_bindgen]
 pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
     let lines = core_sheet(source, &settings(unit_system, mode));
@@ -155,7 +157,15 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
             Some(p) => json_pretty(&mut out, p),
             None => out.push_str("null"),
         }
-        out.push('}');
+        out.push_str(",\"defines\":");
+        json_list(&mut out, &l.defines);
+        out.push_str(",\"uses\":");
+        json_list(&mut out, &l.uses);
+        out.push_str(if l.input {
+            ",\"input\":true}"
+        } else {
+            ",\"input\":false}"
+        });
     }
     out.push(']');
     out

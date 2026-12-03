@@ -1,11 +1,18 @@
 // One calculation box: a transparent textarea (native editing, selection, undo, paste) with a
 // colored copy and inline results drawn exactly on top of it.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { LineResult } from "./engine";
 import { highlight, stripResultUnit } from "./highlight";
 import type { PrettyNode } from "./engine";
 import { MathView } from "./MathView";
 import { HOLE } from "./palette";
+import { formatNumber, numberAt, replaceInLine } from "./whatIf";
+
+/** One step of a "why this value?" chain: a line the result depends on. */
+export interface WhyRow {
+  source: string;
+  value: string | null;
+}
 
 /** Whether a tree has anything a plain line can't show (fraction, power, root, box…). */
 function structured(p: PrettyNode): boolean {
@@ -69,10 +76,17 @@ function Result(props: {
   quiet?: boolean;
   editing?: boolean;
   open: boolean;
+  /** The value just changed because something it depends on did. */
+  changed?: boolean;
   onToggle: () => void;
   onPick: (unit: string | null) => void;
+  why?: () => WhyRow[];
 }) {
-  const { r, open, onToggle, onPick, quiet, editing } = props;
+  const { r, open, onToggle, onPick, quiet, editing, changed, why } = props;
+  const [explaining, setExplaining] = useState(false);
+  useEffect(() => {
+    if (!open) setExplaining(false);
+  }, [open]);
   if (quiet) return null;
   if (!r || r.kind === "empty" || r.kind === "comment") return null;
   if (editing && onlyHoles(r)) return null;
@@ -83,14 +97,14 @@ function Result(props: {
     r.display === null ? null : r.kind === "solve" || r.display.startsWith("≈") ? r.display : `= ${r.display}`;
   if (value === null && !sev) return null;
   return (
-    <span className={`res ${r.kind}`}>
+    <span className={`res ${r.kind}${changed ? " changed" : ""}`}>
       {value !== null && (
         <span className="chip">
           <span className="value">{value}</span>
-          {r.units.length > 0 && r.kind !== "solve" && (
+          {((r.units.length > 0 && r.kind !== "solve") || (why && r.uses.length > 0)) && (
             <button
               className="unit-menu"
-              title="Choose the result unit"
+              title="Choose the result unit, or see why it has this value"
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={onToggle}
@@ -108,14 +122,37 @@ function Result(props: {
                 e.stopPropagation();
               }}
             >
-              <button className="menu-item default" onClick={() => onPick(null)}>
-                automatic
-              </button>
-              {r.units.map((u) => (
-                <button key={u} className="menu-item" onClick={() => onPick(u)}>
-                  {u}
+              {r.units.length > 0 && r.kind !== "solve" && (
+                <>
+                  <button className="menu-item default" onClick={() => onPick(null)}>
+                    automatic
+                  </button>
+                  {r.units.map((u) => (
+                    <button key={u} className="menu-item" onClick={() => onPick(u)}>
+                      {u}
+                    </button>
+                  ))}
+                </>
+              )}
+              {why && r.uses.length > 0 && (
+                <button className="menu-item why" onClick={() => setExplaining(!explaining)}>
+                  Why this value?
                 </button>
-              ))}
+              )}
+              {explaining && why && (
+                <span className="why-list" role="list" aria-label="What this value depends on">
+                  {why().length === 0 ? (
+                    <span className="why-row">Nothing defined above: only numbers and built-ins.</span>
+                  ) : (
+                    why().map((w, k) => (
+                      <span className="why-row" role="listitem" key={k}>
+                        <code>{w.source.trim()}</code>
+                        {w.value !== null && <span className="why-value">{w.value}</span>}
+                      </span>
+                    ))
+                  )}
+                </span>
+              )}
             </span>
           )}
         </span>
@@ -145,8 +182,16 @@ export function MathEditor(props: {
   onFocus: () => void;
   onPlot?: (name: string, variable: string) => void;
   register: (el: HTMLTextAreaElement | null) => void;
+  /** Lines this one depends on (`up`) or that depend on it (`down`), for the line with the caret. */
+  marks?: Map<number, "up" | "down">;
+  /** Lines whose result just changed. */
+  flashing?: Set<number>;
+  /** The line holding the caret (null when the box loses focus). */
+  onActiveLine?: (line: number | null) => void;
+  /** The lines a result depends on. */
+  why?: (line: number) => WhyRow[];
 }) {
-  const { view, text, results, onChange, onFocus, onPlot, register } = props;
+  const { view, text, results, onChange, onFocus, onPlot, register, marks, flashing, onActiveLine, why } = props;
   const [menuLine, setMenuLine] = useState<number | null>(null);
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
@@ -168,6 +213,70 @@ export function MathEditor(props: {
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, []);
   const lines = text.split("\n");
+  const reportLine = useRef(onActiveLine);
+  reportLine.current = onActiveLine;
+  useEffect(() => reportLine.current?.(activeLine), [activeLine]);
+
+  // Alt+drag on a number scrubs it (BLUEPRINT §2.3 R1): the caret lands where the pointer is
+  // pressed; dragging right or left then changes that number, about 1% of its size per pixel.
+  const scrub = useRef<{ line: number; start: number; end: number; v0: number; decimals: number; minus: boolean; base: number; x0: number; text: string } | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const onPointerDown = (e: PointerEvent<HTMLTextAreaElement>) => {
+    if (!e.altKey || e.button !== 0) return;
+    const el = e.currentTarget;
+    const x0 = e.clientX;
+    // Let the browser place the caret first, then read where it went.
+    window.setTimeout(() => {
+      const at = el.selectionStart;
+      const before = el.value.slice(0, at);
+      const line = before.split("\n").length - 1;
+      const col = at - (before.lastIndexOf("\n") + 1);
+      const src = el.value.split("\n")[line] ?? "";
+      const tok = numberAt(src, col);
+      if (!tok) return;
+      const mag = tok.value === 0 ? 1 : Math.abs(tok.value);
+      const base = 10 ** (Math.floor(Math.log10(mag)) - 2);
+      scrub.current = {
+        line,
+        start: tok.start,
+        end: tok.end,
+        v0: tok.value,
+        decimals: Math.max(tok.decimals, Math.max(0, -Math.floor(Math.log10(base) + 1e-9))),
+        minus: src.slice(tok.start, tok.end).includes("−"),
+        base,
+        x0,
+        text: el.value,
+      };
+      setScrubbing(true);
+    }, 0);
+  };
+  useEffect(() => {
+    if (!scrubbing) return;
+    const move = (e: globalThis.PointerEvent) => {
+      const s = scrub.current;
+      const el = textarea.current;
+      if (!s || !el) return;
+      const v = s.v0 + Math.round(e.clientX - s.x0) * s.base;
+      const insert = formatNumber(v, s.decimals, s.minus);
+      const next = replaceInLine(s.text, s.line, s.start, s.end, insert);
+      onChangeRef.current(next);
+      const lineStart = next.split("\n").slice(0, s.line).join("\n").length + (s.line > 0 ? 1 : 0);
+      const caret = lineStart + s.start + insert.length;
+      requestAnimationFrame(() => el.setSelectionRange(caret, caret));
+    };
+    const up = () => {
+      scrub.current = null;
+      setScrubbing(false);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+  }, [scrubbing]);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   useEffect(() => {
     if (menuLine === null) return;
@@ -232,7 +341,7 @@ export function MathEditor(props: {
   };
 
   return (
-    <div className={`editor${view === "math" ? " math-view" : ""}`}>
+    <div className={`editor${view === "math" ? " math-view" : ""}${scrubbing ? " scrubbing" : ""}`}>
       <textarea
         ref={(el) => {
           textarea.current = el;
@@ -249,6 +358,7 @@ export function MathEditor(props: {
           trackCaret(e.target);
         }}
         onKeyDown={onKeyDown}
+        onPointerDown={onPointerDown}
         onKeyUp={(e) => trackCaret(e.currentTarget)}
         onSelect={(e) => trackCaret(e.currentTarget)}
         onFocus={(e) => {
@@ -278,7 +388,7 @@ export function MathEditor(props: {
             if (preview && !structured(preview)) preview = null;
           }
           return (
-            <div className={`line${asMath ? " as-math" : ""}`} key={i}>
+            <div className={`line${asMath ? " as-math" : ""}${marks?.get(i) ? ` dep-${marks.get(i)}` : ""}`} key={i} data-line={i}>
               {asMath && r?.pretty ? (
                 <span className="src pretty">
                   <MathView tree={r.pretty} />
@@ -304,8 +414,10 @@ export function MathEditor(props: {
                 quiet={asMath && redundant(r)}
                 editing={i === activeLine}
                 open={menuLine === i}
+                changed={flashing?.has(i)}
                 onToggle={() => setMenuLine(menuLine === i ? null : i)}
                 onPick={(u) => pickUnit(i, u)}
+                why={why ? () => why(i) : undefined}
               />
               {onPlot && plottable(line, r) && (
                 <button

@@ -684,6 +684,127 @@ try {
     "no errors, and the Math view draws the integral and shows the results",
   );
 
+  // 18. What-if editing: the Inputs panel, flashing changed values, dependency marks, "why this
+  // value?", Alt+drag scrubbing, and the speed budget (BLUEPRINT §2.3 R1).
+  const whatIf = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Cantilever deflection'));
+    select.value = 'Cantilever deflection';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(400);
+    const inputsButton = [...document.querySelectorAll('header button')].find(b => b.textContent === 'Inputs');
+    if (!document.querySelector('.inputs-panel')) inputsButton.click();
+    await wait(200);
+    const names = [...document.querySelectorAll('.inputs-panel [data-input]')].map(e => e.dataset.input);
+    const frames = [...document.querySelectorAll('.frame.math')];
+    const [inputsBox, resultsBox] = frames;
+    const value = (frame, line) => frame.querySelector('[data-line="' + line + '"] .res .value')?.textContent ?? null;
+    const field = document.querySelector('.inputs-panel [data-input="L"] .input-value');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '3');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(250);
+    const panel = {
+      names,
+      line: inputsBox.querySelector('textarea').value.split('\\n')[1],
+      delta: value(resultsBox, 1),
+      flashing: document.querySelectorAll('.res.changed').length,
+      pill: document.querySelector('.changed-pill')?.textContent ?? null,
+    };
+    // Caret on L: what depends on it is marked; caret on δ: what δ depends on.
+    const caret = async (frame, line) => {
+      const area = frame.querySelector('textarea');
+      area.focus();
+      const at = area.value.split('\\n').slice(0, line).join('\\n').length + 3;
+      area.setSelectionRange(at, at);
+      await wait(150);
+    };
+    await caret(inputsBox, 1);
+    const down = document.querySelectorAll('.line.dep-down').length;
+    await caret(resultsBox, 1);
+    const up = [...document.querySelectorAll('.line.dep-up')].map(l => l.closest('.frame') === inputsBox ? Number(l.dataset.line) : -1);
+    // Why this value?
+    resultsBox.querySelector('[data-line="1"] .unit-menu').click();
+    await wait(100);
+    resultsBox.querySelector('.menu-item.why').click();
+    await wait(100);
+    const why = [...resultsBox.querySelectorAll('.why-row code')].map(e => e.textContent);
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    return { panel, down, up, why };
+  }`);
+  console.log("what-if:", JSON.stringify(whatIf));
+  check(
+    ["L", "P", "E", "I"].every((n) => whatIf.panel.names.includes(n)) && whatIf.panel.line === "L = 3[m]" && whatIf.panel.delta === "≈ 54.02 mm",
+    "Inputs panel: every input, and changing L updates the line and δ",
+  );
+  check(whatIf.panel.flashing >= 3 && /values changed/.test(whatIf.panel.pill ?? ""), "changed results flash, and a pill counts them");
+  check(whatIf.down >= 4 && [1, 2, 3, 4].every((l) => whatIf.up.includes(l)), "dependencies: what uses L, and what δ uses, are marked");
+  check(["L = 3[m]", "P = 10[kN]", "E = 200[GPa]", "I = 8.33e6[mm^4]"].every((s) => whatIf.why.includes(s)), "Why this value? lists the definitions behind δ");
+
+  // Alt+drag on the number in `L = 3[m]` (Text view, real mouse input).
+  const scrubAt = await run(`async () => {
+    [...document.querySelectorAll(".view-toggle button")].find(b => b.textContent === "Text").click();
+    await new Promise(r => setTimeout(r, 200));
+    const line = document.querySelector('.frame.math [data-line="1"] .src');
+    line.scrollIntoView({ block: 'center' });
+    await new Promise(r => setTimeout(r, 100));
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode()) && !/3/.test(node.textContent)) {}
+    const range = document.createRange();
+    const i = node.textContent.indexOf('3');
+    range.setStart(node, i);
+    range.setEnd(node, i + 1);
+    const r = range.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }`);
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: scrubAt.x, y: scrubAt.y, button: "left", clickCount: 1, modifiers: 1 });
+  await sleep(50);
+  for (let k = 1; k <= 5; k++) {
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: scrubAt.x + 10 * k, y: scrubAt.y, button: "left", buttons: 1, modifiers: 1 });
+    await sleep(30);
+  }
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: scrubAt.x + 50, y: scrubAt.y, button: "left", clickCount: 1, modifiers: 1 });
+  await sleep(200);
+  const scrubbed = await run(`() => document.querySelector('.frame.math textarea').value.split('\\n')[1]`);
+  console.log("scrubbed:", scrubbed);
+  check(/^L = 3\.[1-9]\d*\[m\]$/.test(scrubbed), "Alt+drag on a number changes it live");
+
+  // Speed: a 500-line sheet; change the top input, wait until the last dependent result is
+  // repainted (budget: 100 ms p95, BLUEPRINT §2.3).
+  const speed = await run(`async () => {
+    [...document.querySelectorAll(".view-toggle button")].find(b => b.textContent === "Math").click();
+    const frame = document.querySelector('.frame.math');
+    const area = frame.querySelector('textarea');
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    let big = 'L = 2.5[m]\\nP = 10[kN]\\nE = 200[GPa]\\nI = 8.33e6[mm^4]';
+    for (let i = 0; i < 124; i++) {
+      big += '\\na' + i + ' = P·L^3/(3·E·I) + ' + i + '[mm]\\nb' + i + ' = a' + i + '/L == mm/m\\nc' + i + ' = sqrt(a' + i + '·L) == mm\\nd' + i + ' = P·(L − a' + i + ') == kN·m';
+    }
+    area.blur();
+    set(big);
+    await new Promise(r => setTimeout(r, 800));
+    const last = () => frame.querySelector('[data-line="499"] .res .value')?.textContent ?? null;
+    const times = [];
+    for (let k = 1; k <= 10; k++) {
+      const before = last();
+      const t0 = performance.now();
+      set(big.replace('L = 2.5[m]', 'L = ' + (2.5 + 0.1 * k).toFixed(1) + '[m]'));
+      await new Promise((resolve) => {
+        const tick = () => (last() !== before ? resolve() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      });
+      times.push(performance.now() - t0);
+      await new Promise(r => setTimeout(r, 50));
+    }
+    times.sort((a, b) => a - b);
+    return { lines: area.value.split('\\n').length, median: Math.round(times[5]), p95: Math.round(times[9]), last: last() };
+  }`);
+  console.log("speed:", JSON.stringify(speed));
+  check(speed.lines === 500 && speed.last !== null && speed.p95 <= 100, `a top input change updates all 500 lines in ≤ 100 ms (p95 ${speed.p95} ms)`);
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {

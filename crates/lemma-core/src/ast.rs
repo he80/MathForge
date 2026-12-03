@@ -98,6 +98,69 @@ pub enum Expr {
 }
 
 impl Expr {
+    /// Names used freely in this expression (variables and called functions), each once, in
+    /// order of appearance; bound variables of integrals, sums and roots are left out.
+    pub fn free_names(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.collect_names(&[], &mut out);
+        out
+    }
+
+    fn collect_names(&self, bound: &[&str], out: &mut Vec<String>) {
+        use Expr::*;
+        let add = |n: &str, out: &mut Vec<String>| {
+            if !bound.contains(&n) && !out.iter().any(|x| x == n) {
+                out.push(n.to_string());
+            }
+        };
+        match self {
+            Ident(x) => add(x, out),
+            Num(_) | Hole => {}
+            WithUnit(a, _)
+            | Degree(a)
+            | Neg(a)
+            | PowLit(a, _)
+            | Sqrt(a)
+            | Factorial(a)
+            | Percent(a) => a.collect_names(bound, out),
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Pow(a, b) => {
+                a.collect_names(bound, out);
+                b.collect_names(bound, out);
+            }
+            Call(_, args) => args.iter().for_each(|a| a.collect_names(bound, out)),
+            ApplyOrMul(f, args) => {
+                add(f, out);
+                args.iter().for_each(|a| a.collect_names(bound, out));
+            }
+            Compare(a, chain) => {
+                a.collect_names(bound, out);
+                chain.iter().for_each(|(_, x)| x.collect_names(bound, out));
+            }
+            Integral { var, lo, hi, body } | Sum { var, lo, hi, body } => {
+                lo.collect_names(bound, out);
+                hi.collect_names(bound, out);
+                let inner: Vec<&str> = bound.iter().copied().chain([var.as_str()]).collect();
+                body.collect_names(&inner, out);
+            }
+            Derivative { var, body } => {
+                add(var, out);
+                body.collect_names(bound, out);
+            }
+            Root { var, body, range } => {
+                if let Some((a, b)) = range {
+                    a.collect_names(bound, out);
+                    b.collect_names(bound, out);
+                }
+                // Without a range, the current value of `var` is the guess.
+                if range.is_none() {
+                    add(var, out);
+                }
+                let inner: Vec<&str> = bound.iter().copied().chain([var.as_str()]).collect();
+                body.collect_names(&inner, out);
+            }
+        }
+    }
+
     /// Whether the name `n` occurs free in this expression (not as the bound variable of an
     /// integral, sum, derivative or root inside it).
     pub fn mentions(&self, n: &str) -> bool {

@@ -16,6 +16,12 @@ export interface LineResult {
   units: string[];
   unitSpans: [number, number][];
   pretty: PrettyNode | null;
+  /** Names the line defines (a definition, or a solve block's unknowns). */
+  defines: string[];
+  /** Names the line uses. */
+  uses: string[];
+  /** A name defined as a typed value (`L = 2.5 m`): shown in the Inputs panel. */
+  input: boolean;
 }
 
 /** Textbook-style display tree from the engine (see crates/lemma-core/src/pretty.rs). */

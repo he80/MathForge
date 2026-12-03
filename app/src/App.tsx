@@ -2,7 +2,7 @@
 // engine live, with results inline; text boxes take Markdown. Calculation boxes are read top to
 // bottom, then left to right (SPEC-001 §3), so a box can use names defined above or to its left.
 // This is a preview of the calculation engine, not the notebook app (BLUEPRINT §3, M1–M3).
-import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   computePlot,
   engineVersion,
@@ -28,7 +28,9 @@ import {
   type PageStyle,
 } from "./lemmaFile";
 import { Markdown } from "./markdown";
-import { CARET, MathEditor, lineWidth, plottable } from "./MathEditor";
+import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
+import { InputsPanel } from "./InputsPanel";
+import { dependencyMarks, flatten, inputs as findInputs, lineKey, replaceInLine, upstream } from "./whatIf";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
 import { PrintView } from "./PrintView";
@@ -50,6 +52,8 @@ interface Saved {
   view?: "math" | "text";
   /** Plot a new one-variable function automatically (BLUEPRINT §2.5); on unless turned off. */
   autoPlot?: boolean;
+  /** The Inputs panel is open. */
+  inputs?: boolean;
 }
 
 /** `x₁`, `x₂` …: subscript digits for new names. */
@@ -283,6 +287,12 @@ export function App() {
   const [page, setPage] = useState<PageStyle>(saved.page ?? "grid");
   const [view, setView] = useState<"math" | "text">(saved.view ?? "math");
   const [autoPlot, setAutoPlot] = useState(saved.autoPlot ?? true);
+  const [showInputs, setShowInputs] = useState(saved.inputs ?? false);
+  // The line holding the caret, for dependency highlighting (BLUEPRINT §2.3 R1).
+  const [focusLine, setFocusLine] = useState<{ box: string; line: number } | null>(null);
+  // Results that just changed because something they depend on did: flashed, and counted.
+  const [flash, setFlash] = useState<{ keys: string[]; at: number } | null>(null);
+  const [pillAt, setPillAt] = useState(0);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -311,8 +321,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot }));
-  }, [boxes, units, mode, help, page, title, view, autoPlot]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs]);
 
   useEffect(() => {
     if (!toast) return;
@@ -460,10 +470,15 @@ export function App() {
     };
   });
 
-  // Plots see the calculation lines above them in reading order (SPEC-001 §3).
+  // Plots see the calculation lines above them in reading order (SPEC-001 §3). They follow a
+  // deferred copy of the page, so results repaint first while a plot resamples (BLUEPRINT §2.3:
+  // dependents within 100 ms, plots refined after), and a plot whose inputs did not change keeps
+  // its curves.
+  const plotBoxes = useDeferredValue(boxes);
+  const plotCache = useRef(new Map<string, { key: string; result: PlotResult }>());
   const plotSources = useMemo(() => {
     const out = new Map<string, string>();
-    const all = readingOrder(boxes);
+    const all = readingOrder(plotBoxes);
     all.forEach((b, i) => {
       if (b.kind !== "plot") return;
       const source = all
@@ -474,15 +489,21 @@ export function App() {
       out.set(b.id, source);
     });
     return out;
-  }, [boxes]);
+  }, [plotBoxes]);
   const plots = useMemo(() => {
     const out = new Map<string, PlotResult>();
     if (!ready) return out;
-    for (const b of boxes) {
-      if (b.kind === "plot") out.set(b.id, computePlot(plotSources.get(b.id) ?? "", units, mode, parseSpec(b.text)));
+    for (const b of plotBoxes) {
+      if (b.kind !== "plot") continue;
+      const source = plotSources.get(b.id) ?? "";
+      const key = `${units}|${mode}|${b.text}|${source}`;
+      const cached = plotCache.current.get(b.id);
+      const result = cached?.key === key ? cached.result : computePlot(source, units, mode, parseSpec(b.text));
+      plotCache.current.set(b.id, { key, result });
+      out.set(b.id, result);
     }
     return out;
-  }, [ready, boxes, plotSources, units, mode]);
+  }, [ready, plotBoxes, plotSources, units, mode]);
   // One stable function per plot box, so a live preview is recomputed only when its view changes.
   const plotCompute = useMemo(() => {
     const out = new Map<string, (s: PlotSpec) => PlotResult | null>();
@@ -507,6 +528,76 @@ export function App() {
 
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+
+  // ---- What-if editing (BLUEPRINT §2.3 R1) ----
+  const flat = useMemo(() => flatten(order, resultsByBox), [order, resultsByBox]);
+  const inputList = useMemo(() => findInputs(flat), [flat]);
+  const marksByBox = useMemo(() => {
+    const out = new Map<string, Map<number, "up" | "down">>();
+    if (!focusLine) return out;
+    const index = flat.findIndex((f) => f.box === focusLine.box && f.line === focusLine.line);
+    for (const [key, mark] of dependencyMarks(flat, index)) {
+      const [box, line] = [key.slice(0, key.lastIndexOf(":")), Number(key.slice(key.lastIndexOf(":") + 1))];
+      if (!out.has(box)) out.set(box, new Map());
+      out.get(box)!.set(line, mark);
+    }
+    return out;
+  }, [flat, focusLine]);
+  const why = (box: string, line: number): WhyRow[] => {
+    const index = flat.findIndex((f) => f.box === box && f.line === line);
+    if (index < 0) return [];
+    return upstream(flat, index).map((k) => {
+      const f = flat[k]!;
+      const d = f.r.display;
+      return { source: f.text, value: d === null ? null : d.startsWith("≈") || f.r.kind === "solve" ? d : `= ${d}` };
+    });
+  };
+  // Compare each recalculation with the last: a line whose text is the same but whose value is
+  // not changed because of something above it.
+  const lastValues = useRef<Map<string, { text: string; display: string | null }> | null>(null);
+  useEffect(() => {
+    const now = new Map(flat.map((f) => [lineKey(f.box, f.line), { text: f.text, display: f.r.display }]));
+    const before = lastValues.current;
+    lastValues.current = now;
+    if (!before) return;
+    const changed = flat
+      .filter((f) => {
+        const key = lineKey(f.box, f.line);
+        const was = before.get(key);
+        const editing = focusLine?.box === f.box && focusLine.line === f.line;
+        return was && was.text === f.text && was.display !== f.r.display && f.r.display !== null && !editing;
+      })
+      .map((f) => lineKey(f.box, f.line));
+    if (changed.length === 0) return;
+    setFlash({ keys: changed, at: Date.now() });
+    setPillAt(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flat]);
+  useEffect(() => {
+    if (!flash) return;
+    const t = window.setTimeout(() => setFlash(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [flash]);
+  const flashingByBox = useMemo(() => {
+    const out = new Map<string, Set<number>>();
+    // The highlight itself fades after a moment (CSS); the pill stays a little longer.
+    for (const key of flash?.keys ?? []) {
+      const i = key.lastIndexOf(":");
+      const box = key.slice(0, i);
+      if (!out.has(box)) out.set(box, new Set());
+      out.get(box)!.add(Number(key.slice(i + 1)));
+    }
+    return out;
+  }, [flash]);
+  /** Scrolls to a line and pulses it. */
+  const showLine = (box: string, line: number) => {
+    const el = document.querySelector<HTMLElement>(`[data-box="${box}"] [data-line="${line}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("pulse");
+    void el.offsetWidth;
+    el.classList.add("pulse");
+  };
 
   const addBox = (kind: BoxKind, at?: { x: number; y: number }) => {
     const bottom = boxes.reduce((m, b) => Math.max(m, b.y + estimateHeight(b)), 0);
@@ -822,6 +913,13 @@ export function App() {
               ))}
             </select>
           </label>
+          <button
+            className={`ghost${showInputs ? " on" : ""}`}
+            title="Every input of the page (L = 2.5 m) as a field with a slider"
+            onClick={() => setShowInputs(!showInputs)}
+          >
+            Inputs
+          </button>
           <button className="ghost" onClick={() => setHelp(!help)}>
             {help ? "Hide help" : "Help"}
           </button>
@@ -842,7 +940,7 @@ export function App() {
       {failure && <div className="banner error">Engine failed to load: {failure}</div>}
       {!ready && !failure && <div className="banner">Loading engine…</div>}
 
-      <main className={help ? "with-help" : ""}>
+      <main className={[help ? "with-help" : "", showInputs ? "with-inputs" : ""].join(" ").trim()}>
         <div
           className="scroller"
           onDragOver={(e) => {
@@ -895,6 +993,12 @@ export function App() {
                       onChange={(text) => update(b.id, { text })}
                       onPlot={(name, param) => plotFunction(b.id, name, param)}
                       onFocus={() => setActiveId(b.id)}
+                      marks={marksByBox.get(b.id)}
+                      flashing={flashingByBox.get(b.id)}
+                      onActiveLine={(line) =>
+                        setFocusLine((f) => (line === null ? (f?.box === b.id ? null : f) : { box: b.id, line }))
+                      }
+                      why={(line) => why(b.id, line)}
                       register={(el) => {
                         if (el) editors.current.set(b.id, el);
                         else editors.current.delete(b.id);
@@ -924,6 +1028,17 @@ export function App() {
           </div>
         </div>
 
+        {showInputs && (
+          <InputsPanel
+            inputs={inputList}
+            onSet={(input, value) => {
+              const box = boxes.find((b) => b.id === input.box);
+              if (box) update(box.id, { text: replaceInLine(box.text, input.line, input.number.start, input.number.end, value) });
+            }}
+            onShow={(input) => showLine(input.box, input.line)}
+            onClose={() => setShowInputs(false)}
+          />
+        )}
         {help && (
           <aside className="help">
             <h2>The page</h2>
@@ -933,6 +1048,7 @@ export function App() {
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
+              <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units.</li>
             </ul>
             <h2>Writing calculations</h2>
@@ -969,6 +1085,22 @@ export function App() {
           </aside>
         )}
       </main>
+
+      {flash && flash.keys.length > 1 && (
+        <button
+          className="changed-pill"
+          title="Show the next value that changed"
+          onClick={() => {
+            const key = flash.keys[pillAt % flash.keys.length]!;
+            const i = key.lastIndexOf(":");
+            showLine(key.slice(0, i), Number(key.slice(i + 1)));
+            setPillAt(pillAt + 1);
+            setFlash({ ...flash, at: Date.now() });
+          }}
+        >
+          {flash.keys.length} values changed ↓
+        </button>
+      )}
 
       {toast && (
         <div className="toast" role="status">

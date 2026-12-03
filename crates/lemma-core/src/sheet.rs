@@ -59,6 +59,64 @@ pub struct SheetLine {
     /// Textbook-style display of the line as the engine understood it (None for comments,
     /// blank lines and lines that don't parse).
     pub pretty: Option<crate::pretty::Pretty>,
+    /// Names this line defines (a definition, or a solve block's unknowns).
+    pub defines: Vec<String>,
+    /// Names this line uses (for dependency highlighting and "why this value?").
+    pub uses: Vec<String>,
+    /// A plain input: a name defined as a typed number (`L = 2.5 m`), for the Inputs panel.
+    pub input: bool,
+}
+
+/// `2.5`, `−3`, `2.5[m]`: a typed value, not a calculation.
+fn is_literal(e: &Expr) -> bool {
+    match e {
+        Expr::Num(_) => true,
+        Expr::Neg(a) | Expr::WithUnit(a, _) => is_literal(a),
+        _ => false,
+    }
+}
+
+/// What a parsed line defines and uses, and whether it is a plain input.
+fn dependencies(r: &Region) -> (Vec<String>, Vec<String>, bool) {
+    match r {
+        Region::Define {
+            name, params, expr, ..
+        } => {
+            let params = params.clone().unwrap_or_default();
+            let uses = expr
+                .free_names()
+                .into_iter()
+                .filter(|n| !params.contains(n))
+                .collect();
+            (
+                vec![name.clone()],
+                uses,
+                params.is_empty() && is_literal(expr),
+            )
+        }
+        Region::Global { name, expr, .. } => {
+            (vec![name.clone()], expr.free_names(), is_literal(expr))
+        }
+        Region::Solve {
+            unknowns,
+            constraints,
+        } => {
+            let names: Vec<String> = unknowns.iter().map(|u| u.0.clone()).collect();
+            let mut uses = Vec::new();
+            for e in constraints
+                .iter()
+                .chain(unknowns.iter().filter_map(|u| u.1.as_ref()))
+            {
+                for n in e.free_names() {
+                    if !names.contains(&n) && !uses.contains(&n) {
+                        uses.push(n);
+                    }
+                }
+            }
+            (names, uses, false)
+        }
+        Region::Evaluate(e) | Region::Display(e) => (Vec::new(), e.free_names(), false),
+    }
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -397,6 +455,9 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             result: RegionResult::default(),
             unit_spans: Vec::new(),
             pretty: None,
+            defines: Vec::new(),
+            uses: Vec::new(),
+            input: false,
         };
         if line.is_empty() {
             lines.push(entry);
@@ -447,6 +508,9 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
                 }),
                 other => crate::pretty::region(other),
             });
+            if let Ok(r) = &parsed {
+                (entry.defines, entry.uses, entry.input) = dependencies(r);
+            }
             entry.kind = LineKind::Solve;
             entry.rewritten = body.clone();
             defined.extend(names);
@@ -463,6 +527,9 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
                     result: RegionResult::default(),
                     unit_spans: Vec::new(),
                     pretty: None,
+                    defines: Vec::new(),
+                    uses: Vec::new(),
+                    input: false,
                 };
                 if kind == LineKind::Constraint {
                     match constraint_expr(&bodies[k]) {
@@ -482,6 +549,9 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
         let body = bracket_quantities(&to_definition(&body), &defined, settings);
         let parsed = parse_region(&body);
         entry.pretty = parsed.as_ref().ok().map(crate::pretty::region);
+        if let Ok(r) = &parsed {
+            (entry.defines, entry.uses, entry.input) = dependencies(r);
+        }
         let (kind, body) = match parsed {
             Ok(Region::Define {
                 name,
@@ -761,6 +831,26 @@ mod tests {
         // w′(L) = P·L²/(2·EI).
         assert_eq!(out[15].as_deref(), Some("0.01876"));
         assert_eq!(out[16].as_deref(), Some("385"));
+    }
+
+    #[test]
+    fn dependencies_and_inputs() {
+        let out = run(&format!(
+            "{BEAM}\nδ = w(L) == mm\nA = ∫_0^L w(x) dx\nsolve x ≈ 1 m:\n  w(x) = L/250"
+        ));
+        assert!(out[0].input && out[0].defines == ["L"] && out[0].uses.is_empty());
+        assert!(out[3].input, "8.33e6 mm^4 is a typed value");
+        assert!(!out[4].input);
+        assert_eq!(out[4].defines, ["w"]);
+        assert_eq!(
+            out[4].uses,
+            ["P", "L", "E", "I"],
+            "the parameter x is not a use"
+        );
+        assert_eq!(out[5].uses, ["w", "L"]);
+        assert_eq!(out[6].uses, ["L", "w"], "the integration variable is bound");
+        assert_eq!(out[7].defines, ["x"]);
+        assert_eq!(out[7].uses, ["w", "L"]);
     }
 
     #[test]

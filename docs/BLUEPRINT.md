@@ -655,6 +655,14 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - If an input's unit changes (2.5 m → 98 in), dependents keep their chosen display units.
 - **Budget:** a top-of-sheet input change → all dependents recomputed and repainted in **≤ 100 ms p95** on a 500-region sheet. Plot previews within the same 100 ms; full refinement ≤ 500 ms.
 
+**Status (2026-12-03).** In the playground:
+- **Inputs panel:** every name defined as a typed value (`L = 2.5 m`), as a field with ↑/↓ and Ctrl+wheel steps, and a slider whose range stays put while dragging. Changing a value edits that line.
+- **Scrubbing:** Alt+drag on any number in a calculation scrubs it, about 1% of its size per pixel.
+- **Visible change:** results whose line did not change but whose value did flash (an outline instead with reduced motion). A "N values changed" pill steps through them.
+- **Dependencies:** the engine reports what each line defines and uses (`defines`, `uses`, `input` per sheet line; bound variables excluded). With the caret on a line, its inputs (upstream, blue) and its uses (downstream, orange, until a name is redefined) are marked. A result's ▾ menu has **Why this value?**, the chain of definitions behind it with their values.
+- **Speed:** the whole page is still re-evaluated on each change. A 500-line sheet takes 8 ms in the engine (`cargo run --release -p lemma-core --example sheet_speed`), and the browser smoke test measures top input → last dependent repainted at about 53 ms median and 65 ms p95. Plots follow a deferred copy of the page and keep their curves when their inputs did not change, so results paint first.
+- **Not yet:** greying dependents while a value is mid-typing, margin arrows, display units kept when an input's unit changes, and the reactive DAG (§7.3), which becomes necessary when sheets outgrow the budget.
+
 #### Numeric solvers (owned in Rust)
 
 | Problem | Method |
