@@ -385,3 +385,121 @@ fn exports_a_right_axis() {
     assert!(md.contains("| 0 | 0 | 25 |"), "{md}");
     assert!(md.contains("- M_allow: y (right axis) = 20 kN·m\n"), "{md}");
 }
+
+/// The parts of a .docx written by `lemma export --to docx` (kept in the target folder, so the
+/// Open XML validator in tools/docx-validate can check the same file).
+fn export_docx(nb: &Notebook, name: &str) -> std::collections::BTreeMap<String, String> {
+    use std::io::Read;
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("docx");
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join(format!("{name}.lemma"));
+    let output = dir.join(format!("{name}.docx"));
+    std::fs::write(&input, lemma_format::write(nb).unwrap()).unwrap();
+    let (code, out) = lemma(&[
+        "export",
+        &input.to_string_lossy(),
+        "--to",
+        "docx",
+        "-o",
+        &output.to_string_lossy(),
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let bytes = std::fs::read(&output).unwrap();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut parts = std::collections::BTreeMap::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).unwrap();
+        let name = f.name().unwrap().to_string();
+        let mut s = String::new();
+        f.read_to_string(&mut s).unwrap();
+        parts.insert(name, s);
+    }
+    parts
+}
+
+#[test]
+fn exports_word_documents() {
+    let beam = "L = 2.5 m\nP = 10 kN\nE = 200 GPa\nI = 8.33e6 mm^4\nw(x) = P·x²·(3L − x)/(6·E·I)\nδ = w(L) == mm\n# Load and a solve block\nq(x) = 4 kN/m · (1 − x/L)\nR = ∫_0^L q(x) dx == kN\nsolve a ≈ 1 m/s², t ≈ 1 s:\n  25 m/s = a·t\n  40 m = 25 m/s·t − a·t²/2\nM(x) = P·(L − x)";
+    let mut text = sheet("T", 1000, 0, "");
+    text.kind = "text".into();
+    text.text = None;
+    text.markdown = Some(
+        "## Cantilever\nA **point load** at the free end, see [Eurocode](https://example.org/ec3).\n- deflection\n- moment"
+            .into(),
+    );
+    text.props.insert("width".into(), json!(8000));
+    let mut calc = sheet("S", 10000, 0, beam);
+    calc.props.insert("width".into(), json!(12000));
+    let mut limits = plot_region("G1", 20000, "w(x)", "0 ‥ L");
+    limits.extra.insert(
+        "refLines".into(),
+        json!([{ "axis": "y", "value": ["L/250"], "label": "limit" }]),
+    );
+    limits
+        .extra
+        .insert("markers".into(), json!([{ "at": ["L"], "label": "δ" }]));
+    let mut two = plot_region("G2", 30000, "w(x)", "0 ‥ L");
+    two.extra.insert(
+        "traces".into(),
+        json!([{ "y": ["w(x)"], "x": "x" }, { "y": ["M(x)"], "x": "x" }]),
+    );
+    let mut log = plot_region("G3", 40000, "1/x", "0.01 ‥ 100");
+    log.extra.insert(
+        "x".into(),
+        json!({ "range": ["0.01 ‥ 100"], "scale": "log" }),
+    );
+    log.extra
+        .insert("y".into(), json!({ "range": "auto", "scale": "log" }));
+    let nb = notebook("Beam & load", vec![text, calc, limits, two, log]);
+    let parts = export_docx(&nb, "full");
+
+    for name in [
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "word/document.xml",
+        "word/_rels/document.xml.rels",
+        "word/styles.xml",
+        "word/charts/chart1.xml",
+        "word/charts/chart3.xml",
+        "docProps/core.xml",
+    ] {
+        assert!(
+            parts.contains_key(name),
+            "missing {name}: {:?}",
+            parts.keys()
+        );
+    }
+    let doc = &parts["word/document.xml"];
+    for expected in [
+        "<w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Beam &amp; load</w:t>",
+        "<w:pStyle w:val=\"Heading2\"/>",
+        "<w:b/></w:rPr><w:t xml:space=\"preserve\">point load</w:t>",
+        "<w:hyperlink r:id=\"rIdLink1\">",
+        // Text and calculation side by side.
+        "<w:tbl>",
+        // Editable equations: a fraction, an integral with limits, upright units, results.
+        "<m:oMath>",
+        "<m:f><m:num>",
+        "<m:nary><m:naryPr><m:chr m:val=\"∫\"/>",
+        " ≈ </m:t></m:r><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t xml:space=\"preserve\">31.26 mm</m:t>",
+        "5 kN",
+        "⇒  a = 7.81",
+        // Comments as notes, charts as drawings.
+        "<w:pStyle w:val=\"Note\"/>",
+        "<c:chart xmlns:c=",
+    ] {
+        assert!(doc.contains(expected), "missing {expected}");
+    }
+    assert!(parts["word/_rels/document.xml.rels"].contains("TargetMode=\"External\""));
+    // Charts: limit line and marker series, a right axis, log scales.
+    let c1 = &parts["word/charts/chart1.xml"];
+    assert!(c1.contains("<c:v>limit = 10 mm</c:v>") && c1.contains("<c:symbol val=\"circle\"/>"));
+    assert!(
+        c1.contains("<c:v>x (m)</c:v>") || c1.contains("<a:t>x (m)</a:t>"),
+        "{c1}"
+    );
+    let c2 = &parts["word/charts/chart2.xml"];
+    assert!(c2.contains("<c:axPos val=\"r\"/>") && c2.matches("<c:scatterChart>").count() == 2);
+    let c3 = &parts["word/charts/chart3.xml"];
+    assert!(c3.matches("<c:logBase val=\"10\"/>").count() == 2);
+}

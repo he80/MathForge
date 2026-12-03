@@ -224,10 +224,10 @@ fn tool_list(read_only: bool) -> Vec<Value> {
         write(
             "export",
             "Export",
-            "Write the notebook as LaTeX, Markdown or HTML next to it (or to `output` under an allowed folder). Overwriting an existing file needs `confirm: true`.",
+            "Write the notebook as LaTeX, Markdown, HTML or Word (docx) next to it (or to `output` under an allowed folder). Overwriting an existing file needs `confirm: true`.",
             json!({
                 "path": path,
-                "format": { "type": "string", "enum": ["tex", "md", "html"] },
+                "format": { "type": "string", "enum": ["tex", "md", "html", "docx"] },
                 "output": { "type": "string" },
                 "confirm": { "type": "boolean" },
             }),
@@ -999,8 +999,8 @@ impl Server {
     fn export(&self, args: &Value) -> ToolResult {
         let (path, nb) = self.load(args)?;
         let format = arg(args, "format")?;
-        if !matches!(format, "tex" | "md" | "html") {
-            return Err("format must be tex, md or html".into());
+        if !matches!(format, "tex" | "md" | "html" | "docx") {
+            return Err("format must be tex, md, html or docx".into());
         }
         let out = match opt(args, "output") {
             Some(o) => self.resolve(o, false)?,
@@ -1018,12 +1018,13 @@ impl Server {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let text = match format {
-            "tex" => lemma_export::latex::write(&doc, &name, engine),
-            "md" => lemma_export::markdown::write(&doc, engine),
-            _ => lemma_export::html::write(&doc, engine),
+        let bytes = match format {
+            "tex" => lemma_export::latex::write(&doc, &name, engine).into_bytes(),
+            "md" => lemma_export::markdown::write(&doc, engine).into_bytes(),
+            "docx" => lemma_export::docx::write(&doc, &name, engine),
+            _ => lemma_export::html::write(&doc, engine).into_bytes(),
         };
-        std::fs::write(&out, text).map_err(|e| format!("cannot write: {e}"))?;
+        std::fs::write(&out, bytes).map_err(|e| format!("cannot write: {e}"))?;
         Ok(json!({ "written": self.shown(&out) }))
     }
 }

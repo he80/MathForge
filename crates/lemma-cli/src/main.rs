@@ -63,7 +63,7 @@ enum Command {
         #[arg(long)]
         csv: bool,
     },
-    /// Export to LaTeX, Markdown or HTML (PDF and DOCX planned)
+    /// Export to LaTeX, Markdown, HTML or Word (PDF planned)
     Export {
         file: PathBuf,
         #[arg(long = "to", value_enum)]
@@ -192,16 +192,13 @@ fn export_file(
         ExportFormat::Tex => "tex",
         ExportFormat::Md => "md",
         ExportFormat::Html => "html",
-        ExportFormat::Pdf | ExportFormat::Docx => {
+        ExportFormat::Docx => "docx",
+        ExportFormat::Pdf => {
             eprintln!(
-                "lemma export: {} is not available from the command line yet (it comes with the \
+                "lemma export: PDF is not available from the command line yet (it comes with the \
                  built-in typesetter, BLUEPRINT §1.4). For a PDF now: `--to html` and print the \
-                 page, use `--to tex` with pdflatex, or File ▸ Print / Save as PDF in the app.",
-                if matches!(format, ExportFormat::Pdf) {
-                    "PDF"
-                } else {
-                    "DOCX"
-                }
+                 page, `--to docx` and save it as PDF from Word, use `--to tex` with pdflatex, or \
+                 File ▸ Print / Save as PDF in the app."
             );
             return ExitCode::from(2);
         }
@@ -219,17 +216,23 @@ fn export_file(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let text = match format {
-        ExportFormat::Tex => lemma_export::latex::write(&doc, &name, engine),
-        ExportFormat::Md => lemma_export::markdown::write(&doc, engine),
-        _ => lemma_export::html::write(&doc, engine),
+    let bytes = match format {
+        ExportFormat::Tex => lemma_export::latex::write(&doc, &name, engine).into_bytes(),
+        ExportFormat::Md => lemma_export::markdown::write(&doc, engine).into_bytes(),
+        ExportFormat::Docx => lemma_export::docx::write(&doc, &name, engine),
+        _ => lemma_export::html::write(&doc, engine).into_bytes(),
     };
     let out = output.map_or_else(|| path.with_extension(ext), std::path::Path::to_path_buf);
     if out.as_os_str() == "-" {
-        print!("{text}");
+        if matches!(format, ExportFormat::Docx) {
+            eprintln!("lemma export: a .docx file is binary; give a file name with -o");
+            return ExitCode::from(2);
+        }
+        use std::io::Write as _;
+        let _ = std::io::stdout().write_all(&bytes);
         return ExitCode::SUCCESS;
     }
-    if let Err(e) = std::fs::write(&out, text) {
+    if let Err(e) = std::fs::write(&out, bytes) {
         eprintln!("cannot write {}: {e}", out.display());
         return ExitCode::from(1);
     }

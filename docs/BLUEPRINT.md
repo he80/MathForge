@@ -300,6 +300,13 @@ Every profile can include or exclude ink, disabled regions and AI-drafted region
 
 **Status (2026-11-29).** `lemma-export` builds the Export IR from a `.lemma` file (pages → rows of regions in reading order → Markdown text or calculation lines with display trees and results) and writes **LaTeX** (`amsmath`; Greek and symbols mapped to macros so pdflatex works; side-by-side regions as minipages), **Markdown** (`$$\begin{aligned}…$$`) and **HTML** (self-contained, MathML, print-ready). Profile: as shown. The playground prints the same document view through the browser (*Print / Save as PDF*), which covers PDF until the embedded Typst writer lands; DOCX follows on the same IR.
 
+**Status (2026-12-03): DOCX.** `lemma export --to docx` (and the MCP `export` tool) writes Word documents from the same IR (`lemma-export/src/docx.rs`, no new dependencies).
+- **Calculations** are editable Word equations (OMML) built from the display trees: fractions, powers, roots, parentheses, subscripted names, `∫`/`Σ` as n-ary operators with limits, units and results upright.
+- **Plots** are native Word charts (DrawingML scatter charts with cached values), not pictures. They keep axis titles with units, log axes, the right axis, limit lines and markers as series, and gaps at jumps.
+- **Text and layout:** Markdown text becomes styled paragraphs (headings, lists, quotes, links). Regions side by side become a borderless table, pages are separated by page breaks, and the paper is A4 or Letter by unit system.
+- **Validation:** `tools/docx-validate` (Open XML SDK, MIT) checks files against the Office 2019 schemas. A test notebook with every feature passes with 0 errors.
+- **Not checked yet:** how it looks in Word and LibreOffice (neither is installed on the development machine), and opening the charts' data in Excel (the charts have no embedded workbook).
+
 **Quality gates (CI):**
 - Golden-file tests. Output is byte-deterministic, with timestamps fixed from the notebook's revision.
 - Every exported `.tex` must compile with `tectonic`, with no edits.

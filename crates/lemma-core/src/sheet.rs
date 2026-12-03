@@ -252,6 +252,14 @@ fn scan_quantities(
             while cand.ends_with(['/', '·', '^']) {
                 cand.pop();
             }
+            // `25 m/s·t` with `t` defined: the unit is `m/s`, times t. Only a trailing product
+            // is dropped; `5 m/s²` with a name `s` stays unread (an explicit error, not a guess).
+            while !accept_unit(&cand, defined, settings) {
+                match cand.rfind('·') {
+                    Some(k) => cand.truncate(k),
+                    None => break,
+                }
+            }
             if accept_unit(&cand, defined, settings) {
                 out.push('[');
                 out.push_str(&cand);
@@ -753,6 +761,18 @@ mod tests {
         // w′(L) = P·L²/(2·EI).
         assert_eq!(out[15].as_deref(), Some("0.01876"));
         assert_eq!(out[16].as_deref(), Some("385"));
+    }
+
+    #[test]
+    fn a_unit_followed_by_a_name() {
+        // `m/s·t`: the unit stops before the defined name.
+        assert_eq!(
+            shown("t = 2 s\nd = 25 m/s·t ==")[1].as_deref(),
+            Some("50 m")
+        );
+        // But a name inside a quotient is not guessed around.
+        let out = run("s = 40 m\n5 m/s² ==");
+        assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
     }
 
     #[test]
