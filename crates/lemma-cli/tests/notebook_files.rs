@@ -339,3 +339,49 @@ fn exports_the_zoomed_view() {
     assert!(md.contains("| 1 | 6.503 |"), "{md}");
     assert!(!md.contains("| 0.5 |"), "{md}");
 }
+
+#[test]
+fn exports_a_right_axis() {
+    let beam = "L = 2.5 m\nP = 10 kN\nE = 200 GPa\nI = 8.33e6 mm^4\nw(x) = P·x²·(3L − x)/(6·E·I)\nM(x) = P·(L − x)";
+    let nb = notebook(
+        "Beam",
+        vec![sheet("S", 1000, 0, beam), {
+            let mut p = plot_region("G", 9000, "w(x)", "0 ‥ L");
+            p.extra.insert(
+                "traces".into(),
+                json!([{ "y": ["w(x)"], "x": "x" }, { "y": ["M(x)"], "x": "x" }]),
+            );
+            p.extra
+                .insert("y2".into(), json!({ "range": "auto", "unit": ["kN·m"] }));
+            p.extra.insert(
+                "refLines".into(),
+                json!([{ "axis": "y", "value": ["20 kN·m"], "label": "M_allow" }]),
+            );
+            p
+        }],
+    );
+    let html = export(&nb, "html");
+    assert!(html.contains(">w(x) (mm)</text>"), "{html}");
+    assert!(
+        html.contains(">M(x) (kN·m)</text>"),
+        "right axis title: {html}"
+    );
+    assert!(html.contains(">M(x) (right)</text>"), "legend: {html}");
+    assert!(html.contains(">M_allow = 20 kN·m</text>"), "{html}");
+
+    let tex = export(&nb, "tex");
+    for expected in [
+        "axis y line*=left",
+        r"axis y line*=right, axis x line=none, ylabel={$M(x)$ (kN\textperiodcentered{}m)}",
+        r"\addplot[color=lemmaB, dashed, thick, no markers]",
+        r"{M\_allow = 20 kN\textperiodcentered{}m};",
+    ] {
+        assert!(tex.contains(expected), "missing {expected}:\n{tex}");
+    }
+    assert_eq!(tex.matches(r"\begin{axis}").count(), 2, "{tex}");
+
+    let md = export(&nb, "md");
+    assert!(md.contains("| x (m) | w(x) (mm) | M(x) (kN·m) |"), "{md}");
+    assert!(md.contains("| 0 | 0 | 25 |"), "{md}");
+    assert!(md.contains("- M_allow: y (right axis) = 20 kN·m\n"), "{md}");
+}

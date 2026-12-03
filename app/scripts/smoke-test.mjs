@@ -549,13 +549,76 @@ try {
   check(pan.reopened.fit && pan.reopened.x.join() === pan.plus.x.join(), "save → open keeps the zoomed view");
   check(!pan.reset.fit && pan.reset.x.join() === pan.before.x.join() && pan.reset.y.join() === pan.before.y.join(), "double-click shows the whole range again");
 
+  // 13. A second kind of value gets the right axis: deflection (mm) and moment (N·m) on one plot.
+  const twoAxes = await run(`async () => {
+    const box = () => document.querySelector('.frame.plot');
+    const type = async (input, text) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 300));
+    };
+    const info = () => ({
+      labels: [...box().querySelectorAll('.plot-label')].map(e => e.textContent),
+      right: [...box().querySelectorAll('.plot-tick.right')].map(e => e.textContent),
+      legend: [...box().querySelectorAll('.plot-legend')].map(e => e.textContent),
+      lines: box().querySelectorAll('path.plot-line').length,
+      message: box().querySelector('.plot-message.error')?.textContent ?? null,
+      fields: [...box().querySelectorAll('.plot-field')].map(f => f.querySelector('span').textContent),
+    });
+    await type(box().querySelector('.plot-field input'), 'w(x); P·(L − x)');
+    const auto = info();
+    const rightField = [...box().querySelectorAll('.plot-field')].find(f => f.querySelector('span').textContent === 'right');
+    await type(rightField.querySelector('input'), 'kN·m');
+    const kNm = info();
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'two-axes.lemma');
+    await new Promise(r => setTimeout(r, 400));
+    return { auto, kNm, reopened: info() };
+  }`);
+  console.log("two axes:", JSON.stringify(twoAxes));
+  if (process.env.SCREENSHOT) {
+    await run(`async () => {
+      document.querySelector('.frame.plot').scrollIntoView({ block: 'center' });
+      await new Promise(r => setTimeout(r, 150));
+    }`);
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/[.]png$/, "-two.png"), Buffer.from(shot.data, "base64"));
+  }
+  check(
+    twoAxes.auto.lines === 2 && twoAxes.auto.message === null && twoAxes.auto.labels.includes("w(x) (mm)") &&
+      twoAxes.auto.labels.some((l) => l.startsWith("P·(L − x) (")) && twoAxes.auto.right.length > 2 &&
+      twoAxes.auto.legend.includes("P·(L − x) (right)"),
+    "a curve of another kind of value goes on a right axis with its own unit",
+  );
+  check(twoAxes.kNm.labels.includes("P·(L − x) (kN·m)") && twoAxes.kNm.right.includes("25"), "the right axis takes a unit of its own");
+  check(JSON.stringify(twoAxes.reopened.right) === JSON.stringify(twoAxes.kNm.right) && twoAxes.reopened.fields.includes("right"), "save → open keeps the right axis");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");
 } finally {
+  // Ask the browser to quit (all its processes, so the profile folder is released), then make sure.
+  try {
+    const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+    const browserWs = new WebSocket(webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      browserWs.onopen = resolve;
+      browserWs.onerror = reject;
+    });
+    browserWs.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+    await new Promise((resolve) => proc.once("exit", resolve) && setTimeout(resolve, 3000));
+  } catch {
+    /* already gone */
+  }
   proc.kill();
   await sleep(300);
-  rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+  // The browser can hold its profile for a moment after it exits (Windows): a leftover temp
+  // folder is not a test failure.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  } catch (e) {
+    console.log(`note: could not remove ${profile} (${e.code})`);
+  }
 }
 if (failures.length) {
   console.error(`smoke test FAILED (${failures.length})`);

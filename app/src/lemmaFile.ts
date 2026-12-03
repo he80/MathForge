@@ -238,8 +238,12 @@ function plotRegion(text: string, orig: Json | undefined): Json {
       ? {
           ...(s.view.x ? { x: [`${s.view.x[0]} ‥ ${s.view.x[1]}`] } : {}),
           ...(s.view.y ? { y: [`${s.view.y[0]} ‥ ${s.view.y[1]}`] } : {}),
+          ...(s.view.y2 ? { y2: [`${s.view.y2[0]} ‥ ${s.view.y2[1]}`] } : {}),
         }
       : null,
+    ...(s.y2Unit.trim() || orig?.y2
+      ? { y2: axis(orig?.y2, s.y2Unit, (orig?.y2 as Json | undefined)?.range ?? "auto", s.yLog) }
+      : {}),
     x: axis(orig?.x, s.xUnit, [`${s.from} ‥ ${s.to}`], s.xLog),
     y: axis(orig?.y, s.yUnit, (orig?.y as Json | undefined)?.range ?? "auto", s.yLog),
   };
@@ -260,6 +264,7 @@ function plotSpecOf(r: Json): string {
     to: to ?? "1",
     xUnit: unit(x),
     yUnit: unit(y),
+    y2Unit: unit((r.y2 ?? {}) as Json),
     refLines: (Array.isArray(r.refLines) ? (r.refLines as Json[]) : []).map((l) => ({
       axis: l.axis === "x" ? "x" : "y",
       value: Array.isArray(l.value) && typeof l.value[0] === "string" ? l.value[0] : "",
@@ -273,7 +278,7 @@ function plotSpecOf(r: Json): string {
     yLog: y.scale === "log",
     view: viewOf(
       Object.fromEntries(
-        (["x", "y"] as const).map((k) => {
+        (["x", "y", "y2"] as const).map((k) => {
           const t = ((r.view ?? {}) as Json)[k];
           const text = Array.isArray(t) && typeof t[0] === "string" ? t[0] : "";
           return [k, text.includes("‥") ? text.split("‥").map((p: string) => p.trim()) : null];

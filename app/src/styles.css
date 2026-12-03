@@ -1364,6 +1364,11 @@ kbd {
   }
 }
 
+.plot-tick-mark {
+  stroke: var(--muted, #8a94a6);
+  stroke-width: 1;
+}
+
 .plot-grid.minor {
   stroke-opacity: 0.45;
 }

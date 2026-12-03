@@ -25,6 +25,8 @@ pub struct Spec {
     pub x_unit: Option<String>,
     /// Display unit of the vertical axis (automatic if `None`).
     pub y_unit: Option<String>,
+    /// Display unit of the right axis, used when the curves show two kinds of values.
+    pub y2_unit: Option<String>,
     /// Reference lines (allowable stress, deflection limit …).
     pub ref_lines: Vec<RefLineSpec>,
     /// Labelled points on the curves.
@@ -38,6 +40,8 @@ pub struct Spec {
     pub view_x: Option<(String, String)>,
     /// Zoomed / panned view of the side axis. `None`: fitted to the values.
     pub view_y: Option<(String, String)>,
+    /// Zoomed / panned view of the right axis.
+    pub view_y2: Option<(String, String)>,
 }
 
 /// A reference line: `y = L/250` (horizontal) or `x = a` (vertical).
@@ -63,7 +67,7 @@ pub struct MarkerSpec {
 /// A computed reference line, in display units.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RefLine {
-    /// `'x'` or `'y'`.
+    /// `'x'` (vertical), `'y'` (horizontal, left axis) or `'r'` (horizontal, right axis).
     pub axis: char,
     /// Position.
     pub value: f64,
@@ -76,7 +80,7 @@ pub struct RefLine {
 pub struct Marker {
     /// Position along the bottom axis.
     pub x: f64,
-    /// Value of each curve there (`None` where a curve is undefined).
+    /// Value of each curve there, in the unit of its axis (`None` where it is undefined).
     pub ys: Vec<Option<f64>>,
     /// Label.
     pub label: String,
@@ -104,6 +108,8 @@ pub struct Axis {
 pub struct Trace {
     /// The expression as typed.
     pub label: String,
+    /// Drawn against the right axis.
+    pub right: bool,
     /// Polylines of `[x, y]` points in display units.
     pub segments: Vec<Vec<[f64; 2]>>,
 }
@@ -113,8 +119,11 @@ pub struct Trace {
 pub struct Plot {
     /// Horizontal axis.
     pub x: Axis,
-    /// Vertical axis.
+    /// Vertical axis (left).
     pub y: Axis,
+    /// Right vertical axis, when the curves show a second kind of value (a moment beside a
+    /// deflection).
+    pub y2: Option<Axis>,
     /// Curves.
     pub traces: Vec<Trace>,
     /// Reference lines inside the plot.
@@ -525,21 +534,24 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         }
     };
     let view_x = view(&spec.view_x, &x_like, xs, "bottom");
-    let exprs: Vec<Expr> = spec
+    let texts: Vec<&str> = spec
         .traces
         .iter()
-        .filter(|t| !t.trim().is_empty())
-        .map(|t| s.parse(t))
-        .collect::<Result<_, _>>()?;
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let exprs: Vec<Expr> = texts.iter().map(|t| s.parse(t)).collect::<Result<_, _>>()?;
     if exprs.is_empty() {
         return Err(err("E-PLOT-EXPR", "nothing to plot"));
     }
 
-    // Units, checked exactly at a few points: every trace must share one dimension.
+    // Units, checked exactly at a few points. The first kind of value goes on the left axis, a
+    // second kind (a moment beside a deflection) on a right axis of its own.
     let mut binder = s.scope.binder(var);
     let probes = [0.5, 0.37, 0.71, 0.13, 0.0, 1.0];
-    let mut y_like: Option<Quantity> = None;
-    for (e, text) in exprs.iter().zip(&spec.traces) {
+    let mut likes: Vec<Quantity> = Vec::new();
+    let mut side_of: Vec<usize> = Vec::new();
+    for (e, text) in exprs.iter().zip(&texts) {
         let mut first_err = None;
         let mut found = None;
         for t in probes {
@@ -555,33 +567,40 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         }
         let Some(q) = found else {
             let d = first_err.unwrap_or_else(|| err("E-PLOT-EXPR", "cannot be evaluated"));
-            return Err(Diag::new(d.code, format!("{}: {}", text.trim(), d.message)));
+            return Err(Diag::new(d.code, format!("{text}: {}", d.message)));
         };
-        match &y_like {
-            Some(y) if !y.dim.compatible(&q.dim) => {
+        match likes.iter().position(|l| l.dim.compatible(&q.dim)) {
+            Some(i) => side_of.push(i),
+            None if likes.len() < 2 => {
+                side_of.push(likes.len());
+                likes.push(q);
+            }
+            None => {
                 return Err(err(
                     "E-PLOT-DIM-MISMATCH",
                     format!(
-                        "`{}` is {}, but the first curve is {}",
-                        text.trim(),
+                        "`{text}` is {}, but the plot already shows {} (left axis) and {} (right axis); plot it separately",
                         q.dim.describe(),
-                        y.dim.describe()
+                        likes[0].dim.describe(),
+                        likes[1].dim.describe()
                     ),
                 ));
             }
-            Some(_) => {}
-            None => y_like = Some(q),
         }
     }
-    let y_like = y_like.unwrap_or_else(|| Quantity::number(Number::Float(0.0)));
-    let view_y = view(&spec.view_y, &y_like, ys, "side");
+    let views: Vec<Option<(f64, f64)>> = [&spec.view_y, &spec.view_y2]
+        .iter()
+        .zip(&likes)
+        .zip(["side", "right"])
+        .map(|((v, like), what)| view(v, like, ys, what))
+        .collect();
 
     // Sample every trace in SI, in plot coordinates (log₁₀ on a log axis): the view if zoomed.
     let (ta, tb) = view_x.unwrap_or((xs.to(a).unwrap_or(a), xs.to(b).unwrap_or(b)));
     let (a, b) = (xs.from(ta), xs.from(tb));
     let mut raw = Vec::new();
-    let mut all_y = Vec::new();
-    for (e, text) in exprs.iter().zip(&spec.traces) {
+    let mut all_y = vec![Vec::new(); likes.len()];
+    for ((e, text), &side) in exprs.iter().zip(&texts).zip(&side_of) {
         let mut f = |t: f64| {
             binder
                 .eval(e, with_value(&x_like, xs.from(t)))
@@ -590,24 +609,31 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                 .filter(|v| v.is_finite())
                 .and_then(|v| ys.to(v))
         };
-        let (pts, unsettled, uniform) = sample(ta, tb, view_y.map(|(l, h)| h - l), &mut f);
+        let (pts, unsettled, uniform) = sample(ta, tb, views[side].map(|(l, h)| h - l), &mut f);
         if unsettled > 60 {
             warnings.push(err(
                 "W-PLOT-ALIASING",
                 format!(
-                    "`{}` changes faster than the plot can show; zoom in (narrow the range)",
-                    text.trim()
+                    "`{text}` changes faster than the plot can show; zoom in (narrow the range)"
                 ),
             ));
         }
-        all_y.extend(uniform);
-        raw.push((text.trim().to_string(), pts));
+        all_y[side].extend(uniform);
+        raw.push((text.to_string(), pts));
     }
-    // A zoomed side axis stays as it is; otherwise it is fitted to the values, and grows below
+    // A zoomed value axis stays as it is; otherwise it is fitted to the values, and grows below
     // to show limit lines and markers.
-    let (mut lo, mut hi) = view_y.unwrap_or_else(|| value_range(&all_y, !spec.y_log));
-    let fit = view_y.is_none();
-    let span = hi - lo;
+    let mut range: Vec<(f64, f64)> = views
+        .iter()
+        .zip(&all_y)
+        .map(|(v, vals)| v.unwrap_or_else(|| value_range(vals, !spec.y_log)))
+        .collect();
+    let fit: Vec<bool> = views.iter().map(Option::is_none).collect();
+    let spans: Vec<f64> = range.iter().map(|(lo, hi)| hi - lo).collect();
+    let grow = |range: &mut (f64, f64), u: f64| {
+        range.0 = range.0.min(u);
+        range.1 = range.1.max(u);
+    };
     let off_log = |what: &str, text: &str| {
         err(
             "W-PLOT-REF",
@@ -618,43 +644,64 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         )
     };
 
-    // Reference lines and markers: evaluated in the same scope, units checked against the axis.
-    // A problem with one of them is a warning; the curves are still drawn.
+    // Reference lines and markers: evaluated in the same scope, units checked against the axes;
+    // a horizontal line goes on the axis whose kind of value it is. A problem with one of them is
+    // a warning; the curves are still drawn.
     let fits = |q: &Quantity, like: &Quantity| {
         q.dim.compatible(&like.dim) || (q.dim == Dim::DIMENSIONLESS && q.value.to_f64() == 0.0)
     };
     let mut refs = Vec::new();
     for r in spec.ref_lines.iter().filter(|r| !r.value.trim().is_empty()) {
-        let like = if r.axis == 'x' { &x_like } else { &y_like };
-        match s.parse(&r.value).and_then(|e| s.scope.eval(&e)) {
-            Ok(q) if fits(&q, like) => {
-                let v = q.value.to_f64();
-                let scale = if r.axis == 'x' { xs } else { ys };
-                let Some(u) = scale.to(v) else {
-                    warnings.push(off_log("line", &r.value));
-                    continue;
-                };
-                if fit && r.axis != 'x' && u.is_finite() {
-                    lo = lo.min(u);
-                    hi = hi.max(u);
-                }
-                refs.push((r.axis, v, r.label.clone()));
+        let q = match s.parse(&r.value).and_then(|e| s.scope.eval(&e)) {
+            Ok(q) => q,
+            Err(d) => {
+                warnings.push(err(
+                    "W-PLOT-REF",
+                    format!("line `{}`: {}", r.value.trim(), d.message),
+                ));
+                continue;
             }
-            Ok(q) => warnings.push(err(
+        };
+        let v = q.value.to_f64();
+        if r.axis == 'x' {
+            if !fits(&q, &x_like) {
+                warnings.push(err(
+                    "W-PLOT-REF",
+                    format!(
+                        "line `{}` is {}, but the bottom axis is {}",
+                        r.value.trim(),
+                        q.dim.describe(),
+                        x_like.dim.describe()
+                    ),
+                ));
+            } else if xs.to(v).is_none() {
+                warnings.push(off_log("line", &r.value));
+            } else {
+                refs.push(('x', v, r.label.clone()));
+            }
+            continue;
+        }
+        let Some(side) = likes.iter().position(|l| fits(&q, l)) else {
+            let axes: Vec<String> = likes.iter().map(|l| l.dim.describe()).collect();
+            warnings.push(err(
                 "W-PLOT-REF",
                 format!(
-                    "line `{}` is {}, but the {} axis is {}",
+                    "line `{}` is {}, but the curves are {}",
                     r.value.trim(),
                     q.dim.describe(),
-                    if r.axis == 'x' { "bottom" } else { "side" },
-                    like.dim.describe()
+                    axes.join(" and ")
                 ),
-            )),
-            Err(d) => warnings.push(err(
-                "W-PLOT-REF",
-                format!("line `{}`: {}", r.value.trim(), d.message),
-            )),
+            ));
+            continue;
+        };
+        let Some(u) = ys.to(v) else {
+            warnings.push(off_log("line", &r.value));
+            continue;
+        };
+        if fit[side] && u.is_finite() {
+            grow(&mut range[side], u);
         }
+        refs.push((if side == 0 { 'y' } else { 'r' }, v, r.label.clone()));
     }
     let mut marks = Vec::new();
     for m in spec.markers.iter().filter(|m| !m.at.trim().is_empty()) {
@@ -675,10 +722,11 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                             .filter(|v| v.is_finite())
                     })
                     .collect();
-                if fit && (a..=b).contains(&x) {
-                    for u in values.iter().flatten().filter_map(|y| ys.to(*y)) {
-                        lo = lo.min(u);
-                        hi = hi.max(u);
+                if (a..=b).contains(&x) {
+                    for (y, &side) in values.iter().zip(&side_of) {
+                        if let Some(u) = y.and_then(|y| ys.to(y)).filter(|_| fit[side]) {
+                            grow(&mut range[side], u);
+                        }
                     }
                 }
                 marks.push((x, values, m.label.clone()));
@@ -705,17 +753,22 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         spec.x_unit.as_deref(),
         settings,
     )?;
-    let y_big = if spec.y_log {
-        ys.from(hi)
-    } else {
-        lo.abs().max(hi.abs())
-    };
-    let y_unit = display_unit(
-        &with_value(&y_like, y_big),
-        spec.y_unit.as_deref(),
-        settings,
-    )?;
-    for (log, unit) in [(spec.x_log, &x_unit), (spec.y_log, &y_unit)] {
+    let mut y_units = Vec::new();
+    for ((like, &(lo, hi)), given) in likes.iter().zip(&range).zip([&spec.y_unit, &spec.y2_unit]) {
+        let big = if spec.y_log {
+            ys.from(hi)
+        } else {
+            lo.abs().max(hi.abs())
+        };
+        y_units.push(display_unit(
+            &with_value(like, big),
+            given.as_deref(),
+            settings,
+        )?);
+    }
+    for (log, unit) in
+        std::iter::once((spec.x_log, &x_unit)).chain(y_units.iter().map(|u| (spec.y_log, u)))
+    {
         if log && unit.shift != 0.0 {
             return Err(err(
                 "E-PLOT-LOG",
@@ -728,7 +781,7 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
     }
 
     let mut traces = Vec::new();
-    for ((label, pts), e) in raw.into_iter().zip(&exprs) {
+    for (((label, pts), e), &side) in raw.into_iter().zip(&exprs).zip(&side_of) {
         let mut f = |t: f64| {
             binder
                 .eval(e, with_value(&x_like, xs.from(t)))
@@ -737,7 +790,7 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                 .filter(|v| v.is_finite())
                 .and_then(|v| ys.to(v))
         };
-        let lines = polylines(&pts, span, &mut f);
+        let lines = polylines(&pts, spans[side], &mut f);
         if lines.is_empty() {
             warnings.push(err(
                 "W-PLOT-EMPTY",
@@ -750,8 +803,10 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                 },
             ));
         }
+        let y_unit = &y_units[side];
         traces.push(Trace {
             label,
+            right: side == 1,
             segments: lines
                 .into_iter()
                 .map(|l| {
@@ -770,10 +825,10 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         .into_iter()
         .map(|(axis, v, label)| RefLine {
             axis,
-            value: if axis == 'x' {
-                x_unit.show(v)
-            } else {
-                y_unit.show(v)
+            value: match axis {
+                'x' => x_unit.show(v),
+                'r' => y_units[1].show(v),
+                _ => y_units[0].show(v),
             },
             label,
         })
@@ -781,9 +836,13 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
         .collect();
     let markers = marks
         .into_iter()
-        .map(|(x, ys, label)| Marker {
+        .map(|(x, values, label)| Marker {
             x: x_unit.show(x),
-            ys: ys.into_iter().map(|y| y.map(|y| y_unit.show(y))).collect(),
+            ys: values
+                .into_iter()
+                .zip(&side_of)
+                .map(|(y, &side)| y.map(|y| y_units[side].show(y)))
+                .collect(),
             label,
         })
         .filter(|m| inside_x(m.x))
@@ -793,33 +852,15 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
     } else {
         (ticks(xa, xb, nice_step(xb - xa, 6.0)), Vec::new())
     };
-    let (ya, yb) = (y_unit.show(ys.from(lo)), y_unit.show(ys.from(hi)));
-    let (ya, yb) = (ya.min(yb), ya.max(yb));
-    let (ya, yb, y_ticks, y_minor) = if !fit {
-        // Zoomed: exactly the view.
-        let (t, m) = if spec.y_log {
-            log_ticks(ya, yb)
-        } else {
-            (ticks(ya, yb, nice_step(yb - ya, 5.0)), Vec::new())
-        };
-        (ya, yb, t, m)
-    } else if spec.y_log {
-        // Whole decades, at least one.
-        let (ka, mut kb) = ((ya.log10() + 1e-9).floor(), (yb.log10() - 1e-9).ceil());
-        if kb <= ka {
-            kb = ka + 1.0;
-        }
-        let (ya, yb) = (pow10(1, ka as i64), pow10(1, kb as i64));
-        let (t, m) = log_ticks(ya, yb);
-        (ya, yb, t, m)
-    } else {
-        let y_step = nice_step(yb - ya, 5.0);
-        let (ya, yb) = (
-            (ya / y_step + 1e-9).floor() * y_step,
-            (yb / y_step - 1e-9).ceil() * y_step,
-        );
-        (ya, yb, ticks(ya, yb, y_step), Vec::new())
-    };
+    let mut value_axes = y_units
+        .into_iter()
+        .zip(range)
+        .zip(fit)
+        .map(|((unit, (lo, hi)), fit)| value_axis(unit, ys.from(lo), ys.from(hi), fit, spec.y_log));
+    let y = value_axes
+        .next()
+        .ok_or_else(|| err("E-PLOT-EXPR", "nothing to plot"))?;
+    let y2 = value_axes.next();
     Ok(Plot {
         x: Axis {
             unit: x_unit.label,
@@ -829,19 +870,52 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
             log: spec.x_log,
             minor: x_minor,
         },
-        y: Axis {
-            unit: y_unit.label,
-            min: ya,
-            max: yb,
-            ticks: y_ticks,
-            log: spec.y_log,
-            minor: y_minor,
-        },
+        y,
+        y2,
         traces,
         ref_lines,
         markers,
         warnings,
     })
+}
+
+/// A value axis from its range in SI (`lo`, `hi`): a zoomed one keeps exactly its ends; a fitted
+/// one ends on ticks (on whole decades if logarithmic).
+fn value_axis(unit: DisplayUnit, lo: f64, hi: f64, fit: bool, log: bool) -> Axis {
+    let (ya, yb) = (unit.show(lo), unit.show(hi));
+    let (ya, yb) = (ya.min(yb), ya.max(yb));
+    let (min, max, ticks, minor) = if !fit {
+        let (t, m) = if log {
+            log_ticks(ya, yb)
+        } else {
+            (ticks(ya, yb, nice_step(yb - ya, 5.0)), Vec::new())
+        };
+        (ya, yb, t, m)
+    } else if log {
+        // Whole decades, at least one.
+        let (ka, mut kb) = ((ya.log10() + 1e-9).floor(), (yb.log10() - 1e-9).ceil());
+        if kb <= ka {
+            kb = ka + 1.0;
+        }
+        let (ya, yb) = (pow10(1, ka as i64), pow10(1, kb as i64));
+        let (t, m) = log_ticks(ya, yb);
+        (ya, yb, t, m)
+    } else {
+        let step = nice_step(yb - ya, 5.0);
+        let (ya, yb) = (
+            (ya / step + 1e-9).floor() * step,
+            (yb / step - 1e-9).ceil() * step,
+        );
+        (ya, yb, ticks(ya, yb, step), Vec::new())
+    };
+    Axis {
+        unit: unit.label,
+        min,
+        max,
+        ticks,
+        log,
+        minor,
+    }
 }
 
 fn idents(e: &Expr, out: &mut Vec<String>) {
@@ -952,6 +1026,8 @@ mod tests {
             y_log: false,
             view_x: None,
             view_y: None,
+            y2_unit: None,
+            view_y2: None,
         }
     }
 
@@ -1045,8 +1121,9 @@ mod tests {
             "both are lengths"
         );
         assert_eq!(
-            code(spec(&["w(x)", "P"], "x", "0", "L")),
-            Some("E-PLOT-DIM-MISMATCH")
+            code(spec(&["w(x)", "P", "1 s"], "x", "0", "L")),
+            Some("E-PLOT-DIM-MISMATCH"),
+            "a third kind of value"
         );
         let e = plot(BEAM, &settings(), &spec(&["w(x)"], "x", "0 s", "L")).unwrap_err();
         assert_eq!(e.code, "E-PLOT-RANGE");
@@ -1298,6 +1375,80 @@ H(f) = 1/sqrt(1 + (f/f_c)²)";
         let n = |p: &Plot| p.traces[0].segments.iter().map(Vec::len).sum::<usize>();
         assert!(n(&near) > START + 1, "refined: {}", n(&near));
         assert!(n(&whole) < 1000);
+    }
+
+    #[test]
+    fn second_kind_of_value_on_the_right_axis() {
+        // Deflection (left) and bending moment (right) along the beam.
+        let sheet = format!(
+            "{BEAM}
+M(x) = P·(L − x)"
+        );
+        let line = |value: &str| RefLineSpec {
+            axis: 'y',
+            value: value.into(),
+            label: String::new(),
+        };
+        let p = plot(
+            &sheet,
+            &settings(),
+            &Spec {
+                ref_lines: vec![line("L/250"), line("30 kN·m"), line("1 s")],
+                markers: vec![MarkerSpec {
+                    at: "L/2".into(),
+                    label: String::new(),
+                }],
+                ..spec(&["w(x)", "M(x)", "w(x)/2"], "x", "0", "L")
+            },
+        )
+        .unwrap();
+        assert_eq!(p.y.unit, "mm");
+        let y2 = p.y2.as_ref().expect("a right axis");
+        assert_eq!(y2.unit, "N·m", "as results are shown");
+        assert_eq!(
+            p.traces.iter().map(|t| t.right).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+        // M(0) = P·L = 25 kN·m; the 30 kN·m line goes on the right axis and stretches it.
+        assert!((p.traces[1].segments[0][0][1] - 25000.0).abs() < 1e-6);
+        assert!(y2.max >= 30000.0, "{y2:?}");
+        let axes: Vec<(char, f64)> = p.ref_lines.iter().map(|r| (r.axis, r.value)).collect();
+        assert_eq!(axes.len(), 2);
+        assert_eq!(axes[0].0, 'y');
+        assert!((axes[0].1 - 10.0).abs() < 1e-9);
+        assert_eq!(axes[1], ('r', 30000.0));
+        assert_eq!(p.warnings.len(), 1, "{:?}", p.warnings);
+        assert!(
+            p.warnings[0].message.contains("length and"),
+            "{:?}",
+            p.warnings
+        );
+        // Marker values are in each curve's own unit: M(L/2) = 12500 N·m.
+        assert!(
+            (p.markers[0].ys[1].unwrap() - 12500.0).abs() < 1e-6,
+            "{:?}",
+            p.markers
+        );
+        // The right axis has its own unit and view.
+        let p = plot(
+            &sheet,
+            &settings(),
+            &Spec {
+                y2_unit: Some("kN·m".into()),
+                view_y2: pair("0[kN·m]", "50[kN·m]"),
+                ..spec(&["w(x)", "M(x)"], "x", "0", "L")
+            },
+        )
+        .unwrap();
+        let y2 = p.y2.unwrap();
+        assert_eq!((y2.unit.as_str(), y2.min, y2.max), ("kN·m", 0.0, 50.0));
+        // One kind of value: no right axis.
+        assert!(
+            plot(BEAM, &settings(), &spec(&["w(x)"], "x", "0", "L"))
+                .unwrap()
+                .y2
+                .is_none()
+        );
     }
 
     #[test]

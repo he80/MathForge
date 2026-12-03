@@ -307,8 +307,10 @@ pub fn plot_spec(r: &Region) -> lemma_plot::Spec {
         to,
         x_unit: str_at(axis("x").and_then(|x| x.get("unit"))),
         y_unit: str_at(axis("y").and_then(|y| y.get("unit"))),
+        y2_unit: str_at(axis("y2").and_then(|y| y.get("unit"))),
         view_x: view_range(r, "x"),
         view_y: view_range(r, "y"),
+        view_y2: view_range(r, "y2"),
         x_log: axis("x")
             .and_then(|x| x.get("scale"))
             .and_then(|v| v.as_str())

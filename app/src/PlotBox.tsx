@@ -17,6 +17,7 @@ export const DEFAULT_SPEC: PlotSpec = {
   to: "2π",
   xUnit: "",
   yUnit: "",
+  y2Unit: "",
   refLines: [],
   markers: [],
   xLog: false,
@@ -30,8 +31,9 @@ const pairOf = (v: unknown): [string, string] | null =>
 /** A stored view, or null when neither axis is zoomed. */
 export function viewOf(v: unknown): PlotView | null {
   const o = (v ?? {}) as { x?: unknown; y?: unknown };
-  const view = { x: pairOf(o.x), y: pairOf(o.y) };
-  return view.x || view.y ? view : null;
+  const o2 = o as { y2?: unknown };
+  const view = { x: pairOf(o.x), y: pairOf(o.y), y2: pairOf(o2.y2) };
+  return view.x || view.y || view.y2 ? view : null;
 }
 
 /** A plot box stores its spec as JSON text. */
@@ -45,6 +47,7 @@ export function parseSpec(text: string): PlotSpec {
       to: typeof v.to === "string" ? v.to : "1",
       xUnit: typeof v.xUnit === "string" ? v.xUnit : "",
       yUnit: typeof v.yUnit === "string" ? v.yUnit : "",
+      y2Unit: typeof v.y2Unit === "string" ? v.y2Unit : "",
       refLines: Array.isArray(v.refLines)
         ? v.refLines.map((r) => ({ axis: r.axis === "x" ? "x" : "y", value: String(r.value ?? ""), label: String(r.label ?? "") }))
         : [],
@@ -81,6 +84,8 @@ const axisValue = (a: PlotAxis, f: number) => (a.log ? a.min * (a.max / a.min) *
 export interface ViewNums {
   x: [number, number];
   y: [number, number];
+  /** The right axis, if there is one. */
+  y2?: [number, number];
 }
 
 /** An axis end as the engine reads it back: `0.5[m]`, `1.2e-5[m]`, `3`. */
@@ -93,6 +98,7 @@ export const endText = (v: number, unit: string) => {
 export const viewText = (v: ViewNums, data: PlotData): PlotView => ({
   x: [endText(v.x[0], data.x.unit), endText(v.x[1], data.x.unit)],
   y: [endText(v.y[0], data.y.unit), endText(v.y[1], data.y.unit)],
+  y2: v.y2 && data.y2 ? [endText(v.y2[0], data.y2.unit), endText(v.y2[1], data.y2.unit)] : null,
 });
 
 /** The ends of `a` zoomed by `k` (< 1: in) around position `f` (0 … 1). */
@@ -102,7 +108,21 @@ const zoomAxis = (a: PlotAxis, f: number, k: number): [number, number] => [axisV
 export const zoomed = (d: PlotData, k: number, fx = 0.5, fy = 0.5): ViewNums => ({
   x: zoomAxis(d.x, fx, k),
   y: zoomAxis(d.y, fy, k),
+  y2: d.y2 ? zoomAxis(d.y2, fy, k) : undefined,
 });
+
+/** All axes moved by fractions `dx`, `dy` of the plot (a drag). */
+const panned = (a: { x: PlotAxis; y: PlotAxis; y2: PlotAxis | null }, dx: number, dy: number): ViewNums => ({
+  x: [axisValue(a.x, -dx), axisValue(a.x, 1 - dx)],
+  y: [axisValue(a.y, dy), axisValue(a.y, 1 + dy)],
+  y2: a.y2 ? [axisValue(a.y2, dy), axisValue(a.y2, 1 + dy)] : undefined,
+});
+
+/** The curves' names on one value axis, for its title. */
+const axisNames = (data: PlotData, spec: PlotSpec, right: boolean) => {
+  const names = data.traces.filter((t) => t.right === right).map((t) => t.label);
+  return names.length || right ? names.join(", ") : spec.traces.join(", ");
+};
 
 const withUnit = (v: number, unit: string, digits = 4) => (unit ? `${fmt(v, digits)} ${unit}` : fmt(v, digits));
 
@@ -124,23 +144,26 @@ export function PlotChart(props: {
   const { data, spec, width, height = PLOT_HEIGHT, interactive = true, onView, onResetView } = props;
   const [hover, setHover] = useState<number | null>(null); // x in display units
   const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ x: PlotAxis; y: PlotAxis; px: number; py: number; moved: boolean } | null>(null);
+  const drag = useRef<{ x: PlotAxis; y: PlotAxis; y2: PlotAxis | null; px: number; py: number; moved: boolean } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const latest = useRef({ data, onView });
   latest.current = { data, onView };
-  const m = { left: 58, right: 16, top: 26, bottom: 38 };
+  const m = { left: 58, right: data.y2 ? 58 : 16, top: 26, bottom: 38 };
   const pw = Math.max(40, width - m.left - m.right);
   const ph = Math.max(40, height - m.top - m.bottom);
-  const { x, y } = data;
+  const { x, y, y2 } = data;
   const sx = (v: number) => m.left + axisPos(x, v) * pw;
-  const sy = (v: number) => m.top + ph - axisPos(y, v) * ph;
+  const sy = (v: number, a: PlotAxis = y) => m.top + ph - axisPos(a, v) * ph;
+  /** The value axis a curve is drawn against. */
+  const axisOf = (i: number) => (data.traces[i]?.right && y2) || y;
   const clip = useMemo(() => `clip${Math.random().toString(36).slice(2, 9)}`, []);
 
-  const paths = data.traces.map((t) =>
+  const paths = data.traces.map((t, k) =>
     t.segments
       .map((seg) => {
+        const a = axisOf(k);
         let d = "";
-        for (let i = 0; i < seg.length; i += 2) d += `${i ? "L" : "M"}${sx(seg[i]!).toFixed(1)} ${sy(seg[i + 1]!).toFixed(1)}`;
+        for (let i = 0; i < seg.length; i += 2) d += `${i ? "L" : "M"}${sx(seg[i]!).toFixed(1)} ${sy(seg[i + 1]!, a).toFixed(1)}`;
         return d;
       })
       .join(""),
@@ -178,7 +201,7 @@ export function PlotChart(props: {
       const dy = (p.py - d.py) / ph;
       if (!d.moved && Math.hypot(p.px - d.px, p.py - d.py) < 3) return;
       d.moved = true;
-      onView?.({ x: [axisValue(d.x, -dx), axisValue(d.x, 1 - dx)], y: [axisValue(d.y, dy), axisValue(d.y, 1 + dy)] }, false);
+      onView?.(panned(d, dx, dy), false);
       return;
     }
     if (p.px < m.left || p.px > m.left + pw) return setHover(null);
@@ -191,7 +214,7 @@ export function PlotChart(props: {
     if (!inArea(p)) return;
     e.preventDefault(); // no text selection while dragging
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { x, y, ...p, moved: false };
+    drag.current = { x, y, y2, ...p, moved: false };
     setDragging(true);
     setHover(null);
   };
@@ -205,7 +228,7 @@ export function PlotChart(props: {
     const p = at(e, e.currentTarget);
     const dx = (p.px - d.px) / pw;
     const dy = (p.py - d.py) / ph;
-    onView?.({ x: [axisValue(d.x, -dx), axisValue(d.x, 1 - dx)], y: [axisValue(d.y, dy), axisValue(d.y, 1 + dy)] }, true);
+    onView?.(panned(d, dx, dy), true);
   };
 
   // Ctrl+wheel (and trackpad pinch, which arrives as Ctrl+wheel) zooms around the pointer; a
@@ -234,7 +257,8 @@ export function PlotChart(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactive, width, height]);
 
-  const yLabel = `${data.traces.length === 1 ? data.traces[0]!.label : spec.traces.length > 1 ? "" : spec.traces[0] ?? ""}${y.unit ? ` (${y.unit})` : ""}`;
+  const named = (name: string, unit: string) => `${name}${unit ? ` (${unit})` : ""}`;
+  const yLabel = named(y2 || data.traces.length === 1 ? axisNames(data, spec, false) : spec.traces.length > 1 ? "" : spec.traces[0] ?? "", y.unit);
   const xLabel = `${spec.var}${x.unit ? ` (${x.unit})` : ""}`;
   const inside = (v: number, a: number, b: number) => v >= Math.min(a, b) && v <= Math.max(a, b);
 
@@ -282,6 +306,15 @@ export function PlotChart(props: {
           </text>
         </g>
       ))}
+      {y2 &&
+        y2.ticks.map((t) => (
+          <g key={`y2${t}`}>
+            <line className="plot-tick-mark" x1={m.left + pw} x2={m.left + pw + 4} y1={sy(t, y2)} y2={sy(t, y2)} />
+            <text className="plot-tick right" x={m.left + pw + 6} y={sy(t, y2) + 4} textAnchor="start">
+              {fmt(t)}
+            </text>
+          </g>
+        ))}
       {!y.log && inside(0, y.min, y.max) && <line className="plot-zero" x1={m.left} x2={m.left + pw} y1={sy(0)} y2={sy(0)} />}
       {!x.log && inside(0, x.min, x.max) && <line className="plot-zero" x1={sx(0)} x2={sx(0)} y1={m.top} y2={m.top + ph} />}
       <g clipPath={`url(#${clip})`}>
@@ -298,7 +331,14 @@ export function PlotChart(props: {
           r.axis === "x" ? (
             <line key={`ref${i}`} className="plot-ref" x1={sx(r.value)} x2={sx(r.value)} y1={m.top} y2={m.top + ph} />
           ) : (
-            <line key={`ref${i}`} className="plot-ref" x1={m.left} x2={m.left + pw} y1={sy(r.value)} y2={sy(r.value)} />
+            <line
+              key={`ref${i}`}
+              className="plot-ref"
+              x1={m.left}
+              x2={m.left + pw}
+              y1={sy(r.value, r.axis === "y2" && y2 ? y2 : y)}
+              y2={sy(r.value, r.axis === "y2" && y2 ? y2 : y)}
+            />
           ),
         )}
       </g>
@@ -307,23 +347,24 @@ export function PlotChart(props: {
           key={`reft${i}`}
           className="plot-ref-label"
           x={r.axis === "x" ? sx(r.value) + 4 : m.left + pw - 4}
-          y={r.axis === "x" ? m.top + 12 : sy(r.value) - 5}
+          y={r.axis === "x" ? m.top + 12 : sy(r.value, r.axis === "y2" && y2 ? y2 : y) - 5}
           textAnchor={r.axis === "x" ? "start" : "end"}
         >
-          {labelled(r.label, r.value, r.axis === "x" ? x.unit : y.unit)}
+          {labelled(r.label, r.value, r.axis === "x" ? x.unit : r.axis === "y2" && y2 ? y2.unit : y.unit)}
         </text>
       ))}
       {data.markers.map((mk, k) =>
         mk.ys.map((yv, i) => {
-          if (yv === null || !inside(yv, y.min, y.max)) return null;
+          const a = axisOf(i);
+          if (yv === null || !inside(yv, a.min, a.max)) return null;
           const cx = sx(mk.x);
-          const cy = sy(yv);
+          const cy = sy(yv, a);
           const right = cx > m.left + pw * 0.7;
           return (
             <g key={`mk${k}-${i}`} className="plot-marker">
               <circle cx={cx} cy={cy} r={4} fill={COLORS[i % COLORS.length]} />
               <text x={right ? cx - 7 : cx + 7} y={cy - 7} textAnchor={right ? "end" : "start"} fill={COLORS[i % COLORS.length]}>
-                {labelled(mk.label, yv, y.unit)}
+                {labelled(mk.label, yv, a.unit)}
               </text>
             </g>
           );
@@ -335,12 +376,17 @@ export function PlotChart(props: {
       <text className="plot-label" x={m.left + pw} y={height - 4} textAnchor="end">
         {xLabel}
       </text>
+      {y2 && (
+        <text className="plot-label right" x={width - 4} y={m.top - 9} textAnchor="end">
+          {named(axisNames(data, spec, true), y2.unit)}
+        </text>
+      )}
       {data.traces.length > 1 &&
         data.traces.map((t, i) => (
           <g key={`legend${i}`} transform={`translate(${m.left + 10 + i * 130}, ${m.top + 12})`}>
             <line x1={0} x2={22} y1={0} y2={0} stroke={COLORS[i % COLORS.length]} strokeWidth={2.2} strokeDasharray={DASHES[i % DASHES.length] || undefined} />
             <text className="plot-legend" x={27} y={4}>
-              {t.label}
+              {y2 && t.right ? `${t.label} (right)` : t.label}
             </text>
           </g>
         ))}
@@ -348,7 +394,9 @@ export function PlotChart(props: {
         <g className="plot-readout">
           <line x1={sx(hover)} x2={sx(hover)} y1={m.top} y2={m.top + ph} />
           {readout.map(
-            (p, i) => p && inside(p[1], y.min, y.max) && <circle key={i} cx={sx(p[0])} cy={sy(p[1])} r={3.5} fill={COLORS[i % COLORS.length]} />,
+            (p, i) =>
+              p &&
+              inside(p[1], axisOf(i).min, axisOf(i).max) && <circle key={i} cx={sx(p[0])} cy={sy(p[1], axisOf(i))} r={3.5} fill={COLORS[i % COLORS.length]} />,
           )}
           <text x={Math.min(sx(hover) + 8, m.left + pw - 150)} y={m.top + 14}>
             <tspan>{`${spec.var} = ${withUnit(readout.find(Boolean)?.[0] ?? hover, x.unit)}`}</tspan>
@@ -356,7 +404,7 @@ export function PlotChart(props: {
               (p, i) =>
                 p && (
                   <tspan key={i} x={Math.min(sx(hover) + 8, m.left + pw - 150)} dy={15} fill={COLORS[i % COLORS.length]}>
-                    {`${data.traces[i]!.label} = ${withUnit(p[1], y.unit)}`}
+                    {`${data.traces[i]!.label} = ${withUnit(p[1], axisOf(i).unit)}`}
                   </tspan>
                 ),
             )}
@@ -389,9 +437,12 @@ function Field(props: { label: string; value: string; onChange: (v: string) => v
 export function crossings(data: PlotData, spec: PlotSpec): string[] {
   const out: string[] = [];
   for (const r of data.refLines) {
-    if (r.axis !== "y") continue;
+    if (r.axis === "x") continue;
+    const right = r.axis === "y2";
+    const unit = right && data.y2 ? data.y2.unit : data.y.unit;
     const name = r.label.trim() || "the line";
     for (const t of data.traces) {
+      if (t.right !== right) continue;
       let at: number | null = null;
       let startsAbove = false;
       for (const seg of t.segments) {
@@ -403,7 +454,7 @@ export function crossings(data: PlotData, spec: PlotSpec): string[] {
         }
         if (at !== null) break;
       }
-      const limit = `${name} (${withUnit(r.value, data.y.unit)})`;
+      const limit = `${name} (${withUnit(r.value, unit)})`;
       if (at !== null) {
         out.push(`${t.label} ${startsAbove ? "drops below" : "reaches"} ${limit} at ${spec.var} = ${withUnit(at, data.x.unit)}`);
       } else if (t.segments.length > 0) {
@@ -467,6 +518,16 @@ export function PlotBox(props: {
         <Field label="to" value={spec.to} size={Math.max(3, spec.to.length + 1)} title="End of the range (can use names, e.g. L)" onChange={(v) => set({ to: v })} />
         <Field label="units" value={spec.xUnit} size={4} placeholder="auto" title="Unit of the bottom axis (empty = automatic)" onChange={(v) => set({ xUnit: v })} />
         <Field label="/" value={spec.yUnit} size={4} placeholder="auto" title="Unit of the side axis (empty = automatic)" onChange={(v) => set({ yUnit: v })} />
+        {(spec.y2Unit || (result && !("error" in result) && result.y2)) && (
+          <Field
+            label="right"
+            value={spec.y2Unit}
+            size={4}
+            placeholder="auto"
+            title="Unit of the right axis, for curves of a second kind of value (empty = automatic)"
+            onChange={(v) => set({ y2Unit: v })}
+          />
+        )}
         <label className="plot-field" title="Logarithmic axes, e.g. for a Bode plot or an S-N curve. A log axis shows only values above zero.">
           <span>scale</span>
           <select
@@ -569,7 +630,7 @@ export function PlotBox(props: {
         <>
           <div className="plot-chart-wrap">
             <PlotChart data={shown ?? result} spec={spec} width={width} onView={compute ? onView : undefined} onResetView={resetView} />
-            <div className="plot-zoom" role="group" aria-label="Zoom">
+            <div className="plot-zoom" role="group" aria-label="Zoom" style={(shown ?? result).y2 ? { right: 64 } : undefined}>
               <button title="Zoom in (or Ctrl+wheel / pinch on the plot; drag to move)" onClick={() => zoomBy(0.5)}>
                 +
               </button>

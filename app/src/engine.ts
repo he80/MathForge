@@ -67,6 +67,8 @@ export interface PlotSpec {
   /** Display units; empty = automatic. */
   xUnit: string;
   yUnit: string;
+  /** Unit of the right axis, which curves of a second kind of value get (a moment beside a deflection). */
+  y2Unit: string;
   /** Reference lines, e.g. a deflection limit `y = L/250`. */
   refLines: { axis: "x" | "y"; value: string; label: string }[];
   /** Labelled points on the curves, e.g. at `x = L`. */
@@ -81,6 +83,7 @@ export interface PlotSpec {
 export interface PlotView {
   x: [string, string] | null;
   y: [string, string] | null;
+  y2?: [string, string] | null;
 }
 
 export interface PlotAxis {
@@ -97,9 +100,12 @@ export interface PlotAxis {
 export interface PlotData {
   x: PlotAxis;
   y: PlotAxis;
-  /** Segments are flat `[x, y, x, y, …]` lists in display units. */
-  traces: { label: string; segments: number[][] }[];
-  refLines: { axis: "x" | "y"; value: number; label: string }[];
+  /** Right axis, when the curves show a second kind of value. */
+  y2: PlotAxis | null;
+  /** Segments are flat `[x, y, x, y, …]` lists in display units (of the right axis if `right`). */
+  traces: { label: string; right: boolean; segments: number[][] }[];
+  /** `y2`: a horizontal line on the right axis. */
+  refLines: { axis: "x" | "y" | "y2"; value: number; label: string }[];
   /** `ys[i]` is curve i at `x` (null where it is undefined). */
   markers: { x: number; ys: (number | null)[]; label: string }[];
   warnings: string[];
@@ -114,9 +120,9 @@ export function computePlot(source: string, units: UnitSystem, mode: Mode, spec:
   const refs = spec.refLines.map((r) => `${r.axis}\t${clean(r.value)}\t${clean(r.label)}`).join("\n");
   const marks = spec.markers.map((m) => `${clean(m.at)}\t${clean(m.label)}`).join("\n");
   const v = spec.view;
-  const view = [v?.x?.[0], v?.x?.[1], v?.y?.[0], v?.y?.[1]].map((t) => clean(t ?? "")).join("\t");
+  const view = [v?.x?.[0], v?.x?.[1], v?.y?.[0], v?.y?.[1], v?.y2?.[0], v?.y2?.[1]].map((t) => clean(t ?? "")).join("\t");
   return JSON.parse(
-    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, refs, marks, spec.xLog, spec.yLog, view),
+    plot(source, units, mode, traces, spec.var, spec.from, spec.to, spec.xUnit, spec.yUnit, spec.y2Unit, refs, marks, spec.xLog, spec.yLog, view),
   ) as PlotResult;
 }
 

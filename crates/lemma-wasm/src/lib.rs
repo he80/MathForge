@@ -190,13 +190,14 @@ fn view_pair(view: &str, i: usize) -> Option<(String, String)> {
 
 /// Computes a plot (BLUEPRINT §2.5) in the scope after `source` (the calculation lines above
 /// the plot). `traces` holds one expression per line. Empty units mean automatic.
+/// `y2_unit` is for the right axis, which the curves get when they show a second kind of value.
 /// `ref_lines` has one `axis<TAB>value<TAB>label` per line (axis `x` or `y`); `markers` one
 /// `at<TAB>label` per line. `x_log` / `y_log` make an axis logarithmic. `view` is a zoomed view,
-/// `x_from<TAB>x_to<TAB>y_from<TAB>y_to` (values with units, e.g. `0.5[m]`; an empty pair: not
-/// zoomed on that axis).
+/// `x_from<TAB>x_to<TAB>y_from<TAB>y_to<TAB>y2_from<TAB>y2_to` (values with units, e.g. `0.5[m]`;
+/// an empty pair: not zoomed on that axis).
 ///
-/// Returns `{"x": axis, "y": axis, "traces": [{"label", "segments": [[x, y, x, y, …]…]}],
-/// "refLines": [{"axis", "value", "label"}], "markers": [{"x", "ys": [y|null…], "label"}],
+/// Returns `{"x": axis, "y": axis, "y2": axis|null, "traces": [{"label", "right",
+/// "segments": [[x, y, x, y, …]…]}], "refLines": [{"axis": "x"|"y"|"y2", "value", "label"}], "markers": [{"x", "ys": [y|null…], "label"}],
 /// "warnings": [text…]}` with `axis = {"unit", "min", "max", "ticks": […], "log", "minor": […]}`, or
 /// `{"error": {"code", "message"}}`.
 #[allow(clippy::too_many_arguments)]
@@ -211,6 +212,7 @@ pub fn plot(
     to: &str,
     x_unit: &str,
     y_unit: &str,
+    y2_unit: &str,
     ref_lines: &str,
     markers: &str,
     x_log: bool,
@@ -225,6 +227,7 @@ pub fn plot(
         to: to.to_string(),
         x_unit: Some(x_unit.to_string()).filter(|u| !u.trim().is_empty()),
         y_unit: Some(y_unit.to_string()).filter(|u| !u.trim().is_empty()),
+        y2_unit: Some(y2_unit.to_string()).filter(|u| !u.trim().is_empty()),
         ref_lines: ref_lines
             .lines()
             .map(|l| lemma_plot::RefLineSpec {
@@ -244,6 +247,7 @@ pub fn plot(
         y_log,
         view_x: view_pair(view, 0),
         view_y: view_pair(view, 2),
+        view_y2: view_pair(view, 4),
     };
     let mut out = String::new();
     match lemma_plot::plot(source, &settings(unit_system, mode), &spec) {
@@ -286,6 +290,11 @@ pub fn plot(
             axis(&mut out, &p.x);
             out.push_str(",\"y\":");
             axis(&mut out, &p.y);
+            out.push_str(",\"y2\":");
+            match &p.y2 {
+                Some(y2) => axis(&mut out, y2),
+                None => out.push_str("null"),
+            }
             out.push_str(",\"traces\":[");
             for (i, t) in p.traces.iter().enumerate() {
                 if i > 0 {
@@ -293,7 +302,11 @@ pub fn plot(
                 }
                 out.push_str("{\"label\":");
                 json_str(&mut out, &t.label);
-                out.push_str(",\"segments\":[");
+                out.push_str(if t.right {
+                    ",\"right\":true,\"segments\":["
+                } else {
+                    ",\"right\":false,\"segments\":["
+                });
                 for (k, seg) in t.segments.iter().enumerate() {
                     if k > 0 {
                         out.push(',');
@@ -316,10 +329,10 @@ pub fn plot(
                 if i > 0 {
                     out.push(',');
                 }
-                out.push_str(if r.axis == 'x' {
-                    "{\"axis\":\"x\",\"value\":"
-                } else {
-                    "{\"axis\":\"y\",\"value\":"
+                out.push_str(match r.axis {
+                    'x' => "{\"axis\":\"x\",\"value\":",
+                    'r' => "{\"axis\":\"y2\",\"value\":",
+                    _ => "{\"axis\":\"y\",\"value\":",
                 });
                 json_num(&mut out, r.value);
                 out.push_str(",\"label\":");
@@ -458,6 +471,7 @@ mod plot_tests {
             "L",
             "",
             "",
+            "",
             "y\tL/4\tquarter",
             "L\tend",
             false,
@@ -480,14 +494,14 @@ mod plot_tests {
             "{json}"
         );
         let bad = plot(
-            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "", false, false, "",
+            src, "SI", "student", "f(x)", "x", "0 s", "L", "", "", "", "", "", false, false, "",
         );
         assert!(
             bad.starts_with(r#"{"error":{"code":"E-PLOT-RANGE""#),
             "{bad}"
         );
         let log = plot(
-            "", "SI", "student", "x²", "x", "1", "100", "", "", "", "", true, true, "",
+            "", "SI", "student", "x²", "x", "1", "100", "", "", "", "", "", true, true, "",
         );
         assert!(
             log.starts_with(
@@ -513,6 +527,7 @@ mod plot_tests {
             "",
             "",
             "",
+            "",
             false,
             false,
             "0.5[m]\t1[m]\t\t",
@@ -522,6 +537,31 @@ mod plot_tests {
             "{zoomed}"
         );
         assert_eq!(view_pair("a\tb\t\t", 2), None);
+        assert!(json.contains(r#""y2":null"#), "{json}");
+        assert!(json.contains(r#""label":"f(x)","right":false"#), "{json}");
+        let two = plot(
+            "L = 2 m\nM(x) = 3 N·(L − x)",
+            "SI",
+            "student",
+            "x\nM(x)",
+            "x",
+            "0",
+            "L",
+            "",
+            "",
+            "",
+            "y\t4 N·m\tlimit",
+            "",
+            false,
+            false,
+            "",
+        );
+        assert!(two.contains(r#""y2":{"unit":"N·m""#), "{two}");
+        assert!(two.contains(r#""label":"M(x)","right":true"#), "{two}");
+        assert!(
+            two.contains(r#""refLines":[{"axis":"y2","value":4,"#),
+            "{two}"
+        );
         assert_eq!(view_pair("\t\tc\td", 2), Some(("c".into(), "d".into())));
     }
 }
