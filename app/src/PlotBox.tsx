@@ -140,8 +140,10 @@ export function PlotChart(props: {
   onView?: (v: ViewNums, done: boolean) => void;
   /** Double-click: back to the whole range. */
   onResetView?: () => void;
+  /** Shift+click: a marker at this position along the bottom axis (display units). */
+  onMark?: (x: number) => void;
 }) {
-  const { data, spec, width, height = PLOT_HEIGHT, interactive = true, onView, onResetView } = props;
+  const { data, spec, width, height = PLOT_HEIGHT, interactive = true, onView, onResetView, onMark } = props;
   const [hover, setHover] = useState<number | null>(null); // x in display units
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ x: PlotAxis; y: PlotAxis; y2: PlotAxis | null; px: number; py: number; moved: boolean } | null>(null);
@@ -209,9 +211,15 @@ export function PlotChart(props: {
   };
 
   const onDown = (e: PointerEvent<SVGSVGElement>) => {
-    if (!onView || e.button !== 0) return;
+    if (e.button !== 0) return;
     const p = at(e, e.currentTarget);
     if (!inArea(p)) return;
+    if (e.shiftKey && onMark) {
+      e.preventDefault();
+      onMark(axisValue(x, (p.px - m.left) / pw));
+      return;
+    }
+    if (!onView) return;
     e.preventDefault(); // no text selection while dragging
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { x, y, y2, ...p, moved: false };
@@ -473,8 +481,10 @@ export function PlotBox(props: {
   onChange: (s: PlotSpec) => void;
   /** Computes this box's plot for another spec (a preview while panning or zooming). */
   compute?: (s: PlotSpec) => PlotResult | null;
+  /** A marker's "define": its position becomes a named value in the calculation above. */
+  onDefine?: (marker: number) => void;
 }) {
-  const { spec, result, width, onChange, compute } = props;
+  const { spec, result, width, onChange, compute, onDefine } = props;
   const set = (patch: Partial<PlotSpec>) => onChange({ ...spec, ...patch });
   // While the view changes, only this plot is resampled (once per frame); the page is updated
   // when the gesture ends.
@@ -499,6 +509,15 @@ export function PlotBox(props: {
     frame.current = requestAnimationFrame(() => setLive(pending.current));
   };
   const zoomBy = (k: number) => shown && onView(zoomed(shown, k), true);
+  /** Shift+click: a marker at a round position (about 1/500 of the axis), e.g. `1.27[m]`. */
+  const onMark = (v: number) => {
+    if (!shown) return;
+    const a = shown.x;
+    const round = a.log
+      ? parseFloat(v.toPrecision(3))
+      : parseFloat(v.toFixed(Math.max(0, Math.ceil(-Math.log10((a.max - a.min) / 500)))));
+    set({ markers: [...spec.markers, { at: endText(round, a.unit), label: "" }] });
+  };
   const resetView = () => {
     setLive(null);
     set({ view: null });
@@ -599,6 +618,15 @@ export function PlotBox(props: {
                 spellCheck={false}
                 onChange={(e) => change({ label: e.target.value })}
               />
+              {onDefine && mk.at.trim() && !/^\p{L}[\p{L}\p{N}_′₀-₉]*$/u.test(mk.at.trim()) && (
+                <button
+                  className="plot-define"
+                  title="Make this position a named value (x₁ = …) in the calculation above, with the curves' values there"
+                  onClick={() => onDefine(i)}
+                >
+                  define
+                </button>
+              )}
               <button className="plot-remove" title="Remove this marker" onClick={() => set({ markers: spec.markers.filter((_, k) => k !== i) })}>
                 ×
               </button>
@@ -629,9 +657,16 @@ export function PlotBox(props: {
       ) : (
         <>
           <div className="plot-chart-wrap">
-            <PlotChart data={shown ?? result} spec={spec} width={width} onView={compute ? onView : undefined} onResetView={resetView} />
+            <PlotChart
+              data={shown ?? result}
+              spec={spec}
+              width={width}
+              onView={compute ? onView : undefined}
+              onResetView={resetView}
+              onMark={onMark}
+            />
             <div className="plot-zoom" role="group" aria-label="Zoom" style={(shown ?? result).y2 ? { right: 64 } : undefined}>
-              <button title="Zoom in (or Ctrl+wheel / pinch on the plot; drag to move)" onClick={() => zoomBy(0.5)}>
+              <button title="Zoom in (or Ctrl+wheel / pinch on the plot; drag to move; Shift+click drops a marker)" onClick={() => zoomBy(0.5)}>
                 +
               </button>
               <button title="Zoom out" onClick={() => zoomBy(2)}>

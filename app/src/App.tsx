@@ -28,7 +28,7 @@ import {
   type PageStyle,
 } from "./lemmaFile";
 import { Markdown } from "./markdown";
-import { CARET, MathEditor, lineWidth } from "./MathEditor";
+import { CARET, MathEditor, lineWidth, plottable } from "./MathEditor";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
 import { PrintView } from "./PrintView";
@@ -48,7 +48,20 @@ interface Saved {
   page?: PageStyle;
   title?: string;
   view?: "math" | "text";
+  /** Plot a new one-variable function automatically (BLUEPRINT §2.5); on unless turned off. */
+  autoPlot?: boolean;
 }
+
+/** `x₁`, `x₂` …: subscript digits for new names. */
+const subscript = (n: number) => String(n).replace(/\d/g, (d) => "₀₁₂₃₄₅₆₇₈₉"[Number(d)]!);
+
+/** Names defined (`a = …`, `f(x) = …`) in calculation text. */
+const definedNames = (text: string) =>
+  new Set([...text.matchAll(/^\s*(\p{L}[\p{L}\p{N}_′₀-₉]*)\s*(?:\(|:=|≔|=(?!=))/gmu)].map((m) => m[1]!));
+
+/** `expr` with the plot variable replaced by `name` (`w(x)` → `w(x₁)`). */
+const substitute = (expr: string, variable: string, name: string) =>
+  expr.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${variable}(?![\\p{L}\\p{N}_′₀-₉])`, "gu"), name);
 
 // File System Access API (Edge/Chrome): real Save / Open dialogs; other browsers download.
 interface FileHandle {
@@ -251,6 +264,7 @@ export function App() {
   const [help, setHelp] = useState(saved.help ?? false);
   const [page, setPage] = useState<PageStyle>(saved.page ?? "grid");
   const [view, setView] = useState<"math" | "text">(saved.view ?? "math");
+  const [autoPlot, setAutoPlot] = useState(saved.autoPlot ?? true);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -279,8 +293,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view }));
-  }, [boxes, units, mode, help, page, title, view]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot]);
 
   useEffect(() => {
     if (!toast) return;
@@ -493,10 +507,13 @@ export function App() {
     return box;
   };
 
-  /** 📈 on a function line: a plot of it right under its box; boxes below move down to make room. */
-  const plotFunction = (boxId: string, name: string, param: string) => {
+  /**
+   * 📈 on a function line: a plot of it right under its box; boxes below move down to make room.
+   * `auto`: placed by auto-plot while typing, so the editor keeps the focus. Returns what Undo needs.
+   */
+  const plotFunction = (boxId: string, name: string, param: string, auto = false) => {
     const box = boxes.find((b) => b.id === boxId);
-    if (!box) return;
+    if (!box) return null;
     const before = readingOrder(boxes);
     const source = before
       .slice(0, before.indexOf(box) + 1)
@@ -516,8 +533,104 @@ export function App() {
     };
     const room = PLOT_HEIGHT + 110;
     const overlaps = (b: Box) => b.x < plot.x + plot.w && plot.x < b.x + b.w;
-    setBoxes((bs) => [...bs.map((b) => (b.y >= y - 10 && overlaps(b) ? { ...b, y: b.y + room } : b)), plot]);
-    setActiveId(plot.id);
+    const moved = boxes.filter((b) => b.id !== boxId && b.y >= y - 10 && overlaps(b)).map((b) => b.id);
+    setBoxes((bs) => [...bs.map((b) => (moved.includes(b.id) ? { ...b, y: b.y + room } : b)), plot]);
+    if (!auto) setActiveId(plot.id);
+    return { plotId: plot.id, moved, room };
+  };
+
+  // Auto-plot (BLUEPRINT §2.5): a one-variable function that appears in the box being edited, and
+  // stays for a moment, gets a plot under the box. Functions already on a page that is opened or
+  // loaded are known, not plotted; one that already has a plot is left alone.
+  const knownFunctions = useRef(new Map<string, Set<string>>());
+  useEffect(() => {
+    if (!ready) return;
+    const fresh: { boxId: string; name: string; param: string }[] = [];
+    for (const b of boxes) {
+      if (b.kind !== "math") continue;
+      const results = resultsByBox.get(b.id) ?? [];
+      const found = new Map<string, string>();
+      b.text.split("\n").forEach((line, i) => {
+        const f = plottable(line, results[i]);
+        if (f) found.set(f[0], f[1]);
+      });
+      const known = knownFunctions.current.get(b.id);
+      if (!known) {
+        knownFunctions.current.set(b.id, new Set(found.keys()));
+        continue;
+      }
+      for (const [name, param] of found) {
+        if (known.has(name)) continue;
+        if (autoPlot && b.id === activeId) fresh.push({ boxId: b.id, name, param });
+        else known.add(name);
+      }
+    }
+    if (fresh.length === 0) return;
+    const timer = window.setTimeout(() => {
+      for (const f of fresh) {
+        knownFunctions.current.get(f.boxId)?.add(f.name);
+        const plotted = boxes.some(
+          (b) => b.kind === "plot" && parseSpec(b.text).traces.some((t) => t.replace(/\s/g, "").startsWith(`${f.name}(`)),
+        );
+        if (plotted) continue;
+        const done = plotFunction(f.boxId, f.name, f.param, true);
+        if (!done) continue;
+        setToast({
+          text: `Plotted ${f.name}(${f.param}) under the box (File ▾ Auto-plot turns this off)`,
+          action: {
+            label: "Undo",
+            run: () => {
+              setBoxes((bs) =>
+                bs.filter((b) => b.id !== done.plotId).map((b) => (done.moved.includes(b.id) ? { ...b, y: b.y - done.room } : b)),
+              );
+              setToast(null);
+            },
+          },
+        });
+      }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, boxes, resultsByBox, activeId, autoPlot]);
+
+  /**
+   * A marker's "define": its position becomes a named value in the calculation above the plot
+   * (`x₁ = 1.27[m]`, and `w(x₁) ==` for each curve), and the marker follows that name.
+   */
+  const defineMarker = (plotId: string, index: number) => {
+    const plotBox = boxes.find((b) => b.id === plotId);
+    if (!plotBox) return;
+    const spec = parseSpec(plotBox.text);
+    const mk = spec.markers[index];
+    if (!mk?.at.trim()) return;
+    const ordered = readingOrder(boxes);
+    const target = ordered
+      .slice(0, ordered.findIndex((b) => b.id === plotId))
+      .filter((b) => b.kind === "math")
+      .at(-1);
+    if (!target) {
+      setToast({ text: "Add a calculation above the plot first: the definition goes there." });
+      return;
+    }
+    const taken = definedNames(boxes.filter((b) => b.kind === "math").map((b) => b.text).join("\n"));
+    let k = 1;
+    while (taken.has(`${spec.var}${subscript(k)}`)) k++;
+    const name = `${spec.var}${subscript(k)}`;
+    const lines = [
+      `${name} = ${mk.at.trim()}`,
+      ...spec.traces.map((t) => t.trim()).filter(Boolean).map((t) => `${substitute(t, spec.var, name)} ==`),
+    ];
+    const nextSpec = { ...spec, markers: spec.markers.map((m, i) => (i === index ? { ...m, at: name } : m)) };
+    setBoxes((bs) =>
+      bs.map((b) =>
+        b.id === target.id
+          ? { ...b, text: `${b.text.replace(/\n+$/, "")}\n${lines.join("\n")}` }
+          : b.id === plotId
+            ? { ...b, text: specText(nextSpec) }
+            : b,
+      ),
+    );
+    setToast({ text: `Defined ${name} in the calculation above the plot` });
   };
 
   const removeBox = (id: string) => {
@@ -588,6 +701,17 @@ export function App() {
                 <button onClick={() => void openFile()}>Open… <kbd>Ctrl+O</kbd></button>
                 <button onClick={() => void saveFile(false)}>Save <kbd>Ctrl+S</kbd></button>
                 <button onClick={() => void saveFile(true)}>Save as… <kbd>Ctrl+Shift+S</kbd></button>
+                <button
+                  role="menuitemcheckbox"
+                  aria-checked={autoPlot}
+                  title="Typing a function such as w(x) = … puts a plot of it under the box"
+                  onClick={() => {
+                    setFileMenu(false);
+                    setAutoPlot(!autoPlot);
+                  }}
+                >
+                  {autoPlot ? "✓ " : ""}Auto-plot new functions
+                </button>
                 <button
                   onClick={() => {
                     setFileMenu(false);
@@ -764,6 +888,7 @@ export function App() {
                       width={b.w - 2}
                       onChange={(spec) => update(b.id, { text: specText(spec) })}
                       compute={plotCompute.get(b.id)}
+                      onDefine={(i) => defineMarker(b.id, i)}
                     />
                   ) : (
                     <TextBox
@@ -788,7 +913,7 @@ export function App() {
               <li>Drag a box by its top bar; drag its right edge to resize; <b>×</b> deletes (with Undo).</li>
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
-              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>.</li>
+              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
             </ul>
             <h2>Writing calculations</h2>
             <table>

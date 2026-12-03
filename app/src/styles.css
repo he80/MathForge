@@ -1364,6 +1364,20 @@ kbd {
   }
 }
 
+.plot-define {
+  font: 12px var(--sans);
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.plot-define:hover {
+  border-color: var(--accent);
+}
+
 .plot-tick-mark {
   stroke: var(--muted, #8a94a6);
   stroke-width: 1;

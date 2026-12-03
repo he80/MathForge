@@ -593,6 +593,60 @@ try {
   check(twoAxes.kNm.labels.includes("P·(L − x) (kN·m)") && twoAxes.kNm.right.includes("25"), "the right axis takes a unit of its own");
   check(JSON.stringify(twoAxes.reopened.right) === JSON.stringify(twoAxes.kNm.right) && twoAxes.reopened.fields.includes("right"), "save → open keeps the right axis");
 
+  // 14. Auto-plot: a new function typed into a box gets a plot under it (Undo removes it).
+  const auto = await run(`async () => {
+    const plots = () => document.querySelectorAll('.frame.plot').length;
+    const before = plots();
+    const area = document.querySelector('.frame textarea');
+    area.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, area.value + '\\nh(t) = t² − 1');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+    const soon = plots();
+    await new Promise(r => setTimeout(r, 1500));
+    const after = plots();
+    const toast = document.querySelector('.toast')?.textContent ?? '';
+    const focused = document.activeElement === area;
+    const traces = [...document.querySelectorAll('.frame.plot')].map(f => f.querySelector('.plot-field input').value);
+    [...document.querySelectorAll('.toast button')].find(b => b.textContent === 'Undo')?.click();
+    await new Promise(r => setTimeout(r, 300));
+    return { before, soon, after, undone: plots(), toast, focused, traces };
+  }`);
+  console.log("auto-plot:", JSON.stringify(auto));
+  check(auto.soon === auto.before && auto.after === auto.before + 1 && auto.traces.includes("h(t)"), "a new function is plotted under its box after a pause");
+  check(auto.focused && /Plotted h\(t\)/.test(auto.toast), "auto-plot keeps typing in the box and says what it did");
+  check(auto.undone === auto.before, "Undo removes the automatic plot");
+
+  // 15. Shift+click drops a marker; "define" makes its position a named value above the plot.
+  const defined = await run(`async () => {
+    const box = () => document.querySelector('.frame.plot');
+    box().scrollIntoView({ block: 'center' });
+    await new Promise(r => setTimeout(r, 100));
+    const markers = () => box().querySelectorAll('.plot-extra.marker').length;
+    const before = markers();
+    const svg = box().querySelector('svg.plot-chart');
+    const r = box().querySelector('.plot-area').getBoundingClientRect();
+    const opts = { bubbles: true, clientX: r.left + r.width * 0.5, clientY: r.top + r.height / 2, button: 0, shiftKey: true, pointerId: 1 };
+    svg.dispatchEvent(new PointerEvent('pointerdown', opts));
+    svg.dispatchEvent(new PointerEvent('pointerup', opts));
+    await new Promise(r => setTimeout(r, 300));
+    const dropped = markers();
+    const rows = [...box().querySelectorAll('.plot-extra.marker')];
+    const at = rows.at(-1).querySelector('input').value;
+    rows.at(-1).querySelector('.plot-define').click();
+    await new Promise(r => setTimeout(r, 400));
+    const texts = [...document.querySelectorAll('.frame textarea')].map(t => t.value).join('\\n');
+    const atAfter = [...box().querySelectorAll('.plot-extra.marker')].at(-1).querySelector('input').value;
+    const values = [...document.querySelectorAll('.res .value')].map(e => e.textContent);
+    return { before, dropped, at, atAfter, defines: texts.split('\\n').filter(l => l.includes('x₁')), values };
+  }`);
+  console.log("define:", JSON.stringify(defined));
+  check(defined.dropped === defined.before + 1 && /^1\.2\d*\[m\]$/.test(defined.at), "Shift+click drops a marker at a round position");
+  check(
+    defined.defines.some((l) => l.startsWith("x₁ = 1.2")) && defined.defines.includes("w(x₁) ==") && defined.atAfter === "x₁",
+    "define puts x₁ and the curve's value into the calculation, and the marker follows x₁",
+  );
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");
