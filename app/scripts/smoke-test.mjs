@@ -805,6 +805,70 @@ try {
   console.log("speed:", JSON.stringify(speed));
   check(speed.lines === 500 && speed.last !== null && speed.p95 <= 100, `a top input change updates all 500 lines in ≤ 100 ms (p95 ${speed.p95} ms)`);
 
+  // 19. Undo / redo for the whole page (real Ctrl+Z / Ctrl+Y key presses).
+  const key = async (k, code, vk, modifiers) => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk, modifiers });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk, modifiers });
+    await sleep(250);
+  };
+  const pageState = `() => {
+    const frames = [...document.querySelectorAll('.frame.math')];
+    return {
+      lines: frames[0]?.querySelector('textarea').value.split('\\n').slice(1, 3) ?? [],
+      boxes: document.querySelectorAll('.frame').length,
+      undo: !document.querySelector('.history-buttons button[aria-label="Undo"]').disabled,
+      focused: document.activeElement === frames[0]?.querySelector('textarea'),
+    };
+  }`;
+  const hist = { fresh: await run(`async () => {
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Cantilever deflection'));
+    select.value = 'Cantilever deflection';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+    return (${pageState})();
+  }`) };
+  // Two edits a pause apart: typing in the box, then the Inputs panel.
+  await run(`async () => {
+    const area = document.querySelector('.frame.math textarea');
+    area.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, area.value.replace('L = 2.5[m]', 'L = 4[m]'));
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 1300));
+    const field = document.querySelector('.inputs-panel [data-input="P"] .input-value');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '20');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 300));
+    document.querySelector('.frame.math textarea').focus();
+  }`);
+  hist.edited = await run(pageState);
+  await key("z", "KeyZ", 90, 2);
+  hist.undo1 = await run(pageState);
+  await key("z", "KeyZ", 90, 2);
+  hist.undo2 = await run(pageState);
+  await key("y", "KeyY", 89, 2);
+  hist.redo = await run(pageState);
+  await run(`async () => { document.querySelectorAll('.frame .frame-close')[2].click(); await new Promise(r => setTimeout(r, 200)); }`);
+  hist.deleted = await run(pageState);
+  await key("z", "KeyZ", 90, 2);
+  hist.restored = await run(pageState);
+  await run(`async () => {
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Units & temperatures'));
+    select.value = 'Units & temperatures';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 400));
+  }`);
+  hist.otherPage = await run(pageState);
+  console.log("history:", JSON.stringify(hist));
+  check(!hist.fresh.undo && hist.edited.undo, "a new page starts with nothing to undo; edits can be undone");
+  check(
+    JSON.stringify(hist.edited.lines) === '["L = 4[m]","P = 20[kN]"]' && JSON.stringify(hist.undo1.lines) === '["L = 4[m]","P = 10[kN]"]' &&
+      JSON.stringify(hist.undo2.lines) === '["L = 2.5[m]","P = 10[kN]"]' && JSON.stringify(hist.redo.lines) === '["L = 4[m]","P = 10[kN]"]',
+    "Ctrl+Z undoes the Inputs panel change, then the typing; Ctrl+Y redoes",
+  );
+  check(hist.undo1.focused, "after an undo the caret is back in the box that changed");
+  check(hist.deleted.boxes === hist.redo.boxes - 1 && hist.restored.boxes === hist.redo.boxes, "Ctrl+Z brings a deleted box back");
+  check(!hist.otherPage.undo, "loading another page starts a fresh history");
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {

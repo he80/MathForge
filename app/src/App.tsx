@@ -30,6 +30,7 @@ import {
 import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
+import { changeKey, emptyHistory, firstDifference, record, redo as redoStep, undo as undoStep, type History } from "./history";
 import { dependencyMarks, flatten, inputs as findInputs, lineKey, replaceInLine, upstream } from "./whatIf";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
@@ -346,6 +347,7 @@ export function App() {
 
   const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
+    pageReplaced.current = true; // a new page starts a new history
     setBoxes(next.boxes);
     const u = (next.units ?? units) as UnitSystem;
     const m = (next.mode ?? mode) as Mode;
@@ -434,11 +436,20 @@ export function App() {
     done(`${title}.lemma (downloaded)`);
   };
 
-  // Keyboard shortcuts: Ctrl+S, Ctrl+Shift+S, Ctrl+O.
+  // Keyboard shortcuts: Ctrl+S, Ctrl+Shift+S, Ctrl+O; Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z for the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       const k = e.key.toLowerCase();
+      // One history for the whole page, also in text boxes (their own undo misses what the page
+      // changes for them); the notebook title keeps its own.
+      const inTitle = (e.target as HTMLElement | null)?.classList?.contains("title");
+      if ((k === "z" || k === "y") && !e.altKey && !inTitle) {
+        e.preventDefault();
+        if (k === "y" || e.shiftKey) redoPage();
+        else undoPage();
+        return;
+      }
       if (k === "s") {
         e.preventDefault();
         void saveFile(e.shiftKey);
@@ -447,8 +458,8 @@ export function App() {
         void openFile();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   });
 
   // Test hooks for the smoke test (scripts/smoke-test.mjs): export/import without file dialogs.
@@ -528,6 +539,55 @@ export function App() {
 
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+
+  // ---- Undo / redo for the whole page ----
+  const history = useRef<History<Box[]>>(emptyHistory());
+  const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
+  const previousBoxes = useRef(boxes);
+  const restoring = useRef(false);
+  const pageReplaced = useRef(false);
+  useEffect(() => {
+    const before = previousBoxes.current;
+    previousBoxes.current = boxes;
+    if (before === boxes) return;
+    const h = history.current;
+    if (pageReplaced.current) {
+      pageReplaced.current = false;
+      history.current = emptyHistory();
+    } else if (restoring.current) {
+      restoring.current = false;
+    } else {
+      record(h, before, changeKey(before, boxes), Date.now());
+    }
+    setHistorySize({ past: history.current.past.length, future: history.current.future.length });
+  }, [boxes]);
+  /** After an undo or redo: the caret where the text changed, in the box that changed. */
+  const placeCaret = (from: Box[], to: Box[]) => {
+    const old = new Map(from.map((b) => [b.id, b]));
+    const changed = to.find((b) => b.kind === "math" && old.get(b.id) && old.get(b.id)!.text !== b.text);
+    if (!changed) return;
+    const at = firstDifference(old.get(changed.id)!.text, changed.text);
+    requestAnimationFrame(() => {
+      const el = editors.current.get(changed.id);
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  };
+  const undoPage = () => {
+    const prev = undoStep(history.current, boxes);
+    if (!prev) return setToast({ text: "Nothing to undo" });
+    restoring.current = true;
+    setBoxes(prev);
+    placeCaret(boxes, prev);
+  };
+  const redoPage = () => {
+    const next = redoStep(history.current, boxes);
+    if (!next) return setToast({ text: "Nothing to redo" });
+    restoring.current = true;
+    setBoxes(next);
+    placeCaret(boxes, next);
+  };
 
   // ---- What-if editing (BLUEPRINT §2.3 R1) ----
   const flat = useMemo(() => flatten(order, resultsByBox), [order, resultsByBox]);
@@ -800,6 +860,14 @@ export function App() {
         <div className="brand">
           <span className="logo">∑</span>
           <span className="name">Lemma</span>
+          <span className="history-buttons">
+            <button className="ghost" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={historySize.past === 0} onClick={undoPage}>
+              ↶
+            </button>
+            <button className="ghost" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={historySize.future === 0} onClick={redoPage}>
+              ↷
+            </button>
+          </span>
           <div className="file" onMouseDown={(e) => e.stopPropagation()}>
             <button className={fileMenu ? "on" : ""} onClick={() => setFileMenu(!fileMenu)}>
               File <span className="caret">▾</span>
@@ -1048,6 +1116,7 @@ export function App() {
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
+              <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units.</li>
             </ul>

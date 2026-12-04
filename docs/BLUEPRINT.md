@@ -979,6 +979,8 @@ We design our own tool and UI, not a recreation of an existing product.
 
 ## 3. Phased Roadmap (Windows MVP)
 
+**Status of M1 undo/redo in the playground (2026-12-04).** Page-wide history in `app/src/history.ts`. Every change of the page's boxes is recorded in one place, whatever made it: typing, the Inputs panel, Alt+drag, markers, auto-plot, moves, deletes, plot settings, AI accepts. Changes to the same boxes less than a second apart merge into one step (at most 4 s for text; a drag merges however long), and 200 steps are kept. Ctrl+Z and Ctrl+Y / Ctrl+Shift+Z work everywhere except the title field, replacing the text boxes' own undo, which misses the changes the page makes for them; the caret returns to where the text changed. Opening, creating or loading a page starts a fresh history. This is a snapshot history, not yet the op log with transactions and actors of SPEC-001 §9.
+
 **Assumed team:** 2 Rust core, 2 front-end/editor, 1 math/numerics, 1 ML, 1 designer, 1 QA/domain, plus the PM/founder (or equivalent contributor time). About 9 months to a public 1.0 at full-time capacity. With mostly part-time volunteers, expect 1.5–2× longer. Milestones overlap.
 
 *v0.3 changes are in **bold**. Net effect: +4 weeks to 1.0 (≈ week 42) at the same team size.*

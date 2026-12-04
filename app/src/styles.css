@@ -311,6 +311,22 @@ main.with-help {
   grid-template-columns: minmax(0, 1fr) 330px;
 }
 
+.history-buttons {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0 6px;
+}
+
+.history-buttons button {
+  font-size: 16px;
+  padding: 2px 8px;
+}
+
+.history-buttons button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 main.with-inputs {
   grid-template-columns: minmax(0, 1fr) 300px;
 }
