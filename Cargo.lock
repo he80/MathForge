@@ -276,6 +276,7 @@ dependencies = [
  "lemma-export",
  "lemma-format",
  "lemma-mcp",
+ "lemma-text",
  "serde_json",
  "zip",
 ]
@@ -334,6 +335,7 @@ dependencies = [
  "lemma-core",
  "lemma-export",
  "lemma-format",
+ "lemma-text",
  "serde_json",
 ]
 
@@ -351,6 +353,10 @@ version = "0.0.0"
 [[package]]
 name = "lemma-text"
 version = "0.0.0"
+dependencies = [
+ "lemma-format",
+ "serde_json",
+]
 
 [[package]]
 name = "lemma-tree"

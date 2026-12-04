@@ -11,6 +11,7 @@ publish.workspace = true
 lemma-core.workspace = true
 lemma-export.workspace = true
 lemma-format.workspace = true
+lemma-text.workspace = true
 serde_json.workspace = true
 
 [lints]

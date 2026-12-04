@@ -12,14 +12,10 @@
 //! * regions written by the AI carry `origin: {type: "ai", client, accepted: false}`;
 //! * deleting a region, or overwriting an existing export, needs `confirm: true`.
 
-use std::collections::hash_map::RandomState;
-use std::hash::BuildHasher;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use lemma_core::{LineKind, Settings, SheetLine, evaluate_sheet};
-use lemma_export::BoxResult;
 use lemma_format::{Anchor, Notebook, Region};
 use serde_json::{Map, Value, json};
 
@@ -128,7 +124,7 @@ fn tool_list(read_only: bool) -> Vec<Value> {
         read(
             "notebook_read",
             "Read a notebook",
-            "Every page and region in reading order: calculation lines with their results, units and diagnostics; text regions as Markdown; plot settings. Region ids are needed for edits.",
+            "Every page and region in reading order: calculation lines with their results, units and diagnostics; text regions as Markdown; plot settings. Region ids are needed for edits. `text` is the whole notebook in the .lemma.md text form.",
             json!({ "path": path }),
             &["path"],
         ),
@@ -285,49 +281,7 @@ fn has_error(l: &SheetLine) -> bool {
     l.result.diagnostics.iter().any(|c| c.starts_with("E-"))
 }
 
-/// A ULID (time-ordered, 26 Crockford base-32 characters) without a dependency.
-fn ulid() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis());
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let state = RandomState::new();
-    let r1 = state.hash_one((ms, n, std::process::id()));
-    let r2 = state.hash_one((r1, n));
-    let random = ((u128::from(r1) << 64) | u128::from(r2)) & ((1u128 << 80) - 1);
-    let mut v = ((ms & ((1u128 << 48) - 1)) << 80) | random;
-    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let mut out = [0u8; 26];
-    for c in out.iter_mut().rev() {
-        *c = ALPHABET[(v & 31) as usize];
-        v >>= 5;
-    }
-    String::from_utf8(out.to_vec()).expect("ASCII")
-}
-
-/// Lu per CSS pixel, as the playground saves positions (`lemmaFile.ts`).
-const LU_PER_PX: f64 = 26.458_333;
-
-fn lu(px: f64) -> i64 {
-    (px * LU_PER_PX).round() as i64
-}
-
-/// Height of a region on the canvas, as the playground estimates it.
-fn height_lu(r: &Region) -> i64 {
-    match r.kind.as_str() {
-        "plot" => lu(250.0 + 80.0),
-        "sheet" => lu(r.text.as_deref().unwrap_or("").split('\n').count() as f64 * 34.0 + 52.0),
-        _ => lu(r.markdown.as_deref().unwrap_or("").split('\n').count() as f64 * 24.0 + 60.0),
-    }
-}
-
-fn width_lu(r: &Region) -> i64 {
-    r.props
-        .get("width")
-        .and_then(Value::as_i64)
-        .unwrap_or(lu(480.0))
-}
+use lemma_format::{estimated_height as height_lu, lu, new_id as ulid, width as width_lu};
 
 impl Server {
     /// A server for `config`. Roots are made absolute; with none, the working directory is the
@@ -923,76 +877,30 @@ impl Server {
 
     fn set_variable(&self, args: &Value) -> ToolResult {
         let (path, mut nb) = self.load(args)?;
-        let name = arg(args, "name")?.trim();
-        let value = arg(args, "value")?.trim();
-        if value.contains('\n') || value.is_empty() {
-            return Err("`value` is one expression, e.g. `3 m`".into());
+        let out =
+            lemma_export::inputs::set_input(&mut nb, arg(args, "name")?, arg(args, "value")?)?;
+        if let Some(r) = nb
+            .pages
+            .iter_mut()
+            .flat_map(|p| p.regions.iter_mut())
+            .find(|r| r.id == out.region_id)
+        {
+            r.extra.insert("origin".into(), self.origin());
         }
-        let before = lemma_export::evaluate(&nb);
-        // The first definition of `name` in reading order.
-        let defines = |line: &str| {
-            let t = line.trim_start();
-            t.strip_prefix(name).is_some_and(|rest| {
-                let rest = rest.trim_start();
-                (rest.starts_with('=') && !rest.starts_with("=="))
-                    || rest.starts_with(":=")
-                    || rest.starts_with('≔')
-            })
-        };
-        let order: Vec<String> = before.iter().map(|b| b.id.clone()).collect();
-        let mut changed_line = None;
-        'outer: for id in &order {
-            let (p, i) = Self::find(&nb, id)?;
-            let r = &mut nb.pages[p].regions[i];
-            let Some(text) = r.text.clone() else { continue };
-            let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-            for (k, l) in lines.iter_mut().enumerate() {
-                if defines(l) {
-                    let indent: String = l.chars().take_while(|c| c.is_whitespace()).collect();
-                    let old = l.clone();
-                    *l = format!("{indent}{name} = {value}");
-                    r.text = Some(lines.join("\n"));
-                    r.extra.insert("origin".into(), self.origin());
-                    changed_line = Some((id.clone(), k, old));
-                    break 'outer;
-                }
-            }
-        }
-        let Some((region_id, line, old)) = changed_line else {
-            return Err(format!(
-                "`{name}` is not defined in a calculation of this notebook"
-            ));
-        };
-        let after = lemma_export::evaluate(&nb);
         Self::save(&path, &nb)?;
-        let display = |b: &BoxResult, k: usize| {
-            b.lines
-                .get(k)
-                .and_then(|(_, l)| l.as_ref())
-                .and_then(|l| l.result.display.clone())
-        };
-        let mut changes = Vec::new();
-        for (a, b) in before.iter().zip(&after) {
-            for k in 0..b.lines.len() {
-                let (was, now) = (display(a, k), display(b, k));
-                if was != now {
-                    changes.push(json!({
-                        "region_id": b.id,
-                        "line": k + 1,
-                        "source": b.lines[k].0,
-                        "before": was,
-                        "after": now,
-                    }));
-                }
-            }
-        }
         Ok(json!({
-            "region_id": region_id,
-            "line": line + 1,
-            "was": old.trim(),
-            "now": format!("{name} = {value}"),
-            "changed": changes,
-            "errors": after.iter().flat_map(|b| &b.lines).filter(|(_, l)| l.as_ref().is_some_and(has_error)).count(),
+            "region_id": out.region_id,
+            "line": out.line,
+            "was": out.was,
+            "now": out.now,
+            "changed": out.changes.iter().map(|c| json!({
+                "region_id": c.region_id,
+                "line": c.line,
+                "source": c.source,
+                "before": c.before,
+                "after": c.after,
+            })).collect::<Vec<_>>(),
+            "errors": out.errors,
         }))
     }
 
@@ -1121,6 +1029,7 @@ fn describe(nb: &Notebook, shown: &str) -> Value {
         },
         "errors": errors,
         "pages": pages,
+        "text": lemma_text::to_text(nb),
     })
 }
 
@@ -1334,6 +1243,7 @@ mod tests {
         assert_eq!(kinds, ["calculation", "text", "calculation"]);
         assert_eq!(nb["pages"][0]["regions"][0]["origin"]["type"], "ai");
         assert_eq!(nb["pages"][0]["regions"][0]["origin"]["accepted"], false);
+        assert!(nb["text"].as_str().unwrap().contains("```calc {#"), "{nb}");
         // Evaluate in the notebook's scope.
         let r = call(
             &mut s,

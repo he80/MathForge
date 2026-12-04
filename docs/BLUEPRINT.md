@@ -357,6 +357,13 @@ Every profile can include or exclude ink, disabled regions and AI-drafted region
 | `lemma diff a.lemma b.lemma` | **Semantic diff**: changed definitions, changed results |
 | `lemma mcp [--read-only] [--root <dir>…] [--attach]` | Start the MCP server |
 
+**Status (2026-12-04).**
+- **Working:** `check`, `eval`, `set`, `sweep`, `export` (docx/tex/md/html), `calc`, `convert`, `diff` and `mcp`. Every command that reads a notebook also accepts the `.lemma.md` text form.
+- **`set`** changes the first definition of each `NAME=VALUE`, saves (to `-o` or in place), and lists every result that changed. `--eval` also prints the whole report. The MCP `set_variable` tool uses the same code (`lemma_export::inputs`).
+- **`sweep --param L=2m..4m:0.5m --out δ [--out M] [--csv]`** prints a table, or CSV with the unit in each header when all rows share it.
+- **`diff a b`** lists changed, added and removed definitions and changed results, and exits with 1 when they differ.
+- **Not yet:** `repl`, `export pdf`, and export profiles.
+
 #### MCP server (`lemma mcp`)
 
 Transport is stdio by default. Optionally it serves local streamable HTTP on `127.0.0.1` with a random token. There are two modes:
@@ -414,6 +421,12 @@ y: w(x) [mm]
 x: 0 .. L [m]
 ```
 ````
+
+**Status (2026-12-04).** `lemma-text` reads and writes the text form; `lemma convert` and the MCP `notebook_read` (field `text`) use it.
+- **Format:** front matter (`title`, `units`, `mode`, other settings as JSON), `<!-- page {…} -->` markers, calculations as fenced `calc` blocks, text regions as plain Markdown after `<!-- text {…} -->` (or a fenced `markdown` block when the text could be mistaken for a marker), plots as fenced `plot` blocks with their settings as JSON, and any other region as a fenced `lemma` block with its JSON. Attributes `{#id x=… y=… z=… w=…}` keep canvas positions; other fields go in single-quoted JSON (`data='…'`).
+- **Round trip:** lossless for pages and regions; binary parts (assets, caches) are left out, with a note.
+- **Hand-written files:** prose without markers becomes text regions, and missing ids and positions are filled in (stacked down the page), so people and AI clients can write the form directly.
+- **Differences from the sketch above:** fenced calculation blocks instead of bare lines (calculations must not be confused with prose), and plots as JSON (lossless) rather than a mini-language.
 
 #### Safety
 

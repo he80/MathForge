@@ -378,6 +378,52 @@ pub fn reading_rows(regions: &[Region], row_tolerance: i64) -> Vec<Vec<&Region>>
     out
 }
 
+/// A new ULID (time-ordered, 26 Crockford base-32 characters), for ids of regions, pages and
+/// notebooks written outside the app (CLI, MCP, text form).
+pub fn new_id() -> String {
+    use std::hash::BuildHasher;
+    use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let n = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+    let state = std::collections::hash_map::RandomState::new();
+    let r1 = state.hash_one((ms, n, std::process::id()));
+    let r2 = state.hash_one((r1, n));
+    let random = ((u128::from(r1) << 64) | u128::from(r2)) & ((1u128 << 80) - 1);
+    let mut v = ((ms & ((1u128 << 48) - 1)) << 80) | random;
+    const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut out = [0u8; 26];
+    for c in out.iter_mut().rev() {
+        *c = ALPHABET[(v & 31) as usize];
+        v >>= 5;
+    }
+    String::from_utf8(out.to_vec()).expect("ASCII")
+}
+
+/// Canvas lu for CSS pixels, as the playground saves positions.
+pub fn lu(px: f64) -> i64 {
+    (px * LU_PER_PX).round() as i64
+}
+
+/// Height of a region on a canvas page, as the playground estimates it (lu).
+pub fn estimated_height(r: &Region) -> i64 {
+    match r.kind.as_str() {
+        "plot" => lu(250.0 + 80.0),
+        "sheet" => lu(r.text.as_deref().unwrap_or("").split('\n').count() as f64 * 34.0 + 52.0),
+        _ => lu(r.markdown.as_deref().unwrap_or("").split('\n').count() as f64 * 24.0 + 60.0),
+    }
+}
+
+/// Width of a region on a canvas page (lu), from `props.width`.
+pub fn width(r: &Region) -> i64 {
+    r.props
+        .get("width")
+        .and_then(Value::as_i64)
+        .unwrap_or(lu(if r.kind == "sheet" { 480.0 } else { 560.0 }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

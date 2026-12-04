@@ -12,6 +12,7 @@
 
 pub mod docx;
 pub mod html;
+pub mod inputs;
 pub mod ir;
 pub mod latex;
 pub mod markdown;

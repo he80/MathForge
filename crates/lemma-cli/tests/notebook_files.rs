@@ -503,3 +503,87 @@ fn exports_word_documents() {
     let c3 = &parts["word/charts/chart3.xml"];
     assert!(c3.matches("<c:logBase val=\"10\"/>").count() == 2);
 }
+
+/// A scratch copy of the browser-saved fixture.
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-tools");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.lemma"));
+    std::fs::copy(fixture(), &path).unwrap();
+    path
+}
+
+#[test]
+fn set_sweep_convert_and_diff() {
+    let base = scratch("base");
+    let p = |p: &PathBuf| p.to_string_lossy().into_owned();
+
+    // set: change an input, save, list what changed.
+    let changed = scratch("changed");
+    let (code, out) = lemma(&["set", &p(&changed), "L=3 m"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("L = 2.5[m]  →  L = 3 m"), "{out}");
+    assert!(out.contains("≈ 31.26 mm  →  ≈ 54.02 mm"), "{out}");
+    let (_, evals) = lemma(&["eval", &p(&changed)]);
+    assert!(evals.contains("≈ 54.02 mm"), "{evals}");
+    let (code, out) = lemma(&["set", &p(&changed), "nope=1"]);
+    assert_eq!(code, 2);
+    assert!(out.is_empty());
+
+    // sweep: a table, and CSV with units in the header.
+    let (code, out) = lemma(&[
+        "sweep",
+        &p(&base),
+        "--param",
+        "L=2m..3m:0.5m",
+        "--out",
+        "δ",
+        "--out",
+        "M",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    let rows: Vec<&str> = out.lines().collect();
+    assert_eq!(
+        rows[0].split_whitespace().collect::<Vec<_>>(),
+        ["L", "(m)", "δ", "(mm)", "M", "(kN·m)"]
+    );
+    assert_eq!(
+        rows[2].split_whitespace().collect::<Vec<_>>(),
+        ["2.5", "31.26", "25"]
+    );
+    let (_, csv) = lemma(&[
+        "sweep",
+        &p(&base),
+        "--param",
+        "L=2 m..3 m:0.5 m",
+        "--out",
+        "δ",
+        "--csv",
+    ]);
+    assert_eq!(csv, "L (m),δ (mm)\n2,16.01\n2.5,31.26\n3,54.02\n");
+
+    // convert: to the text form and back, and the text form can be used directly.
+    let md = base.with_extension("lemma.md");
+    let (code, out) = lemma(&["convert", &p(&base), "-o", &p(&md)]);
+    assert_eq!(code, 0, "{out}");
+    let text = std::fs::read_to_string(&md).unwrap();
+    assert!(
+        text.contains("```calc {#") && text.contains("δ = P·L³ / (3·E·I) == mm"),
+        "{text}"
+    );
+    let back = base.with_file_name("back.lemma");
+    assert_eq!(lemma(&["convert", &p(&md), "-o", &p(&back)]).0, 0);
+    let read = |path: &PathBuf| lemma_format::read(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(read(&back).pages, read(&base).pages);
+    let (code, out) = lemma(&["check", &p(&md)]);
+    assert_eq!(code, 0, "{out}");
+
+    // diff: changed definitions and results; exit 1 when they differ, 0 when not.
+    let (code, out) = lemma(&["diff", &p(&base), &p(&changed)]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("~ L = 2.5[m]  →  L = 3 m"), "{out}");
+    assert!(out.contains("δ: ≈ 31.26 mm  →  ≈ 54.02 mm"), "{out}");
+    assert!(out.contains("δ / L: ≈ 0.01251  →  ≈ 0.01801"), "{out}");
+    let (code, out) = lemma(&["diff", &p(&base), &p(&md)]);
+    assert_eq!(code, 0, "{out}");
+}

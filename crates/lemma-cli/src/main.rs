@@ -1,8 +1,9 @@
-//! The `lemma` command-line tool (BLUEPRINT §1.6). Working today: `calc`, `eval`, `check`,
-//! `export` (on `.lemma` files) and `mcp`; the other commands report that they are not
-//! implemented yet.
+//! The `lemma` command-line tool (BLUEPRINT §1.6): `check`, `eval`, `set`, `sweep`, `export`,
+//! `calc`, `convert`, `diff` and `mcp`. Notebooks can be `.lemma` files or the `.lemma.md`
+//! text form.
 
 mod notebook;
+mod tools;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -99,22 +100,6 @@ enum Command {
     },
 }
 
-impl Command {
-    fn name(&self) -> &'static str {
-        match self {
-            Command::Check { .. } => "check",
-            Command::Eval { .. } => "eval",
-            Command::Set { .. } => "set",
-            Command::Sweep { .. } => "sweep",
-            Command::Export { .. } => "export",
-            Command::Calc { .. } => "calc",
-            Command::Convert { .. } => "convert",
-            Command::Diff { .. } => "diff",
-            Command::Mcp { .. } => "mcp",
-        }
-    }
-}
-
 /// `lemma calc "12 psi to kPa"`: evaluates one expression with the same conveniences as the
 /// playground sheet (`12 psi`, `… to kPa`, `x = …`).
 fn calc(expression: &str) -> ExitCode {
@@ -138,12 +123,8 @@ fn calc(expression: &str) -> ExitCode {
 }
 
 fn open(path: &std::path::Path) -> Result<lemma_format::Notebook, ExitCode> {
-    let bytes = std::fs::read(path).map_err(|e| {
-        eprintln!("cannot read {}: {e}", path.display());
-        ExitCode::from(2)
-    })?;
-    lemma_format::read(&bytes).map_err(|e| {
-        eprintln!("{}: {e}", path.display());
+    tools::read(path).map_err(|e| {
+        eprintln!("{e}");
         ExitCode::from(2)
     })
 }
@@ -282,14 +263,20 @@ fn main() -> ExitCode {
             roots,
             attach,
         } => mcp(*read_only, roots, *attach),
-        other => {
-            eprintln!(
-                "lemma {}: not implemented yet (engine {}, pre-alpha). See docs/BLUEPRINT.md §1.6.",
-                other.name(),
-                lemma_core::ENGINE_VERSION
-            );
-            ExitCode::from(2)
-        }
+        Command::Set {
+            file,
+            assignments,
+            eval,
+            output,
+        } => tools::set(file, assignments, *eval, output.as_deref()),
+        Command::Sweep {
+            file,
+            param,
+            out,
+            csv,
+        } => tools::sweep(file, param, out, *csv),
+        Command::Convert { input, output } => tools::convert(input, output),
+        Command::Diff { a, b } => tools::diff(a, b),
     }
 }
 
