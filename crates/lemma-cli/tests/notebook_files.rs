@@ -577,6 +577,15 @@ fn set_sweep_convert_and_diff() {
     assert_eq!(read(&back).pages, read(&base).pages);
     let (code, out) = lemma(&["check", &p(&md)]);
     assert_eq!(code, 0, "{out}");
+    // Exporting the text form to Markdown writes `name.md` beside it, never over it.
+    let before = std::fs::read_to_string(&md).unwrap();
+    let (code, out) = lemma(&["export", &p(&md), "--to", "md"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(std::fs::read_to_string(&md).unwrap(), before);
+    assert!(base.with_extension("md").exists());
+    let (code, _) = lemma(&["export", &p(&md), "--to", "md", "-o", &p(&md)]);
+    assert_eq!(code, 2, "the notebook itself is not an export target");
+    assert_eq!(std::fs::read_to_string(&md).unwrap(), before);
 
     // diff: changed definitions and results; exit 1 when they differ, 0 when not.
     let (code, out) = lemma(&["diff", &p(&base), &p(&changed)]);
@@ -628,4 +637,45 @@ fn export_profiles_show_or_hide_the_working() {
         "-",
     ]);
     assert_eq!(code, 2);
+}
+
+#[test]
+fn check_my_work_in_eval_and_exports() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("check-work");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = "F = 12.5 kN
+A = 250 mm²
+σ = F/A
+  = 12.5 kN / 250 mm²
+  = 5 MPa";
+    let mut nb = notebook("Bar", vec![sheet("S", 1000, 0, source)]);
+    nb.manifest
+        .notebook
+        .settings
+        .insert("mode".into(), json!("student"));
+    let input = dir.join("steps.lemma");
+    std::fs::write(&input, lemma_format::write(&nb).unwrap()).unwrap();
+    let path = input.to_string_lossy().into_owned();
+    let (code, out) = lemma(&["eval", &path]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains("✓") && out.contains("✗ This line is 10⁻¹ times"),
+        "{out}"
+    );
+    assert!(!out.contains("50 MPa"), "the answer stays hidden: {out}");
+    let (_, out) = lemma(&["eval", &path, "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let lines = &report["calculations"][0]["lines"];
+    assert_eq!(lines[3]["check"]["follows"], json!(true));
+    assert_eq!(lines[4]["check"]["follows"], json!(false));
+    let (_, html) = lemma(&["export", &path, "--to", "html", "-o", "-"]);
+    assert!(
+        html.contains("check ok") && html.contains("check no"),
+        "{html}"
+    );
+    let (_, tex) = lemma(&["export", &path, "--to", "tex", "-o", "-"]);
+    assert!(
+        tex.contains(r"\checkmark") && tex.contains(r"\times"),
+        "{tex}"
+    );
 }

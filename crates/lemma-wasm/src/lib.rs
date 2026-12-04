@@ -145,6 +145,7 @@ pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working:
             LineKind::Error => "error",
             LineKind::Solve => "solve",
             LineKind::Constraint => "constraint",
+            LineKind::Step => "step",
         };
         out.push_str("{\"kind\":\"");
         out.push_str(kind);
@@ -185,6 +186,24 @@ pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working:
         out.push_str(",\"working\":");
         match &l.result.working {
             Some(p) => json_pretty(&mut out, p),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"check\":");
+        match &l.result.check {
+            Some(c) => {
+                out.push_str("{\"follows\":");
+                out.push_str(match c.follows {
+                    Some(true) => "true",
+                    Some(false) => "false",
+                    None => "null",
+                });
+                out.push_str(",\"hint\":");
+                match &c.hint {
+                    Some(h) => json_str(&mut out, h),
+                    None => out.push_str("null"),
+                }
+                out.push('}');
+            }
             None => out.push_str("null"),
         }
         out.push_str(",\"defines\":");

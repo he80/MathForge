@@ -166,6 +166,9 @@ pub enum Line {
         result: Option<(&'static str, String)>,
         /// Error messages, if the line has errors.
         error: Option<String>,
+        /// For a step of working (`= …`) that could be checked: whether it follows from the
+        /// line above, and a hint when it does not ("check my work").
+        check: Option<(bool, Option<String>)>,
     },
 }
 
@@ -249,6 +252,7 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                     pretty: None,
                     result: None,
                     error: None,
+                    check: None,
                 };
             };
             let result = match &r.result.display {
@@ -284,11 +288,17 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                 (Some(w), p) => Pretty::Row(vec![p, Pretty::Text("eq", "=".into()), w.clone()]),
                 (None, p) => p,
             });
+            let check = r
+                .result
+                .check
+                .as_ref()
+                .and_then(|c| Some((c.follows?, c.hint.clone())));
             Line::Math {
                 source: source.clone(),
                 pretty,
                 result,
                 error,
+                check,
             }
         })
         .collect()

@@ -229,4 +229,12 @@ pub enum Region {
     Evaluate(Expr),
     /// Math shown without evaluation.
     Display(Expr),
+    /// A step of the student's own working, `= expr` or `≈ expr` (BLUEPRINT §2.4 "check my
+    /// work"): it continues the line above and is checked against it.
+    Step {
+        /// The step's expression.
+        expr: Expr,
+        /// Written with `≈` (rounded) rather than `=`.
+        approx: bool,
+    },
 }

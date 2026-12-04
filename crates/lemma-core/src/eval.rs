@@ -51,6 +51,9 @@ pub struct Settings {
     pub secondary: Option<System>,
     /// Show the substitution line under formulas (Student mode; a calc report).
     pub working: bool,
+    /// Check steps of working (`= …` lines) against the line above, and hide the result of the
+    /// line they start from ("check my work", Student mode). Off: steps show their values.
+    pub check_work: bool,
 }
 
 impl Default for Settings {
@@ -62,6 +65,7 @@ impl Default for Settings {
             display: DisplayOptions::default(),
             secondary: None,
             working: false,
+            check_work: false,
         }
     }
 }
@@ -70,17 +74,19 @@ impl Settings {
     /// Builds settings from `key = value` pairs. Keys: `unitSystem`, `mode`,
     /// `secondaryUnitSystem` (`SI`, `SI-mm`, `US` or `none`; by default the other system in
     /// Engineer mode and none in Student mode), `pressureReference` (Pa), `sigFigs`,
-    /// `exactDigits`, `unitVariant.<name>`, `showWorking` (`true`/`false`; by default on in
-    /// Student mode).
+    /// `exactDigits`, `unitVariant.<name>`, `showWorking` and `checkWork` (`true`/`false`; by
+    /// default on in Student mode).
     pub fn from_pairs(pairs: &[(String, String)]) -> Result<Settings, String> {
         let mut s = Settings::default();
         let mut secondary: Option<Option<System>> = None;
         let mut working: Option<bool> = None;
+        let mut check_work: Option<bool> = None;
         for (k, v) in pairs {
             let bad = || format!("invalid value `{v}` for setting `{k}`");
             match k.as_str() {
                 "unitSystem" => s.system = System::parse(v).ok_or_else(bad)?,
                 "showWorking" => working = Some(v.parse().map_err(|_| bad())?),
+                "checkWork" => check_work = Some(v.parse().map_err(|_| bad())?),
                 "secondaryUnitSystem" => {
                     secondary = Some(match v.as_str() {
                         "none" | "" => None,
@@ -117,6 +123,7 @@ impl Settings {
             None => None,
         };
         s.working = working.unwrap_or(s.mode == Mode::Student);
+        s.check_work = check_work.unwrap_or(s.mode == Mode::Student);
         Ok(s)
     }
 }
@@ -1460,6 +1467,295 @@ fn working(
     (v.dim.compatible(&value.dim) && (a - b).abs() <= tol).then(|| crate::pretty::expr(&sub, 0))
 }
 
+/// The numbers typed in an expression, as written.
+fn numbers<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
+    use Expr::*;
+    match e {
+        Num(s) => out.push(s),
+        WithUnit(a, _)
+        | Degree(a)
+        | Neg(a)
+        | PowLit(a, _)
+        | Sqrt(a)
+        | Factorial(a)
+        | Percent(a) => numbers(a, out),
+        Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Pow(a, b) => {
+            numbers(a, out);
+            numbers(b, out);
+        }
+        Call(_, args) | ApplyOrMul(_, args) => args.iter().for_each(|a| numbers(a, out)),
+        Compare(a, chain) => {
+            numbers(a, out);
+            chain.iter().for_each(|(_, b)| numbers(b, out));
+        }
+        Ident(_) | Hole => {}
+        Integral { body, lo, hi, .. } | Sum { body, lo, hi, .. } => {
+            numbers(body, out);
+            numbers(lo, out);
+            numbers(hi, out);
+        }
+        Derivative { body, .. } => numbers(body, out),
+        Root { .. } => {}
+    }
+}
+
+/// The numbers typed in a region.
+fn region_numbers<'a>(r: &'a Region, out: &mut Vec<&'a str>) {
+    match r {
+        Region::Define { expr, .. }
+        | Region::Global { expr, .. }
+        | Region::Evaluate(expr)
+        | Region::Display(expr)
+        | Region::Step { expr, .. } => numbers(expr, out),
+        Region::Solve {
+            unknowns,
+            constraints,
+        } => {
+            constraints.iter().for_each(|c| numbers(c, out));
+            unknowns
+                .iter()
+                .filter_map(|u| u.1.as_ref())
+                .for_each(|g| numbers(g, out));
+        }
+    }
+}
+
+/// How far a step may be from the line above because of the digits written in it, as a
+/// relative error: the sum, over its rounded numbers, of half a unit in the last digit. A
+/// number is rounded when it has a decimal point or an exponent (`33.3`, `8.33e6`), or when it
+/// is the whole line (`= 33 MPa`); other whole numbers are exact, and so is a number typed
+/// above (an input `F = 12.5 kN` copied into the step). At least 2 significant digits count.
+fn rounding(e: &Expr, typed: &[&str]) -> f64 {
+    fn number(e: &Expr) -> bool {
+        match e {
+            Expr::Num(_) => true,
+            Expr::WithUnit(a, _) | Expr::Neg(a) | Expr::Degree(a) => number(a),
+            _ => false,
+        }
+    }
+    fn walk(e: &Expr, whole: bool, typed: &[&str], tol: &mut f64) {
+        use Expr::*;
+        let walk = |e: &Expr, whole: bool, tol: &mut f64| walk(e, whole, typed, tol);
+        match e {
+            Num(s) if typed.contains(&s.as_str()) => {}
+            Num(s) => {
+                let (mantissa, exp) = match s.split_once(['e', 'E']) {
+                    Some((m, _)) => (m, true),
+                    None => (s.as_str(), false),
+                };
+                let point = mantissa.contains('.');
+                if !(point || exp || whole) {
+                    return;
+                }
+                // The mantissa's value, from its digits (no float parser: it would add 6 KB to
+                // the engine).
+                let mut v = 0.0f64;
+                let mut decimals = None;
+                for c in mantissa.chars() {
+                    match c.to_digit(10) {
+                        Some(d) => {
+                            v = v * 10.0 + f64::from(d);
+                            decimals = decimals.map(|k: i32| k + 1);
+                        }
+                        None if c == '.' => decimals = Some(0),
+                        None => return,
+                    }
+                }
+                let v = v / 10f64.powi(decimals.unwrap_or(0));
+                if v == 0.0 {
+                    return;
+                }
+                // Position of the last significant digit: decimals after the point, or the
+                // trailing zeros of a whole number (`30` → tens).
+                let last = match mantissa.split_once('.') {
+                    Some((_, f)) => -(f.len() as i32),
+                    None => (mantissa.len() - mantissa.trim_end_matches('0').len()) as i32,
+                };
+                let lead = v.abs().log10().floor() as i32;
+                // At least 2 significant digits.
+                let last = last.min(lead - 1);
+                *tol += 0.5 * 10f64.powi(last) / v.abs();
+            }
+            WithUnit(a, _)
+            | Degree(a)
+            | Neg(a)
+            | PowLit(a, _)
+            | Sqrt(a)
+            | Factorial(a)
+            | Percent(a) => walk(a, whole, tol),
+            Add(a, b) | Sub(a, b) | Mul(a, b) | Div(a, b) | Pow(a, b) => {
+                walk(a, false, tol);
+                walk(b, false, tol);
+            }
+            Call(_, args) | ApplyOrMul(_, args) => args.iter().for_each(|a| walk(a, false, tol)),
+            Compare(a, chain) => {
+                walk(a, false, tol);
+                chain.iter().for_each(|(_, b)| walk(b, false, tol));
+            }
+            Ident(_) | Hole | Integral { .. } | Sum { .. } | Derivative { .. } | Root { .. } => {}
+        }
+    }
+    let mut tol = 0.0;
+    walk(e, number(e), typed, &mut tol);
+    tol
+}
+
+/// `10³`, `10⁻⁶`.
+fn power_of_ten(k: i32) -> String {
+    let digits: String = k
+        .to_string()
+        .chars()
+        .map(|c| match c {
+            '-' => '⁻',
+            c => "⁰¹²³⁴⁵⁶⁷⁸⁹"
+                .chars()
+                .nth(c.to_digit(10).unwrap_or(0) as usize)
+                .unwrap_or('⁰'),
+        })
+        .collect();
+    format!("10{digits}")
+}
+
+/// Compares a step's value `b` with the line above, `a`, allowing a relative error `tol`.
+fn compare_step(a: &Quantity, b: &Quantity, tol: f64) -> crate::StepCheck {
+    let no = |hint: Option<String>| crate::StepCheck {
+        follows: Some(false),
+        hint,
+    };
+    if !a.dim.compatible(&b.dim) {
+        return no(Some(format!(
+            "The units do not fit the line above: this line is {}, the line above {}.",
+            b.dim.describe(),
+            a.dim.describe()
+        )));
+    }
+    let (x, y) = (a.value.to_f64(), b.value.to_f64());
+    let close = |x: f64, y: f64| (x - y).abs() <= tol * x.abs().max(y.abs()) || x == y;
+    if close(x, y) {
+        return crate::StepCheck {
+            follows: Some(true),
+            hint: None,
+        };
+    }
+    if x != 0.0 && y != 0.0 && x.is_finite() && y.is_finite() {
+        if close(x, -y) {
+            return no(Some("Check the sign.".into()));
+        }
+        let k = (y / x).abs().log10().round() as i32;
+        if k != 0 && k.abs() <= 30 && close(x * 10f64.powi(k), y) {
+            return no(Some(format!(
+                "This line is {} times the line above: check the powers of ten and the unit conversions.",
+                power_of_ten(k)
+            )));
+        }
+    }
+    no(None)
+}
+
+/// Sample values for names that are not defined above, when a step is algebra (`(x + 1)²` →
+/// `x² + 2x + 1`): odd values, so that different expressions rarely agree by chance.
+const SAMPLES: [f64; 7] = [0.7316, 1.3779, 2.2591, 0.4127, 1.8843, 2.9461, 0.5683];
+
+/// Checks a step of working against the line above ("check my work"). Returns the verdict and
+/// the step's own diagnostics (an error in the step is the student's to see).
+fn check_step(
+    prev: &Expr,
+    step: &Expr,
+    env: &Env,
+    settings: &Settings,
+    typed: &[&str],
+) -> (crate::StepCheck, Vec<Diag>) {
+    let unchecked = crate::StepCheck {
+        follows: None,
+        hint: None,
+    };
+    let eval = |e: &Expr, env: &Env| -> (Result<Value, Diag>, Vec<Diag>) {
+        let mut cx = Ctx {
+            settings,
+            diags: Vec::new(),
+        };
+        let r = cx.eval(e, env);
+        (r, cx.diags)
+    };
+    let mut free: Vec<String> = Vec::new();
+    for n in prev.free_names().into_iter().chain(step.free_names()) {
+        if !env.vars.contains_key(&n)
+            && !matches!(n.as_str(), "π" | "pi" | "e")
+            && !free.contains(&n)
+        {
+            free.push(n);
+        }
+    }
+    if free.is_empty() {
+        let (b, mut diags) = eval(step, env);
+        let b = match b {
+            Ok(Value::Q(q)) => q,
+            Ok(_) => return (unchecked, diags),
+            Err(e) => {
+                diags.push(e);
+                return (unchecked, diags);
+            }
+        };
+        let Ok(Value::Q(a)) = eval(prev, env).0 else {
+            return (unchecked, diags);
+        };
+        let tol = rounding(step, typed) + 1e-9;
+        return (compare_step(&a, &b, tol), diags);
+    }
+    // Algebra: the names not defined above are variables; both lines must agree at sample
+    // values (5 points where both can be evaluated).
+    let mut agree = 0;
+    let mut step_error: Option<Diag> = None;
+    for k in 0..15 {
+        if agree == 5 {
+            break;
+        }
+        let mut at = env.clone();
+        for (j, n) in free.iter().enumerate() {
+            let v = SAMPLES[(k + 3 * j) % SAMPLES.len()];
+            let v = if (k + j) % 4 == 3 { -v } else { v };
+            at.vars.insert(
+                n.clone(),
+                Binding::Value(Value::Q(Quantity::number(Number::Float(v)))),
+            );
+        }
+        let b = match eval(step, &at).0 {
+            Ok(Value::Q(q)) if q.value.to_f64().is_finite() => q,
+            Ok(_) => continue,
+            Err(e) => {
+                step_error.get_or_insert(e);
+                continue;
+            }
+        };
+        let Ok(Value::Q(a)) = eval(prev, &at).0 else {
+            continue;
+        };
+        if !a.value.to_f64().is_finite() {
+            continue;
+        }
+        let verdict = compare_step(&a, &b, 1e-9);
+        if verdict.follows == Some(false) {
+            return (verdict, Vec::new());
+        }
+        agree += 1;
+    }
+    if agree >= 3 {
+        return (
+            crate::StepCheck {
+                follows: Some(true),
+                hint: None,
+            },
+            Vec::new(),
+        );
+    }
+    // Never evaluated: show the step's own error, unless it is only a name not defined.
+    let diags = match step_error {
+        Some(e) if agree == 0 && e.code != "E-DOMAIN" => vec![e],
+        _ => Vec::new(),
+    };
+    (unchecked, diags)
+}
+
 /// Adds a diagnostic to a region result once per code.
 fn record(r: &mut RegionResult, x: &Diag) {
     if !r.diagnostics.iter().any(|c| c == x.code) {
@@ -1617,7 +1913,27 @@ fn run(
 
     // What each name shows, for substitution lines.
     let mut shown: HashMap<String, String> = HashMap::new();
+    // The expression of the line above, which a step of working (`= …`) continues.
+    let mut chain: Option<Expr> = None;
     for (i, p) in parsed.iter().enumerate() {
+        let prev = std::mem::replace(
+            &mut chain,
+            match p {
+                Ok(Region::Evaluate(e) | Region::Display(e) | Region::Step { expr: e, .. })
+                | Ok(Region::Global { expr: e, .. })
+                | Ok(Region::Define {
+                    params: None,
+                    expr: e,
+                    ..
+                }) => Some(e.clone()),
+                _ => None,
+            },
+        );
+        // The line a chain of steps starts from shows no result while the steps are checked,
+        // so the answer stays the student's to find.
+        let head = settings.check_work
+            && !matches!(p, Ok(Region::Step { .. }))
+            && matches!(parsed.get(i + 1), Some(Ok(Region::Step { .. })));
         let unit = result_units.get(i).and_then(|u| u.as_deref());
         let mut cx = Ctx {
             settings,
@@ -1677,6 +1993,34 @@ fn run(
                 continue;
             }
             Ok(Region::Display(_)) => (None, false),
+            Ok(Region::Step { expr, .. }) => {
+                let Some(prev) = prev else {
+                    record(
+                        &mut results[i],
+                        &d(
+                            "E-STEP-ALONE",
+                            "a line starting with `=` continues the calculation above it, and there is none",
+                        ),
+                    );
+                    continue;
+                };
+                if settings.check_work {
+                    // Numbers typed above: exact when a step copies them.
+                    let mut typed = Vec::new();
+                    for r in parsed[..i].iter().flatten() {
+                        region_numbers(r, &mut typed);
+                    }
+                    let (check, diags) = check_step(&prev, expr, &env, settings, &typed);
+                    results[i].check = Some(check);
+                    for x in &diags {
+                        record(&mut results[i], x);
+                    }
+                    continue;
+                }
+                // Not checking: a step shows its value, like `expr =`.
+                formula = Some(expr);
+                (Some(cx.eval(expr, &env)), true)
+            }
             Ok(Region::Global { show, .. }) => (global_values.remove(&i), *show),
             Ok(Region::Evaluate(expr)) => {
                 formula = Some(expr);
@@ -1761,6 +2105,18 @@ fn run(
         }
         for x in cx.diags.iter().chain(&errors) {
             record(&mut results[i], x);
+        }
+        if head {
+            let r = &mut results[i];
+            r.display = None;
+            r.working = None;
+            r.secondary = None;
+            r.dim = None;
+            // Algebra (`(x + 1)²` with x not defined): x is a variable, not a mistake.
+            if r.diagnostics.iter().all(|c| c == "E-UNDEFINED") {
+                r.diagnostics.clear();
+                r.messages.clear();
+            }
         }
     }
     (results, env)

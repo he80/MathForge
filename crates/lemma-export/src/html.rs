@@ -128,6 +128,7 @@ fn calc(ls: &[Line]) -> String {
                 pretty,
                 result,
                 error,
+                check,
             } => {
                 out.push_str("<div class=\"line\">");
                 match pretty {
@@ -138,6 +139,16 @@ fn calc(ls: &[Line]) -> String {
                 }
                 if let Some((rel, v)) = result {
                     out.push_str(&format!("<span class=\"res\">{rel} {}</span>", esc(v)));
+                }
+                match check {
+                    Some((true, _)) => out.push_str("<span class=\"check ok\">✓</span>"),
+                    Some((false, hint)) => out.push_str(&format!(
+                        "<span class=\"check no\">✗ {}</span>",
+                        esc(hint
+                            .as_deref()
+                            .unwrap_or("does not follow from the line above"))
+                    )),
+                    None => {}
                 }
                 if let Some(e) = error {
                     out.push_str(&format!("<span class=\"err\">{}</span>", esc(e)));
@@ -157,6 +168,9 @@ header { border-bottom: 1.5px solid #222; margin-bottom: 1.2rem; padding-bottom:
 header h1 { margin: 0; font-size: 1.8rem; }
 .meta, footer { color: #6b7686; font-size: .8rem; }
 footer { border-top: 1px solid #ddd; margin-top: 2rem; padding-top: .4rem; }
+.check { margin-left: 1.2rem; font-size: .85rem; }
+.check.ok { color: #1a7f37; }
+.check.no { color: #c00000; }
 .row { display: flex; gap: 1.5rem; align-items: flex-start; margin-bottom: 1rem; }
 .item { min-width: 0; }
 .calc { border-left: 3px solid #d5dbe5; padding-left: .9rem; }

@@ -261,6 +261,7 @@ fn line_json(source: &str, r: Option<&SheetLine>) -> Value {
             LineKind::Error => "error",
             LineKind::Solve => "solve",
             LineKind::Constraint => "equation",
+            LineKind::Step => "step",
         };
         o.insert("kind".into(), json!(kind));
         if let Some(d) = &l.result.display {
@@ -271,6 +272,18 @@ fn line_json(source: &str, r: Option<&SheetLine>) -> Value {
         }
         if let Some(dim) = &l.result.dim {
             o.insert("quantity".into(), json!(dim.describe()));
+        }
+        // "Check my work": whether a step follows from the line above (never the answer).
+        if let Some(c) = &l.result.check {
+            let verdict = match c.follows {
+                Some(true) => "follows",
+                Some(false) => "does not follow",
+                None => "not checked",
+            };
+            o.insert("check".into(), json!(verdict));
+            if let Some(h) = &c.hint {
+                o.insert("hint".into(), json!(h));
+            }
         }
         if !l.result.diagnostics.is_empty() {
             o.insert("diagnostics".into(), json!(l.result.diagnostics));

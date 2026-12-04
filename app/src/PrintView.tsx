@@ -44,7 +44,7 @@ function MathBox({ text, results }: { text: string; results: LineResult[] }) {
         const errors = r?.diagnostics.some((c) => c.startsWith("E-")) ?? false;
         const result = r ? resultText(r) : null;
         return (
-          <div className="p-line" key={i}>
+          <div className={`p-line${r?.kind === "step" ? " p-step" : ""}`} key={i}>
             <span className="p-math">
               {r?.pretty ? <MathView tree={r.pretty} /> : <code>{line}</code>}
               {r?.working && (
@@ -55,6 +55,10 @@ function MathBox({ text, results }: { text: string; results: LineResult[] }) {
               )}
             </span>
             {result && <span className="p-result">{result}</span>}
+            {r?.check?.follows === true && <span className="p-check ok">✓</span>}
+            {r?.check?.follows === false && (
+              <span className="p-check no">✗ {r.check.hint ?? "does not follow from the line above"}</span>
+            )}
             {errors && <span className="p-error">{r!.messages.map(plain).join(" · ")}</span>}
           </div>
         );

@@ -236,6 +236,7 @@ fn calc(ls: &[Line]) -> String {
                 pretty,
                 result,
                 error,
+                check,
             } => {
                 let mut body = match pretty {
                     Some(p) => {
@@ -256,6 +257,18 @@ fn calc(ls: &[Line]) -> String {
                         "<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/>",
                     ),
                 };
+                match check {
+                    Some((true, _)) => body.push_str(&run("   ✓", "<w:color w:val=\"1A7F37\"/>")),
+                    Some((false, hint)) => body.push_str(&run(
+                        &format!(
+                            "   ✗ {}",
+                            hint.as_deref()
+                                .unwrap_or("does not follow from the line above")
+                        ),
+                        "<w:color w:val=\"C00000\"/><w:sz w:val=\"18\"/>",
+                    )),
+                    None => {}
+                }
                 if let Some(e) = error {
                     body.push_str(&run(
                         &format!("   {e}"),

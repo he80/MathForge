@@ -1462,6 +1462,23 @@ kbd {
     font-size: 9pt;
   }
 
+  .p-step .p-math {
+    padding-left: 2.5ch;
+  }
+
+  .p-check {
+    font-size: 10pt;
+    font-weight: 600;
+  }
+
+  .p-check.ok {
+    color: #1a7f37;
+  }
+
+  .p-check.no {
+    color: #b3202c;
+  }
+
   .p-note {
     font-style: italic;
     color: #555;
@@ -1632,6 +1649,36 @@ kbd {
 
 .working .m-eq {
   margin-right: 0.35em;
+}
+
+/* "Check my work": the verdict on a step of the student's own working. */
+.check {
+  font: 600 15px var(--sans);
+  white-space: nowrap;
+}
+
+.check.ok {
+  color: #1a7f37;
+}
+
+.check.no {
+  color: var(--error);
+}
+
+.check-hint {
+  font-weight: 400;
+  font-size: 13px;
+}
+
+/* In the Math view, steps sit under the formula they continue. */
+.line.as-math.step .src.pretty {
+  padding-left: 2.5ch;
+}
+
+@media (prefers-color-scheme: dark) {
+  .check.ok {
+    color: #5fd38a;
+  }
 }
 
 .chip .secondary {

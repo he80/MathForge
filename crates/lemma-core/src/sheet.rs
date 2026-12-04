@@ -10,6 +10,8 @@
 //!   `expr == 50 MPa` checks the result (true / false)
 //! * definitions and bare expressions show their value
 //! * lines starting with `#` or `//` are comments
+//! * a line starting with `=` or `≈` is a step of working: it continues the line above and is
+//!   checked against it ("check my work", Student mode)
 //! * `solve x, y:` followed by indented equations is a solve block (SPEC-001 §8); guesses are
 //!   written `x ≈ 1 m`, and one equation can follow the colon: `solve x: x² = 2`
 //!
@@ -42,6 +44,8 @@ pub enum LineKind {
     Solve,
     /// An equation of the solve block above.
     Constraint,
+    /// `= …` or `≈ …`: a step of working that continues the line above ("check my work").
+    Step,
 }
 
 /// One evaluated sheet line.
@@ -115,7 +119,9 @@ fn dependencies(r: &Region) -> (Vec<String>, Vec<String>, bool) {
             }
             (names, uses, false)
         }
-        Region::Evaluate(e) | Region::Display(e) => (Vec::new(), e.free_names(), false),
+        Region::Evaluate(e) | Region::Display(e) | Region::Step { expr: e, .. } => {
+            (Vec::new(), e.free_names(), false)
+        }
     }
 }
 
@@ -551,6 +557,36 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             }
             continue;
         }
+        // A step of working: `= 12.5 kN / 250 mm²`, `≈ 33.3 MPa`.
+        let step = match line.strip_prefix('≈') {
+            Some(rest) => Some(("≈", rest)),
+            None => line
+                .strip_prefix('=')
+                .filter(|r| !r.starts_with('='))
+                .map(|r| ("=", r)),
+        };
+        if let Some((mark, rest)) = step {
+            let body = format!(
+                "{mark} {}",
+                bracket_quantities(rest.trim(), &defined, settings)
+            );
+            let parsed = parse_region(&body);
+            entry.pretty = parsed.as_ref().ok().map(crate::pretty::region);
+            if let Ok(r) = &parsed {
+                (entry.defines, entry.uses, entry.input) = dependencies(r);
+            }
+            entry.kind = if parsed.is_ok() {
+                LineKind::Step
+            } else {
+                LineKind::Error
+            };
+            entry.rewritten = body.clone();
+            region_line.push(lines.len());
+            regions.push(body);
+            units.push(None);
+            lines.push(entry);
+            continue;
+        }
         let (body, mut unit) = split_result_unit(line, settings);
         let body = bracket_quantities(&to_definition(&body), &defined, settings);
         let parsed = parse_region(&body);
@@ -593,6 +629,7 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             }
             Ok(Region::Evaluate(_)) => (LineKind::Evaluate, body),
             Ok(Region::Display(_)) => (LineKind::Evaluate, format!("{body}=")),
+            Ok(Region::Step { .. }) => (LineKind::Step, body),
             Err(_) => (LineKind::Error, body),
         };
         entry.kind = kind;
@@ -996,5 +1033,139 @@ mod tests {
     fn ambiguous_units_get_the_helpful_error() {
         let out = run("v = 1 gal");
         assert_eq!(out[0].result.diagnostics, ["E-UNIT-AMBIG"]);
+    }
+
+    /// The verdicts of a sheet's step lines: `Some(true)` ✓, `Some(false)` ✗, `None` unchecked.
+    fn verdicts(text: &str) -> Vec<(Option<bool>, Option<String>)> {
+        evaluate_sheet(text, &settings())
+            .into_iter()
+            .filter(|l| l.kind == LineKind::Step)
+            .map(|l| {
+                let c = l.result.check.expect("a step is checked in Student mode");
+                (c.follows, c.hint)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn check_my_work_with_numbers() {
+        let sheet = "F = 12.5 kN
+A = 250 mm²
+σ = F/A
+  = 12.5 kN / 250 mm²
+  = 0.05 kN/mm²
+  = 50 MPa";
+        let lines = evaluate_sheet(sheet, &settings());
+        assert_eq!(lines[2].result.display, None, "the answer stays hidden");
+        assert!(lines[2].result.diagnostics.is_empty());
+        let v = verdicts(sheet);
+        assert!(v.iter().all(|(f, _)| *f == Some(true)), "{v:?}");
+        // Rounded to the digits written.
+        let v = verdicts(
+            "x = 100 kN / 3 m²
+= 33.3 kPa
+≈ 33 kPa
+= 30 kPa",
+        );
+        assert_eq!(v[0].0, Some(true));
+        assert_eq!(v[1].0, Some(true));
+        assert_eq!(
+            v[2].0,
+            Some(false),
+            "30 has 1 significant digit, too far from 33"
+        );
+        // Exact numbers stay exact: 251 mm² is not 250 mm².
+        assert_eq!(
+            verdicts(
+                "12.5 kN / 250 mm²
+= 12.5 kN / 251 mm²"
+            )[0]
+            .0,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn check_my_work_hints() {
+        let v = verdicts(
+            "σ = 12.5 kN / 250 mm²
+= 5 MPa
+= 5 kN",
+        );
+        assert_eq!(v[0].0, Some(false));
+        assert!(v[0].1.as_deref().unwrap().contains("10⁻¹ times"), "{v:?}");
+        assert!(
+            v[1].1.as_deref().unwrap().contains("units do not fit"),
+            "{v:?}"
+        );
+        let v = verdicts(
+            "a = 3 − 5
+= 2",
+        );
+        assert_eq!(v[0].1.as_deref(), Some("Check the sign."));
+        // The hints never contain the answer.
+        assert!(
+            v.iter()
+                .all(|(_, h)| !h.as_deref().unwrap_or("").contains("−2"))
+        );
+    }
+
+    #[test]
+    fn check_my_work_with_algebra() {
+        let v = verdicts(
+            "(x + 1)²
+= x² + 2x + 1
+= x² + x + 1
+= (a + b)·(a − b)",
+        );
+        assert_eq!(v[0].0, Some(true));
+        assert_eq!(v[1].0, Some(false));
+        assert_eq!(v[2].0, Some(false));
+        let lines = evaluate_sheet(
+            "(x + 1)²
+= x² + 2x + 1",
+            &settings(),
+        );
+        assert!(
+            lines[0].result.diagnostics.is_empty(),
+            "x is a variable here"
+        );
+        // Where a side cannot be evaluated (√ of a negative), other points are used.
+        assert_eq!(
+            verdicts(
+                "√(x²)
+= x"
+            )[0]
+            .0,
+            Some(false)
+        );
+        assert_eq!(
+            verdicts(
+                "√(4x)
+= 2√x"
+            )[0]
+            .0,
+            Some(true)
+        );
+        // Steps continue only a calculation.
+        let alone = evaluate_sheet(
+            "# notes
+= 5",
+            &settings(),
+        );
+        assert_eq!(alone[1].result.diagnostics, ["E-STEP-ALONE"]);
+    }
+
+    #[test]
+    fn engineer_mode_shows_the_value_of_each_step() {
+        let s = Settings::from_pairs(&[("mode".into(), "engineer".into())]).unwrap();
+        let lines = evaluate_sheet(
+            "σ = 12.5 kN / 250 mm²
+= 0.05 kN/mm²",
+            &s,
+        );
+        assert_eq!(lines[0].result.display.as_deref(), Some("50 MPa"));
+        assert_eq!(lines[1].result.display.as_deref(), Some("50 MPa"));
+        assert_eq!(lines[1].result.check, None);
     }
 }

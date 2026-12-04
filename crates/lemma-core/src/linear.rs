@@ -635,6 +635,19 @@ fn parse_lhs(toks: &[Tok]) -> Result<(String, Option<Vec<String>>), ParseError> 
 
 /// Parses one region in linear test notation.
 pub fn parse_region(s: &str) -> Result<Region, ParseError> {
+    // `= expr` / `≈ expr`: a step of working that continues the line above.
+    let t = s.trim_start();
+    let step = match t.strip_prefix('≈') {
+        Some(rest) => Some((rest, true)),
+        None => t
+            .strip_prefix('=')
+            .filter(|r| !r.starts_with('='))
+            .map(|r| (r, false)),
+    };
+    if let Some((rest, approx)) = step {
+        let expr = parse_expr_tokens(lex(rest)?)?;
+        return Ok(Region::Step { expr, approx });
+    }
     let toks = lex(s)?;
     if toks.first() == Some(&Tok::LSolve) {
         return parse_solve(&toks);
@@ -757,6 +770,14 @@ mod tests {
                 if unknowns.len() == 1 && unknowns[0].1.is_some() && constraints.len() == 1
         ));
         assert!(parse_region("⟦x⟧").is_err(), "a block needs equations");
+        assert!(matches!(
+            parse_region("= 12.5[kN]/250[mm²]"),
+            Ok(Region::Step { approx: false, .. })
+        ));
+        assert!(matches!(
+            parse_region("≈ 33.3[MPa]"),
+            Ok(Region::Step { approx: true, .. })
+        ));
         // `=` inside parentheses is an equation, at the top level it shows the value.
         assert!(matches!(e("root(x = 2, x)"), Root { range: None, .. }));
         assert!(matches!(

@@ -71,6 +71,16 @@ pub fn report(boxes: &[BoxResult], errors_only: bool) -> String {
                             None => v,
                         }
                     });
+                    // "Check my work": the verdict on a step of working.
+                    let value = value.or_else(|| {
+                        l.result.check.as_ref().and_then(|c| match c.follows? {
+                            true => Some("✓".to_string()),
+                            false => Some(match &c.hint {
+                                Some(h) => format!("✗ {h}"),
+                                None => "✗ does not follow from the line above".to_string(),
+                            }),
+                        })
+                    });
                     let notes: Vec<String> = l.result.messages.clone();
                     match (value, notes.is_empty()) {
                         (Some(v), true) => v,
@@ -101,6 +111,10 @@ pub fn report_json(boxes: &[BoxResult]) -> Value {
                 "secondary": r.as_ref().and_then(|l| l.result.secondary.clone()),
                 "diagnostics": r.as_ref().map(|l| l.result.diagnostics.clone()).unwrap_or_default(),
                 "messages": r.as_ref().map(|l| l.result.messages.clone()).unwrap_or_default(),
+                "check": r.as_ref().and_then(|l| l.result.check.as_ref()).map(|c| json!({
+                    "follows": c.follows,
+                    "hint": c.hint,
+                })),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })

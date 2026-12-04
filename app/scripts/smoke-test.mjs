@@ -948,6 +948,58 @@ try {
   );
   check(workingLines.engineer === 0, "Engineer mode leaves the substitution lines out");
 
+  // 22. Check my work: steps under a formula get ✓ or ✗ (with a hint), and the answer stays hidden.
+  const checkWork = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(original + '\\nσ = P/(250 mm²)\\n  = 10 kN / 250 mm²\\n  = 4 MPa');
+    document.activeElement?.blur();
+    await wait(400);
+    const at = (n) => box.querySelector('[data-line="' + n + '"]');
+    const head = at(5)?.querySelector('.res .value')?.textContent ?? null;
+    const ok = !!at(6)?.querySelector('.check.ok');
+    const no = at(7)?.querySelector('.check.no')?.textContent ?? null;
+    const indented = at(6)?.classList.contains('step') ?? false;
+    box.scrollIntoView({ block: 'center' });
+    await wait(100);
+    return { head, ok, no, indented };
+  }`);
+  if (process.env.SCREENSHOT) {
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/[.]png$/, "-check.png"), Buffer.from(shot.data, "base64"));
+  }
+  checkWork.engineer = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const mode = (m) => [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === m).click();
+    mode('Engineer');
+    await wait(300);
+    const box = document.querySelectorAll('.frame.math')[0];
+    const value = (n) => box.querySelector('[data-line="' + n + '"] .res .value')?.textContent ?? null;
+    const out = { head: value(5), step: value(7), marks: box.querySelectorAll('.check').length };
+    mode('Student');
+    await wait(200);
+    const area = box.querySelector('textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, area.value.split('\\n').slice(0, 5).join('\\n'));
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    await wait(300);
+    return out;
+  }`);
+  console.log("check my work:", JSON.stringify(checkWork));
+  check(
+    checkWork.head === null && checkWork.ok && checkWork.indented && /✗.*10⁻¹ times/.test(checkWork.no ?? ""),
+    "check my work: ✓ on a right step, ✗ with a hint on a wrong one, and the answer stays hidden",
+  );
+  check(
+    checkWork.engineer.head === "= 40 MPa" && checkWork.engineer.step?.includes("4 MPa") && checkWork.engineer.marks === 0,
+    "Engineer mode shows each step's value instead of marks",
+  );
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {

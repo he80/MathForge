@@ -742,7 +742,18 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Left out:** inputs, lone names, function definitions, solve blocks, and formulas with integrals, sums, derivatives or `root`.
 - **When it shows:** setting `showWorking` (by default on in Student mode). Exports have `--profile calc-report` (on) and `clean` (off). The playground shows `σ = F/A = 12.5 kN / 250 mm²  ≈ 50 MPa`, and the print view too.
 - **Speed:** to stay in the speed budget, the page is evaluated first without working lines and again with them when changes pause (150 ms). A working line shows only while its line and result are the ones it was worked out for. Boxes over 60 lines also typeset only the lines near the visible part of the page.
-- **Not yet:** the rule-based derivations of `lemma-steps`, factor-label unit chains, and "check my work".
+- **Not yet:** the rule-based derivations of `lemma-steps` and factor-label unit chains. "Check my work" follows below.
+
+**Status (2026-12-04): "check my work" for expressions.**
+- **How it is written:** a line starting with `=` or `≈` under a calculation is a step of the student's own working (`Region::Step`). It continues the line above: a formula, an expression or the previous step.
+- **What is checked:** each step against the line directly above, so a correct step after a wrong one is ✓ ("follows from the line above", as error-carried-forward marking does). The first wrong line is the one marked ✗.
+- **Numbers:** a step must give the value of the line above to the digits written. A number with a decimal point or an exponent (`33.3`, `8.33e6`) is taken as rounded, and so is a step that is just a number (`= 33 MPa`); at least 2 significant digits count. Whole numbers inside a calculation, and numbers already typed above (an input copied into the step), are exact. So `= 12.5 kN / 251 mm²` is ✗ where the area is 250 mm².
+- **Algebra:** names not defined above are variables (`(x + 1)²` → `= x² + 2x + 1`). Both lines are evaluated at 5 sample values; points where a side cannot be evaluated (√ of a negative) are skipped, and fewer than 3 usable points leave the step unchecked.
+- **Hints, never the answer:** the units do not fit (naming the two kinds of quantity), this line is 10ⁿ times the line above (powers of ten and unit conversions), or check the sign. A step's own errors are shown as usual.
+- **The answer stays hidden:** the line a chain of steps starts from shows no result, no substitution line and no second units.
+- **Setting `checkWork`:** on by default in Student mode. Off (Engineer mode), steps show their values instead, a plain derivation (`= 0.05 kN/mm²  = 50 MPa`).
+- **Where it shows:** ✓ / ✗ beside each step in the playground (steps indented in the Math view) and in the print view, `lemma eval` (and `check` in `--json`), MCP results (`check`, `hint`), and the LaTeX, Markdown, HTML and Word exports.
+- **Not yet:** equations (`2x + 3 = 7` → `2x = 4` needs the same solutions on each line, not the same value), the hint ladder, and exam mode.
 
 #### Steps engine (`lemma-steps`, Rust)
 

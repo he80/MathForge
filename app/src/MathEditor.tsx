@@ -76,11 +76,14 @@ function treeWidth(p: PrettyNode): number {
   return treeWidth(p.abs) + 2;
 }
 
+const DOES_NOT_FOLLOW = "does not follow from the line above";
+
 /** Approximate width of a line plus its result, in characters (for sizing the box). */
 export function lineWidth(line: string, r: LineResult | undefined): number {
   const result =
     (r?.display ? r.display.length + 6 + (r.secondary ? r.secondary.length + 3 : 0) : 0) +
-    (r?.working ? treeWidth(r.working) + 3 : 0);
+    (r?.working ? treeWidth(r.working) + 3 : 0) +
+    (r?.check?.follows === false ? Math.min(60, (r.check.hint ?? DOES_NOT_FOLLOW).length) + 6 : r?.check ? 4 : 0);
   const note = r && severity(r) ? Math.min(60, r.messages.join(" ").length) + 4 : 0;
   return Array.from(line).length + result + note;
 }
@@ -109,9 +112,20 @@ function Result(props: {
   // A solve block's result is already a sentence: `x = 1.414, y = 2 m`.
   const value =
     r.display === null ? null : r.kind === "solve" || r.display.startsWith("≈") ? r.display : `= ${r.display}`;
-  if (value === null && !sev) return null;
+  const check = r.check && r.check.follows !== null ? r.check : null;
+  if (value === null && !sev && !check) return null;
   return (
     <span className={`res ${r.kind}${changed ? " changed" : ""}`}>
+      {check &&
+        (check.follows ? (
+          <span className="check ok" title="This step follows from the line above">
+            ✓
+          </span>
+        ) : (
+          <span className="check no" title={check.hint ?? DOES_NOT_FOLLOW}>
+            ✗ <span className="check-hint">{check.hint ?? DOES_NOT_FOLLOW}</span>
+          </span>
+        ))}
       {value !== null && (
         <span className="chip">
           <span className="value">{value}</span>
@@ -438,7 +452,11 @@ export function MathEditor(props: {
             if (preview && !structured(preview)) preview = null;
           }
           return (
-            <div className={`line${asMath ? " as-math" : ""}${marks?.get(i) ? ` dep-${marks.get(i)}` : ""}`} key={i} data-line={i}>
+            <div
+              className={`line${asMath ? " as-math" : ""}${r?.kind === "step" ? " step" : ""}${marks?.get(i) ? ` dep-${marks.get(i)}` : ""}`}
+              key={i}
+              data-line={i}
+            >
               {asMath && r?.pretty ? (
                 <span className="src pretty">
                   <MathView tree={r.pretty} />

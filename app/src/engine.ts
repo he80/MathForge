@@ -5,8 +5,16 @@ import wasmUrl from "./engine/pkg/lemma_wasm_bg.wasm?url";
 
 export type UnitSystem = "SI" | "SI-mm" | "US";
 export type Mode = "student" | "engineer";
-/** `solve`: the header of a solve block (its display lists the solution); `constraint`: one of its equations. */
-export type LineKind = "empty" | "comment" | "define" | "evaluate" | "error" | "solve" | "constraint";
+/** `solve`: the header of a solve block (its display lists the solution); `constraint`: one of its equations;
+ *  `step`: a line of the student's own working (`= …`), checked against the line above. */
+export type LineKind = "empty" | "comment" | "define" | "evaluate" | "error" | "solve" | "constraint" | "step";
+
+/** "Check my work": whether a step follows from the line above (`null`: not checked), and a hint
+ *  for one that does not. Never the answer. */
+export interface StepCheck {
+  follows: boolean | null;
+  hint: string | null;
+}
 
 export interface LineResult {
   kind: LineKind;
@@ -27,6 +35,8 @@ export interface LineResult {
   uses: string[];
   /** A name defined as a typed value (`L = 2.5 m`): shown in the Inputs panel. */
   input: boolean;
+  /** For a step of working in Student mode: the verdict. */
+  check: StepCheck | null;
 }
 
 /** Textbook-style display tree from the engine (see crates/lemma-core/src/pretty.rs). */

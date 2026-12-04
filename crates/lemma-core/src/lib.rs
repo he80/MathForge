@@ -39,6 +39,19 @@ pub struct RegionResult {
     /// The substitution line (BLUEPRINT §2.4): the formula with each name replaced by its shown
     /// value (`12.5 kN / 250 mm²`), present only when it gives the shown result.
     pub working: Option<pretty::Pretty>,
+    /// For a step of working (`= …`), whether it follows from the line above ("check my work").
+    pub check: Option<StepCheck>,
+}
+
+/// The verdict on a step of working (BLUEPRINT §2.4 "check my work"). It never contains the
+/// answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepCheck {
+    /// `Some(true)`: the step follows from the line above; `Some(false)`: it does not; `None`:
+    /// it could not be checked (an error, or a value that is not a number).
+    pub follows: Option<bool>,
+    /// A hint for a step that does not follow ("check the sign"), never the answer.
+    pub hint: Option<String>,
 }
 
 /// Outcome of evaluating a conformance case.
@@ -72,6 +85,7 @@ pub fn evaluate_case(
                     dim: None,
                     secondary: None,
                     working: None,
+                    check: None,
                 })
                 .collect(),
         ),

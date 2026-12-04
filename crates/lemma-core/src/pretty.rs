@@ -286,6 +286,10 @@ pub fn region(r: &Region) -> Pretty {
             row(items)
         }
         Region::Evaluate(e) | Region::Display(e) => expr(e, 0),
+        Region::Step { expr: e, approx } => row(vec![
+            text("eq", if *approx { "≈" } else { "=" }),
+            expr(e, 0),
+        ]),
     }
 }
 

@@ -209,7 +209,33 @@ fn export_file(
         ExportFormat::Docx => lemma_export::docx::write(&doc, &name, engine),
         _ => lemma_export::html::write(&doc, engine).into_bytes(),
     };
-    let out = output.map_or_else(|| path.with_extension(ext), std::path::Path::to_path_buf);
+    // `beam.lemma` and `beam.lemma.md` both export to `beam.md`, never over the notebook.
+    let out = output.map_or_else(
+        || {
+            let file = path
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or("notebook");
+            let base = file
+                .strip_suffix(".lemma.md")
+                .or_else(|| file.strip_suffix(".lemma"))
+                .unwrap_or(file);
+            path.with_file_name(format!("{base}.{ext}"))
+        },
+        std::path::Path::to_path_buf,
+    );
+    let same = |a: &std::path::Path, b: &std::path::Path| match (a.canonicalize(), b.canonicalize())
+    {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    if same(&out, path) {
+        eprintln!(
+            "lemma export: {} is the notebook itself; give another file name with -o",
+            out.display()
+        );
+        return ExitCode::from(2);
+    }
     if out.as_os_str() == "-" {
         if matches!(format, ExportFormat::Docx) {
             eprintln!("lemma export: a .docx file is binary; give a file name with -o");

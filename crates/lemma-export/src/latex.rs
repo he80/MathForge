@@ -307,6 +307,21 @@ pub(crate) fn line(
     out
 }
 
+/// The verdict on a step of working: `\checkmark`, or `\times` with the hint.
+pub(crate) fn check_mark(check: Option<&(bool, Option<String>)>) -> String {
+    match check {
+        Some((true, _)) => r" \quad \checkmark".into(),
+        Some((false, hint)) => format!(
+            r" \quad \times\ \text{{\footnotesize {}}}",
+            text(
+                hint.as_deref()
+                    .unwrap_or("does not follow from the line above")
+            )
+        ),
+        None => String::new(),
+    }
+}
+
 fn inline(items: &[Inline]) -> String {
     items
         .iter()
@@ -380,13 +395,16 @@ fn calc(ls: &[Line], out: &mut String) {
                 pretty,
                 result,
                 error,
-            } => group.push(line(
-                source,
-                pretty.as_ref(),
-                result.as_ref(),
-                error.as_deref(),
-                true,
-            )),
+                check,
+            } => group.push(
+                line(
+                    source,
+                    pretty.as_ref(),
+                    result.as_ref(),
+                    error.as_deref(),
+                    true,
+                ) + &check_mark(check.as_ref()),
+            ),
         }
     }
     flush(&mut group, out);

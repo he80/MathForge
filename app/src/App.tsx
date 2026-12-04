@@ -1192,6 +1192,7 @@ export function App() {
                 <tr><td><code>F / A ==</code></td><td>show a result</td></tr>
                 <tr><td><code>F / A == kPa</code></td><td>in a unit (or use ▾)</td></tr>
                 <tr><td><code>F / A == 50 MPa</code></td><td>check an answer</td></tr>
+                <tr><td><code>= 12.5 kN / 250 mm²</code></td><td>a step of your own working under a formula: in Student mode it gets ✓ or ✗ (with a hint), and the formula's result stays hidden; names not defined above are variables, so <code>(x + 1)²</code> then <code>= x² + 2x + 1</code> works too</td></tr>
                 <tr><td><code>3 N</code></td><td>a unit right after a number</td></tr>
                 <tr><td><code>x²</code>, <code>x₁</code></td><td>powers, subscripts</td></tr>
                 <tr><td><b>Math ▾ Templates</b></td><td>fraction, power, root… with boxes <code>□</code> to fill; <kbd>Tab</kbd> goes to the next box, and after the last one leaves the template</td></tr>
