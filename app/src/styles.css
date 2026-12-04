@@ -1624,6 +1624,16 @@ kbd {
   border-color: var(--accent);
 }
 
+/* Student mode: the substitution line between a formula and its result. */
+.working {
+  margin-left: 0.4em;
+  color: var(--muted-ink, #475569);
+}
+
+.working .m-eq {
+  margin-right: 0.35em;
+}
+
 .chip .secondary {
   margin-left: 6px;
   color: var(--muted, #6b7280);

@@ -49,6 +49,8 @@ pub struct Settings {
     pub display: DisplayOptions,
     /// Unit system of the second value shown beside each result (dual units, BLUEPRINT §2.4).
     pub secondary: Option<System>,
+    /// Show the substitution line under formulas (Student mode; a calc report).
+    pub working: bool,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             units: UnitContext::default(),
             display: DisplayOptions::default(),
             secondary: None,
+            working: false,
         }
     }
 }
@@ -67,14 +70,17 @@ impl Settings {
     /// Builds settings from `key = value` pairs. Keys: `unitSystem`, `mode`,
     /// `secondaryUnitSystem` (`SI`, `SI-mm`, `US` or `none`; by default the other system in
     /// Engineer mode and none in Student mode), `pressureReference` (Pa), `sigFigs`,
-    /// `exactDigits`, `unitVariant.<name>`.
+    /// `exactDigits`, `unitVariant.<name>`, `showWorking` (`true`/`false`; by default on in
+    /// Student mode).
     pub fn from_pairs(pairs: &[(String, String)]) -> Result<Settings, String> {
         let mut s = Settings::default();
         let mut secondary: Option<Option<System>> = None;
+        let mut working: Option<bool> = None;
         for (k, v) in pairs {
             let bad = || format!("invalid value `{v}` for setting `{k}`");
             match k.as_str() {
                 "unitSystem" => s.system = System::parse(v).ok_or_else(bad)?,
+                "showWorking" => working = Some(v.parse().map_err(|_| bad())?),
                 "secondaryUnitSystem" => {
                     secondary = Some(match v.as_str() {
                         "none" | "" => None,
@@ -110,6 +116,7 @@ impl Settings {
             }),
             None => None,
         };
+        s.working = working.unwrap_or(s.mode == Mode::Student);
         Ok(s)
     }
 }
@@ -1310,6 +1317,149 @@ fn secondary_text(q: &Quantity, shown: Option<&str>, settings: &Settings) -> Opt
         .find(|t| Some(t) != shown.as_ref())
 }
 
+/// A shown result (`12.5 kN`, `≈ 8.33×10⁶ mm⁴`, `30°`, `−2 m`) as an expression to put into a
+/// formula.
+fn literal(shown: &str) -> Option<Expr> {
+    let t = shown.trim_start_matches("≈ ").trim();
+    let (num, unit) = match t.split_once(' ') {
+        Some((n, u)) => (n, Some(u)),
+        None => (t, None),
+    };
+    let (num, degree) = match num.strip_suffix('°') {
+        Some(n) => (n, true),
+        None => (num, false),
+    };
+    let (negative, num) = match num.strip_prefix(['−', '-']) {
+        Some(n) => (true, n),
+        None => (false, num),
+    };
+    let num = match num.split_once("×10") {
+        Some((m, e)) => {
+            let exp: String = e
+                .chars()
+                .map(|c| match c {
+                    '⁻' => Some('-'),
+                    c => "⁰¹²³⁴⁵⁶⁷⁸⁹"
+                        .chars()
+                        .position(|s| s == c)
+                        .map(|p| char::from(b'0' + p as u8)),
+                })
+                .collect::<Option<String>>()?;
+            format!("{m}e{exp}")
+        }
+        None => num.to_string(),
+    };
+    Number::parse(&num)?;
+    let mut e = Expr::Num(num);
+    if degree {
+        e = Expr::Degree(Box::new(e));
+    }
+    if let Some(u) = unit {
+        e = Expr::WithUnit(Box::new(e), u.to_string());
+    }
+    Some(if negative { Expr::Neg(Box::new(e)) } else { e })
+}
+
+/// `e` with every name replaced by its shown value; `None` when a name has none (an error, a
+/// true/false value) or the formula has a bound variable (integrals, roots …). `any`: something
+/// was replaced.
+fn substitute(
+    e: &Expr,
+    env: &Env,
+    shown: &HashMap<String, String>,
+    any: &mut bool,
+) -> Option<Expr> {
+    use Expr::*;
+    let mut s = |x: &Expr| substitute(x, env, shown, any);
+    let b = |x: Expr| Box::new(x);
+    Some(match e {
+        Ident(n) => match (env.vars.get(n), shown.get(n)) {
+            (Some(Binding::Value(Value::Func(_))), _) => Ident(n.clone()),
+            (_, Some(t)) => {
+                let lit = literal(t)?;
+                *any = true;
+                lit
+            }
+            (Some(_), None) => return None,
+            (None, None) => Ident(n.clone()), // π, e
+        },
+        Num(_) | Hole => e.clone(),
+        WithUnit(a, u) => WithUnit(b(s(a)?), u.clone()),
+        Degree(a) => Degree(b(s(a)?)),
+        Neg(a) => Neg(b(s(a)?)),
+        PowLit(a, n) => PowLit(b(s(a)?), *n),
+        Sqrt(a) => Sqrt(b(s(a)?)),
+        Factorial(a) => Factorial(b(s(a)?)),
+        Percent(a) => Percent(b(s(a)?)),
+        Add(x, y) => Add(b(s(x)?), b(s(y)?)),
+        Sub(x, y) => Sub(b(s(x)?), b(s(y)?)),
+        Mul(x, y) => Mul(b(s(x)?), b(s(y)?)),
+        Div(x, y) => Div(b(s(x)?), b(s(y)?)),
+        Pow(x, y) => Pow(b(s(x)?), b(s(y)?)),
+        Call(n, args) => Call(n.clone(), args.iter().map(&mut s).collect::<Option<_>>()?),
+        ApplyOrMul(n, args) => match env.vars.get(n) {
+            Some(Binding::Value(Value::Func(_))) => {
+                ApplyOrMul(n.clone(), args.iter().map(&mut s).collect::<Option<_>>()?)
+            }
+            _ => {
+                let [arg] = args.as_slice() else {
+                    return None;
+                };
+                Mul(b(s(&Ident(n.clone()))?), b(s(arg)?))
+            }
+        },
+        Compare(x, chain) => Compare(
+            b(s(x)?),
+            chain
+                .iter()
+                .map(|(op, y)| Some((*op, s(y)?)))
+                .collect::<Option<_>>()?,
+        ),
+        Integral { .. } | Sum { .. } | Derivative { .. } | Root { .. } => return None,
+    })
+}
+
+/// The substitution line of a formula (BLUEPRINT §2.4): its names replaced by their shown values,
+/// kept only when it gives the shown result, so it is a step a student can check by hand.
+fn working(
+    e: &Expr,
+    env: &Env,
+    shown: &HashMap<String, String>,
+    settings: &Settings,
+    value: &Quantity,
+    result: &str,
+) -> Option<crate::pretty::Pretty> {
+    let mut any = false;
+    let sub = substitute(e, env, shown, &mut any)?;
+    // A name alone (`σ ==`) becomes just its value: nothing to work out.
+    let bare = |x: &Expr| match x {
+        Expr::Num(_) => true,
+        Expr::WithUnit(a, _) | Expr::Degree(a) | Expr::Neg(a) => {
+            matches!(**a, Expr::Num(_) | Expr::Degree(_) | Expr::WithUnit(..))
+        }
+        _ => false,
+    };
+    if !any || bare(&sub) {
+        return None;
+    }
+    let mut cx = Ctx {
+        settings,
+        diags: Vec::new(),
+    };
+    let Value::Q(v) = cx.eval(&sub, env).ok()? else {
+        return None;
+    };
+    // The working must give the shown result: the same to the 4 digits shown when it is
+    // rounded (`≈`), exactly otherwise.
+    let (a, b) = (v.value.to_f64(), value.value.to_f64());
+    let tol = if result.starts_with('≈') {
+        0.5 * 10f64.powi(b.abs().log10().floor() as i32 - 3)
+    } else {
+        1e-12 * b.abs()
+    };
+    (v.dim.compatible(&value.dim) && (a - b).abs() <= tol).then(|| crate::pretty::expr(&sub, 0))
+}
+
 /// Adds a diagnostic to a region result once per code.
 fn record(r: &mut RegionResult, x: &Diag) {
     if !r.diagnostics.iter().any(|c| c == x.code) {
@@ -1465,12 +1615,17 @@ fn run(
         }
     }
 
+    // What each name shows, for substitution lines.
+    let mut shown: HashMap<String, String> = HashMap::new();
     for (i, p) in parsed.iter().enumerate() {
         let unit = result_units.get(i).and_then(|u| u.as_deref());
         let mut cx = Ctx {
             settings,
             diags: Vec::new(),
         };
+        // The formula of a line, for its substitution line; the name it defines.
+        let mut formula: Option<&Expr> = None;
+        let mut defines: Option<&String> = None;
         let (value, show): (Option<Result<Value, Diag>>, bool) = match p {
             Err(e) => {
                 record(&mut results[i], &Diag::new(e.code, e.message.clone()));
@@ -1496,7 +1651,10 @@ fn run(
                             env.vars
                                 .insert(n.clone(), Binding::Value(Value::Q(q.clone())));
                             match display(&Value::Q(q.clone()), None, settings, &mut cx.diags) {
-                                Ok(Some(t)) => parts.push(format!("{n} = {t}")),
+                                Ok(Some(t)) => {
+                                    shown.insert(n.clone(), t.clone());
+                                    parts.push(format!("{n} = {t}"));
+                                }
                                 Ok(None) => {}
                                 Err(e) => errors.push(e),
                             }
@@ -1520,7 +1678,10 @@ fn run(
             }
             Ok(Region::Display(_)) => (None, false),
             Ok(Region::Global { show, .. }) => (global_values.remove(&i), *show),
-            Ok(Region::Evaluate(expr)) => (Some(cx.eval(expr, &env)), true),
+            Ok(Region::Evaluate(expr)) => {
+                formula = Some(expr);
+                (Some(cx.eval(expr, &env)), true)
+            }
             Ok(Region::Define {
                 name,
                 params: Some(params),
@@ -1534,6 +1695,7 @@ fn run(
                 };
                 env.vars
                     .insert(name.clone(), Binding::Value(Value::Func(Rc::new(f))));
+                shown.remove(name);
                 (None, false)
             }
             Ok(Region::Define {
@@ -1542,6 +1704,8 @@ fn run(
                 expr,
                 show,
             }) => {
+                formula = Some(expr);
+                defines = Some(name);
                 let r = cx
                     .eval(expr, &env)
                     .and_then(|v| match promoted(settings, &cx.diags) {
@@ -1567,12 +1731,25 @@ fn run(
                             results[i].dim = Some(q.dim);
                             results[i].secondary = secondary_text(q, text.as_deref(), settings);
                         }
+                        if let (true, Some(e), Some(t), Value::Q(q)) =
+                            (settings.working, formula, &text, &v)
+                        {
+                            results[i].working = working(e, &env, &shown, settings, q, t);
+                        }
+                        if let (Some(n), Some(t)) = (defines, &text) {
+                            shown.insert(n.clone(), t.clone());
+                        }
                         results[i].display = text;
                     }
                     Err(e) => errors.push(e),
                 },
                 Ok(_) => {}
-                Err(e) => errors.push(e),
+                Err(e) => {
+                    if let Some(n) = defines {
+                        shown.remove(n);
+                    }
+                    errors.push(e);
+                }
             }
         }
         if let Some(err) = promoted(settings, &cx.diags) {

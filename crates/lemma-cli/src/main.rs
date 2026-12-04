@@ -69,7 +69,7 @@ enum Command {
         file: PathBuf,
         #[arg(long = "to", value_enum)]
         format: ExportFormat,
-        /// as-shown | calc-report | student | clean (only as-shown so far)
+        /// as-shown | calc-report (substitution lines) | clean (results only)
         #[arg(long)]
         profile: Option<String>,
         /// Output file (default: next to the input; `-` prints to the terminal)
@@ -184,14 +184,20 @@ fn export_file(
             return ExitCode::from(2);
         }
     };
-    if let Some(p) = profile.filter(|p| *p != "as-shown") {
-        eprintln!("lemma export: profile `{p}` is not available yet; exporting as shown");
-    }
+    let extra: Vec<(String, String)> = match profile.unwrap_or("as-shown") {
+        "as-shown" => vec![],
+        "calc-report" | "student" => vec![("showWorking".into(), "true".into())],
+        "clean" => vec![("showWorking".into(), "false".into())],
+        p => {
+            eprintln!("lemma export: unknown profile `{p}` (as-shown, calc-report, clean)");
+            return ExitCode::from(2);
+        }
+    };
     let nb = match open(path) {
         Ok(nb) => nb,
         Err(code) => return code,
     };
-    let doc = lemma_export::document(&nb);
+    let doc = lemma_export::document_with(&nb, &extra);
     let engine = lemma_core::ENGINE_VERSION;
     let name = path
         .file_name()

@@ -117,7 +117,21 @@ fn json_pretty(out: &mut String, p: &Pretty) {
 ///   name defined as a typed value, for the Inputs panel).
 #[wasm_bindgen]
 pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
-    let lines = core_sheet(source, &settings(unit_system, mode));
+    evaluate_sheet_with(source, unit_system, mode, "auto")
+}
+
+/// [`evaluate_sheet`] with the substitution lines (`"working"` in each result) `on`, `off`, or
+/// `auto` (on in Student mode). The app evaluates without them first, so results repaint fast,
+/// then once more with them.
+#[wasm_bindgen]
+pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working: &str) -> String {
+    let mut settings = settings(unit_system, mode);
+    match working {
+        "on" => settings.working = true,
+        "off" => settings.working = false,
+        _ => {}
+    }
+    let lines = core_sheet(source, &settings);
     let mut out = String::from("[");
     for (i, l) in lines.iter().enumerate() {
         if i > 0 {
@@ -165,6 +179,11 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
         }
         out.push_str("],\"pretty\":");
         match &l.pretty {
+            Some(p) => json_pretty(&mut out, p),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"working\":");
+        match &l.result.working {
             Some(p) => json_pretty(&mut out, p),
             None => out.push_str("null"),
         }

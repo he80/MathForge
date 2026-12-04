@@ -13,6 +13,7 @@ import {
   type Mode,
   type PlotResult,
   type PlotSpec,
+  type PrettyNode,
   type UnitSystem,
 } from "./engine";
 import { EXAMPLES, type BoxKind, type BoxSeed } from "./examples";
@@ -531,10 +532,11 @@ export function App() {
 
   // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
   const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
-  const resultsByBox = useMemo(() => {
+  // Results first, without substitution lines, so a change repaints fast (BLUEPRINT §2.3)…
+  const resultsFast = useMemo(() => {
     const out = new Map<string, LineResult[]>();
     if (!ready) return out;
-    const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, mode);
+    const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, mode, "off");
     let offset = 0;
     for (const b of order) {
       const n = b.text.split("\n").length;
@@ -543,6 +545,49 @@ export function App() {
     }
     return out;
   }, [ready, order, unitParam, mode]);
+  // …then, when changes pause, the substitution lines of Student mode (BLUEPRINT §2.4), so
+  // scrubbing a value or typing never waits for them. A line shows its working only while its
+  // text and its result are the ones it was worked out for (never stale numbers).
+  type Worked = { text: string; display: string | null; working: PrettyNode | null };
+  const [workingRun, setWorkingRun] = useState<Map<string, Worked[]> | null>(null);
+  useEffect(() => {
+    if (!ready || mode !== "student") {
+      setWorkingRun(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, mode, "on");
+      const out = new Map<string, Worked[]>();
+      let offset = 0;
+      for (const b of order) {
+        const lines = b.text.split("\n");
+        out.set(
+          b.id,
+          lines.map((text, i) => ({ text, display: all[offset + i]?.display ?? null, working: all[offset + i]?.working ?? null })),
+        );
+        offset += lines.length;
+      }
+      setWorkingRun(out);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [ready, order, unitParam, mode]);
+  const resultsByBox = useMemo(() => {
+    if (!workingRun) return resultsFast;
+    const out = new Map<string, LineResult[]>();
+    for (const b of order) {
+      const rs = resultsFast.get(b.id) ?? [];
+      const ws = workingRun.get(b.id);
+      const lines = b.text.split("\n");
+      out.set(
+        b.id,
+        rs.map((r, i) => {
+          const w = ws?.[i];
+          return w && w.text === lines[i] && w.display === r.display ? { ...r, working: w.working } : r;
+        }),
+      );
+    }
+    return out;
+  }, [resultsFast, workingRun, order]);
 
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));

@@ -45,7 +45,15 @@ function MathBox({ text, results }: { text: string; results: LineResult[] }) {
         const result = r ? resultText(r) : null;
         return (
           <div className="p-line" key={i}>
-            <span className="p-math">{r?.pretty ? <MathView tree={r.pretty} /> : <code>{line}</code>}</span>
+            <span className="p-math">
+              {r?.pretty ? <MathView tree={r.pretty} /> : <code>{line}</code>}
+              {r?.working && (
+                <>
+                  {" = "}
+                  <MathView tree={r.working} />
+                </>
+              )}
+            </span>
             {result && <span className="p-result">{result}</span>}
             {errors && <span className="p-error">{r!.messages.map(plain).join(" · ")}</span>}
           </div>

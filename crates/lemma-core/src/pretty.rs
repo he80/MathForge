@@ -139,7 +139,7 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
         Div(a, b) if depth == 0 => Pretty::Frac(Box::new(expr(a, 1)), Box::new(expr(b, 1))),
         Div(a, b) => row(vec![wrap(a, 2, depth), text("op", "/"), wrap(b, 3, depth)]),
         Pow(a, x) => {
-            let base = if matches!(**a, Div(..)) {
+            let base = if matches!(**a, Div(..) | WithUnit(..) | Neg(..) | Degree(..)) {
                 Pretty::Paren(Box::new(expr(a, depth)))
             } else {
                 wrap(a, 5, depth)
@@ -147,7 +147,7 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
             Pretty::Sup(Box::new(base), Box::new(expr(x, depth.max(1))))
         }
         PowLit(a, n) => {
-            let base = if matches!(**a, Div(..)) {
+            let base = if matches!(**a, Div(..) | WithUnit(..) | Neg(..) | Degree(..)) {
                 Pretty::Paren(Box::new(expr(a, depth)))
             } else {
                 wrap(a, 5, depth)

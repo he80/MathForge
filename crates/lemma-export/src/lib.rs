@@ -19,4 +19,6 @@ pub mod markdown;
 mod md_parse;
 mod plots;
 
-pub use ir::{Block, BoxResult, Document, Item, Line, Row, document, evaluate};
+pub use ir::{
+    Block, BoxResult, Document, Item, Line, Row, document, document_with, evaluate, evaluate_with,
+};

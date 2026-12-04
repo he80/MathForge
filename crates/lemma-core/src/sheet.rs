@@ -859,6 +859,71 @@ mod tests {
         assert_eq!(out[16].as_deref(), Some("385"));
     }
 
+    /// A display tree's text, for comparing.
+    fn flat(p: &crate::pretty::Pretty) -> String {
+        use crate::pretty::Pretty::*;
+        match p {
+            Text(_, s) => s.clone(),
+            Row(v) => v.iter().map(flat).collect::<Vec<_>>().join(" "),
+            Frac(a, b) => format!("({})/({})", flat(a), flat(b)),
+            Sup(a, b) => format!("{}^{}", flat(a), flat(b)),
+            Sub(a, b) => format!("{}_{}", flat(a), flat(b)),
+            Sqrt(a) => format!("√({})", flat(a)),
+            Paren(a) => format!("({})", flat(a)),
+            Abs(a) => format!("|{}|", flat(a)),
+        }
+    }
+
+    #[test]
+    fn substitution_lines_in_student_mode() {
+        let working = |text: &str| -> Vec<Option<String>> {
+            run(text)
+                .iter()
+                .map(|l| l.result.working.as_ref().map(flat))
+                .collect()
+        };
+        let w = working("F = 12.5 kN\nA = 250 mm²\nσ = F/A == MPa\nσ ==");
+        assert_eq!(w[0], None, "an input has nothing to substitute");
+        assert_eq!(w[2].as_deref(), Some("(12.5 kN)/(250 mm²)"));
+        assert_eq!(w[3], None, "a lone name is not a formula");
+        // Shown values are substituted as shown (the typed unit, powers of ten), and the
+        // working must give the shown result.
+        let w = working(&format!("{BEAM}\nδ = P·L³/(3·E·I) == mm"));
+        let line = w[5].as_deref().unwrap();
+        assert!(
+            line.contains("10 kN") && line.contains("2.5 m") && line.contains("8.33 × 10^6 mm⁴"),
+            "{line}"
+        );
+        // 1/3 shows as 0.3333, and 3 × 0.3333 is not the 1 shown: no working.
+        assert_eq!(working("a = 1/3\nb = 3·a ==")[1], None);
+        // Temperatures stay points: 80 °C − 20 °C is 60 K.
+        let w = working("T₁ = 20 °C\nT₂ = 80 °C\nΔT = T₂ − T₁ == K");
+        assert_eq!(w[2].as_deref(), Some("80 °C − 20 °C"));
+        // Functions keep their name, arguments are substituted; bound variables are not.
+        let w = working(&format!("{BEAM}\nw(L) == mm\nA = ∫_0^L w(x) dx"));
+        assert!(w[5].as_deref().unwrap().starts_with("w ("), "{:?}", w[5]);
+        assert_eq!(w[6], None);
+        // Engineer mode: off unless asked for.
+        let eng = Settings::from_pairs(&[("mode".into(), "engineer".into())]).unwrap();
+        assert!(
+            evaluate_sheet("F = 12.5 kN\nσ = F/(250 mm²) == MPa", &eng)[1]
+                .result
+                .working
+                .is_none()
+        );
+        let report = Settings::from_pairs(&[
+            ("mode".into(), "engineer".into()),
+            ("showWorking".into(), "true".into()),
+        ])
+        .unwrap();
+        assert!(
+            evaluate_sheet("F = 12.5 kN\nσ = F/(250 mm²) == MPa", &report)[1]
+                .result
+                .working
+                .is_some()
+        );
+    }
+
     #[test]
     fn dual_units_in_engineer_mode() {
         let with = |pairs: &[(&str, &str)], text: &str| {

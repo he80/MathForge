@@ -18,6 +18,11 @@ pub struct BoxResult {
 
 /// Settings from the notebook (unit system and mode), defaulting like the app.
 pub fn settings(nb: &Notebook) -> Settings {
+    settings_with(nb, &[])
+}
+
+/// [`settings`] with overrides (an export profile: `showWorking` …).
+pub fn settings_with(nb: &Notebook, extra: &[(String, String)]) -> Settings {
     // The app's defaults: a notebook without a mode is in Student mode.
     let mut pairs = vec![("mode".to_string(), "student".to_string())];
     for key in ["unitSystem", "mode", "secondaryUnitSystem"] {
@@ -25,6 +30,7 @@ pub fn settings(nb: &Notebook) -> Settings {
             pairs.push((key.to_string(), v.to_string()));
         }
     }
+    pairs.extend(extra.iter().cloned());
     Settings::from_pairs(&pairs).unwrap_or_default()
 }
 
@@ -32,7 +38,12 @@ pub fn settings(nb: &Notebook) -> Settings {
 /// read in order and share one scope (SPEC-001 §7.2, `scope: continue`); an `isolated` page
 /// starts a fresh scope.
 pub fn evaluate(nb: &Notebook) -> Vec<BoxResult> {
-    let settings = settings(nb);
+    evaluate_with(nb, &[])
+}
+
+/// [`evaluate`] with setting overrides (see [`settings_with`]).
+pub fn evaluate_with(nb: &Notebook, extra: &[(String, String)]) -> Vec<BoxResult> {
+    let settings = settings_with(nb, extra);
     let tolerance = nb.row_tolerance();
     let mut out = Vec::new();
     let mut chunk: Vec<(usize, usize, String, String)> = Vec::new();
@@ -263,9 +274,19 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                     .collect::<Vec<_>>()
                     .join(" · ")
             });
+            // The substitution line joins the formula: `σ = F/A = 12.5 kN / 250 mm²`.
+            // Extending the line's own row keeps its first `=` the one that lines up.
+            let pretty = r.pretty.clone().map(|p| match (&r.result.working, p) {
+                (Some(w), Pretty::Row(mut items)) => {
+                    items.extend([Pretty::Text("eq", "=".into()), w.clone()]);
+                    Pretty::Row(items)
+                }
+                (Some(w), p) => Pretty::Row(vec![p, Pretty::Text("eq", "=".into()), w.clone()]),
+                (None, p) => p,
+            });
             Line::Math {
                 source: source.clone(),
-                pretty: r.pretty.clone(),
+                pretty,
                 result,
                 error,
             }
@@ -379,7 +400,13 @@ fn width_lu(r: &Region) -> i64 {
 /// Builds the Export IR: every page in order, regions in reading order grouped into rows,
 /// calculations evaluated (SPEC-001 §3, §7). Region kinds without an export yet are skipped.
 pub fn document(nb: &Notebook) -> Document {
-    let results = evaluate(nb);
+    document_with(nb, &[])
+}
+
+/// [`document`] with setting overrides: an export profile (`calc-report` shows the
+/// substitution lines, `clean` hides them).
+pub fn document_with(nb: &Notebook, extra: &[(String, String)]) -> Document {
+    let results = evaluate_with(nb, extra);
     let lines_of = |id: &str| {
         results
             .iter()
@@ -388,7 +415,7 @@ pub fn document(nb: &Notebook) -> Document {
             .unwrap_or_default()
     };
     let tolerance = nb.row_tolerance();
-    let settings = settings(nb);
+    let settings = settings_with(nb, extra);
     let shown_kind = |r: &Region| matches!(r.kind.as_str(), "sheet" | "text" | "plot");
     // Plots see the calculation lines before them in reading order (SPEC-001 §3, §7.2).
     let mut sheet_so_far: Vec<String> = Vec::new();

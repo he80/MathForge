@@ -587,3 +587,45 @@ fn set_sweep_convert_and_diff() {
     let (code, out) = lemma(&["diff", &p(&base), &p(&md)]);
     assert_eq!(code, 0, "{out}");
 }
+
+#[test]
+fn export_profiles_show_or_hide_the_working() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("profiles");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = "F = 12.5 kN\nA = 250 mm²\nσ = F/A == MPa";
+    let tex = |mode: &str, profile: Option<&str>| {
+        let mut nb = notebook("Bar", vec![sheet("S", 1000, 0, source)]);
+        nb.manifest
+            .notebook
+            .settings
+            .insert("mode".into(), json!(mode));
+        let input = dir.join(format!("{mode}-{}.lemma", profile.unwrap_or("default")));
+        std::fs::write(&input, lemma_format::write(&nb).unwrap()).unwrap();
+        let path = input.to_string_lossy().into_owned();
+        let mut args = vec!["export", &path, "--to", "tex", "-o", "-"];
+        if let Some(p) = profile {
+            args.extend(["--profile", p]);
+        }
+        let (code, out) = lemma(&args);
+        assert_eq!(code, 0, "{out}");
+        out
+    };
+    let working = r"\frac{12.5 \,\mathrm{kN}}{250 \,\mathrm{mm^{2}}}";
+    // Student mode shows the substitution line; a clean export leaves it out.
+    assert!(tex("student", None).contains(working));
+    assert!(!tex("student", Some("clean")).contains(working));
+    // Engineer mode hides it on screen, and a calc report shows it.
+    assert!(!tex("engineer", None).contains(working));
+    assert!(tex("engineer", Some("calc-report")).contains(working));
+    let (code, _) = lemma(&[
+        "export",
+        &fixture(),
+        "--to",
+        "tex",
+        "--profile",
+        "nope",
+        "-o",
+        "-",
+    ]);
+    assert_eq!(code, 2);
+}

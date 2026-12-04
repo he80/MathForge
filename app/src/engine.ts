@@ -1,5 +1,5 @@
 // Loads the Rust engine (WebAssembly) and exposes typed calls.
-import init, { engine_version, evaluate_sheet, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
+import init, { engine_version, evaluate_sheet_with, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
 // In the single-file build this becomes a base64 data URL (vite.config.ts assetsInlineLimit).
 import wasmUrl from "./engine/pkg/lemma_wasm_bg.wasm?url";
 
@@ -18,6 +18,9 @@ export interface LineResult {
   units: string[];
   unitSpans: [number, number][];
   pretty: PrettyNode | null;
+  /** The substitution line (Student mode): the formula with each name's shown value, e.g.
+   *  `12.5 kN / 250 mm²`. Present only when it gives the shown result. */
+  working: PrettyNode | null;
   /** Names the line defines (a definition, or a solve block's unknowns). */
   defines: string[];
   /** Names the line uses. */
@@ -57,8 +60,8 @@ export function loadEngine(): Promise<void> {
 }
 
 /** `units` is `SI`, `SI-mm` or `US`, optionally with the dual-units system: `SI+US`, `SI+none`. */
-export function evaluateSheet(text: string, units: UnitSystem | string, mode: Mode): LineResult[] {
-  return JSON.parse(evaluate_sheet(text, units, mode)) as LineResult[];
+export function evaluateSheet(text: string, units: UnitSystem | string, mode: Mode, working: "auto" | "on" | "off" = "auto"): LineResult[] {
+  return JSON.parse(evaluate_sheet_with(text, units, mode, working)) as LineResult[];
 }
 
 export function engineVersion(): string {

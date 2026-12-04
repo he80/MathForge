@@ -36,6 +36,9 @@ pub struct RegionResult {
     /// The result in the secondary unit system (`7.252 ksi` beside `50 MPa`), when dual units
     /// are on (BLUEPRINT §2.4, Engineer mode) and it reads differently.
     pub secondary: Option<String>,
+    /// The substitution line (BLUEPRINT §2.4): the formula with each name replaced by its shown
+    /// value (`12.5 kN / 250 mm²`), present only when it gives the shown result.
+    pub working: Option<pretty::Pretty>,
 }
 
 /// Outcome of evaluating a conformance case.
@@ -68,6 +71,7 @@ pub fn evaluate_case(
                     messages: vec![format!("E-SETTINGS: {message}")],
                     dim: None,
                     secondary: None,
+                    working: None,
                 })
                 .collect(),
         ),

@@ -902,6 +902,40 @@ try {
   check(dual.off.length === 0 && dual.reopened.choice === "none" && dual.reopened.second.length === 0, "dual units can be turned off, and that is saved");
   check(dual.back.length === 0, "Student mode shows one unit system");
 
+  // 21. Student mode shows the substitution line under a formula; Engineer mode does not.
+  const workingLines = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Cantilever deflection'));
+    select.value = 'Cantilever deflection';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(400);
+    document.activeElement?.blur();
+    await wait(100);
+    const lines = () => [...document.querySelectorAll('.working')].map(e => e.textContent);
+    const student = lines();
+    document.querySelectorAll('.frame.math')[1].scrollIntoView({ block: 'center' });
+    await wait(100);
+    return { student };
+  }`);
+  if (process.env.SCREENSHOT) {
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/[.]png$/, "-working.png"), Buffer.from(shot.data, "base64"));
+  }
+  workingLines.engineer = await run(`async () => {
+    [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === 'Engineer').click();
+    await new Promise(r => setTimeout(r, 300));
+    const n = document.querySelectorAll('.working').length;
+    [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === 'Student').click();
+    await new Promise(r => setTimeout(r, 200));
+    return n;
+  }`);
+  console.log("working:", JSON.stringify(workingLines));
+  check(
+    workingLines.student.some((t) => t.includes("10kN") && t.includes("(2.5m)3") && t.includes("200GPa")),
+    "Student mode shows δ's formula with its values: P·L³/(3·E·I) = 10 kN·(2.5 m)³/(3·200 GPa·…)",
+  );
+  check(workingLines.engineer === 0, "Engineer mode leaves the substitution lines out");
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {

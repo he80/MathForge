@@ -64,9 +64,23 @@ function severity(r: LineResult): "error" | "warning" | "info" | null {
   return null;
 }
 
+/** Approximate width of a display tree in characters (a fraction is as wide as its wider part). */
+function treeWidth(p: PrettyNode): number {
+  if ("k" in p) return p.s.length;
+  if ("row" in p) return p.row.reduce((n, x) => n + treeWidth(x) + 1, 0);
+  if ("frac" in p) return Math.max(treeWidth(p.frac[0]), treeWidth(p.frac[1])) + 1;
+  if ("sup" in p) return treeWidth(p.sup[0]) + treeWidth(p.sup[1]);
+  if ("sub" in p) return treeWidth(p.sub[0]) + treeWidth(p.sub[1]);
+  if ("sqrt" in p) return treeWidth(p.sqrt) + 2;
+  if ("paren" in p) return treeWidth(p.paren) + 2;
+  return treeWidth(p.abs) + 2;
+}
+
 /** Approximate width of a line plus its result, in characters (for sizing the box). */
 export function lineWidth(line: string, r: LineResult | undefined): number {
-  const result = r?.display ? r.display.length + 6 + (r.secondary ? r.secondary.length + 3 : 0) : 0;
+  const result =
+    (r?.display ? r.display.length + 6 + (r.secondary ? r.secondary.length + 3 : 0) : 0) +
+    (r?.working ? treeWidth(r.working) + 3 : 0);
   const note = r && severity(r) ? Math.min(60, r.messages.join(" ").length) + 4 : 0;
   return Array.from(line).length + result + note;
 }
@@ -214,6 +228,39 @@ export function MathEditor(props: {
     return () => document.removeEventListener("selectionchange", onSelectionChange);
   }, []);
   const lines = text.split("\n");
+  // Long boxes draw typeset math only near the visible part of the page (results are always
+  // drawn): a change at the top of a 500-line sheet then repaints quickly (BLUEPRINT §2.3).
+  const root = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState<[number, number] | null>(null);
+  const windowed = lines.length > 60;
+  useEffect(() => {
+    const el = root.current;
+    if (!el || !windowed) {
+      setVisible(null);
+      return;
+    }
+    const scroller = el.closest(".scroller");
+    let frame = 0;
+    const measure = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const row = parseFloat(getComputedStyle(el).getPropertyValue("--row")) || 34;
+        const box = el.getBoundingClientRect();
+        const view = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+        const first = Math.max(0, Math.floor((view.top - box.top) / row) - 20);
+        const last = Math.ceil((view.bottom - box.top) / row) + 20;
+        setVisible((v) => (v && v[0] === first && v[1] === last ? v : [first, last]));
+      });
+    };
+    measure();
+    scroller?.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      scroller?.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [windowed]);
   const reportLine = useRef(onActiveLine);
   reportLine.current = onActiveLine;
   useEffect(() => reportLine.current?.(activeLine), [activeLine]);
@@ -342,7 +389,7 @@ export function MathEditor(props: {
   };
 
   return (
-    <div className={`editor${view === "math" ? " math-view" : ""}${scrubbing ? " scrubbing" : ""}`}>
+    <div ref={root} className={`editor${view === "math" ? " math-view" : ""}${scrubbing ? " scrubbing" : ""}`}>
       <textarea
         ref={(el) => {
           textarea.current = el;
@@ -373,7 +420,8 @@ export function MathEditor(props: {
           const r = results[i];
           const trimmed = line.trim();
           const comment = trimmed.startsWith("#") || trimmed.startsWith("//");
-          const asMath = view === "math" && i !== activeLine;
+          const near = !visible || (i >= visible[0] && i <= visible[1]);
+          const asMath = view === "math" && i !== activeLine && near;
           // The line being typed: a live textbook preview underneath (only when it shows more
           // than the plain text does).
           let preview: PrettyNode | null = null;
@@ -393,6 +441,12 @@ export function MathEditor(props: {
               {asMath && r?.pretty ? (
                 <span className="src pretty">
                   <MathView tree={r.pretty} />
+                  {r.working && (
+                    <span className="working" title="The formula with the values it uses">
+                      <span className="m-eq">=</span>
+                      <MathView tree={r.working} />
+                    </span>
+                  )}
                 </span>
               ) : asMath && comment ? (
                 <span className="src note-text">{trimmed.replace(/^(#+|\/\/)\s?/, "")}</span>

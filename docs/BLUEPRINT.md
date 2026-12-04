@@ -737,6 +737,13 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Defaults:** a notebook without a `mode` setting is in Student mode in the exports too, as in the app.
 - **Not yet:** the I → W severity changes of Engineer mode, terse coded messages, and "Show steps".
 
+**Status (2026-12-04): the substitution line.**
+- **What it is:** for a formula, the engine replaces each name by its shown result (as shown: `8.33×10⁶ mm⁴`, `20 °C`; powers of a quantity in parentheses, `(2.5 m)³`) and evaluates that expression again. The line is kept only when it gives the shown result: to the digits shown when rounded, exactly otherwise. So the step is one a student can check by hand, and unverified working is never displayed. When `1/3` shows as 0.3333, `3·a` gets no working line.
+- **Left out:** inputs, lone names, function definitions, solve blocks, and formulas with integrals, sums, derivatives or `root`.
+- **When it shows:** setting `showWorking` (by default on in Student mode). Exports have `--profile calc-report` (on) and `clean` (off). The playground shows `σ = F/A = 12.5 kN / 250 mm²  ≈ 50 MPa`, and the print view too.
+- **Speed:** to stay in the speed budget, the page is evaluated first without working lines and again with them when changes pause (150 ms). A working line shows only while its line and result are the ones it was worked out for. Boxes over 60 lines also typeset only the lines near the visible part of the page.
+- **Not yet:** the rule-based derivations of `lemma-steps`, factor-label unit chains, and "check my work".
+
 #### Steps engine (`lemma-steps`, Rust)
 
 - **Input:** semantic AST + operation (solve for x, simplify, differentiate, evaluate-with-substitution, convert units).
