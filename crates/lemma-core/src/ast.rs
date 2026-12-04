@@ -229,12 +229,23 @@ pub enum Region {
     Evaluate(Expr),
     /// Math shown without evaluation.
     Display(Expr),
-    /// A step of the student's own working, `= expr` or `≈ expr` (BLUEPRINT §2.4 "check my
-    /// work"): it continues the line above and is checked against it.
+    /// A step of the student's own working, `= expr`, `≈ expr` or `⇔ a = b` (BLUEPRINT §2.4
+    /// "check my work"): it continues the line above and is checked against it.
     Step {
-        /// The step's expression.
+        /// The step's expression; for `⇔`, the equation (`Compare` with one `Eq`).
         expr: Expr,
-        /// Written with `≈` (rounded) rather than `=`.
-        approx: bool,
+        /// How the step relates to the line above.
+        mark: StepMark,
     },
+}
+
+/// How a step of working relates to the line above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepMark {
+    /// `= expr`: the same value.
+    Equal,
+    /// `≈ expr`: the same value, rounded.
+    Approx,
+    /// `⇔ a = b`: an equation with the same solutions.
+    Equivalent,
 }

@@ -5,7 +5,7 @@
 //! It follows the SPEC-001 §5.3 precedence table: postfix > power > unary minus > implicit
 //! product > explicit `·` `/` > `+ −` > relations.
 
-use crate::ast::{Expr, Region, RelOp};
+use crate::ast::{Expr, Region, RelOp, StepMark};
 
 /// A parse diagnostic.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -635,18 +635,34 @@ fn parse_lhs(toks: &[Tok]) -> Result<(String, Option<Vec<String>>), ParseError> 
 
 /// Parses one region in linear test notation.
 pub fn parse_region(s: &str) -> Result<Region, ParseError> {
-    // `= expr` / `≈ expr`: a step of working that continues the line above.
+    // `= expr` / `≈ expr` / `⇔ a = b`: a step of working that continues the line above.
     let t = s.trim_start();
+    if let Some(rest) = t.strip_prefix('⇔') {
+        // `=` inside parentheses is an equation.
+        let expr = parse_expr_tokens(lex(&format!("({rest})"))?)?;
+        return match expr {
+            Expr::Compare(_, ref chain) if chain.len() == 1 && chain[0].0 == RelOp::Eq => {
+                Ok(Region::Step {
+                    expr,
+                    mark: StepMark::Equivalent,
+                })
+            }
+            _ => Err(perr(
+                "E-PARSE-EQUATION",
+                "a step starting with ⇔ is an equation with one `=`, such as `⇔ 2x = 4`",
+            )),
+        };
+    }
     let step = match t.strip_prefix('≈') {
-        Some(rest) => Some((rest, true)),
+        Some(rest) => Some((rest, StepMark::Approx)),
         None => t
             .strip_prefix('=')
             .filter(|r| !r.starts_with('='))
-            .map(|r| (r, false)),
+            .map(|r| (r, StepMark::Equal)),
     };
-    if let Some((rest, approx)) = step {
+    if let Some((rest, mark)) = step {
         let expr = parse_expr_tokens(lex(rest)?)?;
-        return Ok(Region::Step { expr, approx });
+        return Ok(Region::Step { expr, mark });
     }
     let toks = lex(s)?;
     if toks.first() == Some(&Tok::LSolve) {
@@ -772,12 +788,26 @@ mod tests {
         assert!(parse_region("⟦x⟧").is_err(), "a block needs equations");
         assert!(matches!(
             parse_region("= 12.5[kN]/250[mm²]"),
-            Ok(Region::Step { approx: false, .. })
+            Ok(Region::Step {
+                mark: StepMark::Equal,
+                ..
+            })
         ));
         assert!(matches!(
             parse_region("≈ 33.3[MPa]"),
-            Ok(Region::Step { approx: true, .. })
+            Ok(Region::Step {
+                mark: StepMark::Approx,
+                ..
+            })
         ));
+        assert!(matches!(
+            parse_region("⇔ 2·x = 4"),
+            Ok(Region::Step {
+                mark: StepMark::Equivalent,
+                ..
+            })
+        ));
+        assert_eq!(parse_region("⇔ 2·x").unwrap_err().code, "E-PARSE-EQUATION");
         // `=` inside parentheses is an equation, at the top level it shows the value.
         assert!(matches!(e("root(x = 2, x)"), Root { range: None, .. }));
         assert!(matches!(

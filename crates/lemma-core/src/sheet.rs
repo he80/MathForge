@@ -557,13 +557,18 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             }
             continue;
         }
-        // A step of working: `= 12.5 kN / 250 mm²`, `≈ 33.3 MPa`.
-        let step = match line.strip_prefix('≈') {
-            Some(rest) => Some(("≈", rest)),
-            None => line
-                .strip_prefix('=')
-                .filter(|r| !r.starts_with('='))
-                .map(|r| ("=", r)),
+        // A step of working: `= 12.5 kN / 250 mm²`, `≈ 33.3 MPa`, `⇔ 2x = 4` (or `<=>`).
+        let step = if let Some(rest) = line.strip_prefix('⇔').or_else(|| line.strip_prefix("<=>"))
+        {
+            Some(("⇔", rest))
+        } else {
+            match line.strip_prefix('≈') {
+                Some(rest) => Some(("≈", rest)),
+                None => line
+                    .strip_prefix('=')
+                    .filter(|r| !r.starts_with('='))
+                    .map(|r| ("=", r)),
+            }
         };
         if let Some((mark, rest)) = step {
             let body = format!(
@@ -589,8 +594,21 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
         }
         let (body, mut unit) = split_result_unit(line, settings);
         let body = bracket_quantities(&to_definition(&body), &defined, settings);
-        let parsed = parse_region(&body);
-        entry.pretty = parsed.as_ref().ok().map(crate::pretty::region);
+        // `2x + 3 = 7`: `=` after something that is not a name is an equation.
+        let (body, parsed, equation) = match parse_region(&body) {
+            Err(e) if e.code == "E-PARSE-NESTED-ASSIGN" => {
+                let eq = format!("({body})");
+                match parse_region(&eq) {
+                    Ok(r @ Region::Display(Expr::Compare(..))) => (eq, Ok(r), true),
+                    _ => (body, Err(e), false),
+                }
+            }
+            r => (body, r, false),
+        };
+        entry.pretty = parsed.as_ref().ok().map(|r| match r {
+            Region::Display(e) if equation => crate::pretty::equation(e),
+            r => crate::pretty::region(r),
+        });
         if let Ok(r) = &parsed {
             (entry.defines, entry.uses, entry.input) = dependencies(r);
         }
@@ -1167,5 +1185,112 @@ A = 250 mm²
         assert_eq!(lines[0].result.display.as_deref(), Some("50 MPa"));
         assert_eq!(lines[1].result.display.as_deref(), Some("50 MPa"));
         assert_eq!(lines[1].result.check, None);
+    }
+
+    #[test]
+    fn equation_steps() {
+        // Adding to and dividing both sides: the same solutions.
+        let v = verdicts(
+            "2x + 3 = 7
+⇔ 2x = 4
+⇔ x = 2
+⇔ x = 3",
+        );
+        assert_eq!(v[0].0, Some(true));
+        assert_eq!(v[1].0, Some(true));
+        assert_eq!(v[2].0, Some(false));
+        // The equation line itself is not an error, and shows no result.
+        let lines = evaluate_sheet(
+            "2x + 3 = 7
+<=> 2x = 4",
+            &settings(),
+        );
+        assert!(
+            lines[0].result.diagnostics.is_empty(),
+            "{:?}",
+            lines[0].result
+        );
+        assert_eq!(lines[0].result.display, None);
+        assert_eq!(lines[1].kind, LineKind::Step);
+        // Rounded solutions, to the digits written.
+        assert_eq!(
+            verdicts(
+                "3x = 2
+⇔ x = 0.667"
+            )[0]
+            .0,
+            Some(true)
+        );
+        assert_eq!(
+            verdicts(
+                "3x = 2
+⇔ x = 0.6"
+            )[0]
+            .0,
+            Some(false)
+        );
+        // Dividing by x loses the solution x = 0; squaring adds one.
+        let v = verdicts(
+            "x² = 3x
+⇔ x = 3",
+        );
+        assert_eq!(v[0].0, Some(false));
+        assert!(
+            v[0].1.as_deref().unwrap().contains("loses a solution"),
+            "{v:?}"
+        );
+        let v = verdicts(
+            "√(x + 2) = x
+⇔ x + 2 = x²",
+        );
+        assert_eq!(v[0].0, Some(false));
+        assert!(
+            v[0].1.as_deref().unwrap().contains("adds a solution"),
+            "{v:?}"
+        );
+        // Quadratics: factored and solved forms.
+        let v = verdicts(
+            "x² − 5x + 6 = 0
+⇔ (x − 2)·(x − 3) = 0
+⇔ x = 2",
+        );
+        assert_eq!(v[0].0, Some(true));
+        assert_eq!(v[1].0, Some(false), "x = 2 loses x = 3");
+        // A formula rearranged: `y = …` above is an equation too.
+        assert_eq!(
+            verdicts(
+                "y = 2x + 3
+⇔ y − 3 = 2x"
+            )[0]
+            .0,
+            Some(true)
+        );
+        // Two unknowns and not just a multiple: not checked rather than guessed.
+        assert_eq!(
+            verdicts(
+                "x·y = 6
+⇔ x = 6/y"
+            )[0]
+            .0,
+            None
+        );
+        // An equation step needs an equation above it.
+        let alone = evaluate_sheet(
+            "a = 3
+= 3
+⇔ a = 3",
+            &settings(),
+        );
+        assert_eq!(
+            alone[2].result.diagnostics,
+            ["E-STEP-ALONE"],
+            "a value is not an equation"
+        );
+        let none = evaluate_sheet(
+            "# start
+⇔ x = 2",
+            &settings(),
+        );
+        assert_eq!(none[1].result.diagnostics, ["E-STEP-ALONE"]);
     }
 }

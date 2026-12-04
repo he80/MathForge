@@ -4,26 +4,23 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 12 — equation steps (next, not started)
+## Now: stage 13 — factor-label unit chains (next, not started)
 
-"Check my work" for solving an equation: each line must have the same solutions as the line
-above, not the same value.
+In Student mode, a unit conversion is written out as a chain of factors equal to 1:
 
 ```
-2x + 3 = 7
-  ⇔ 2x = 4        ✓
-  ⇔ x = 3         ✗
+L = 12 in
+L == mm      = 12 in × 25.4 mm/in = 304.8 mm
 ```
 
-- [ ] 1. Syntax for an equation step (`⇔ …`, or an equation under an equation)
-- [ ] 2. Check: both equations hold at the same points (solve each one numerically, compare roots)
-- [ ] 3. Hints: "this step loses a solution" / "this step adds a solution" (dividing by x, squaring)
-- [ ] 4. Playground, exports, CLI and MCP show the marks (as in stage 11)
+- [ ] 1. Find the conversion factors between the unit typed and the unit shown (from the unit database)
+- [ ] 2. Show the chain as working on result lines whose unit was converted
+- [ ] 3. Compound units (`km/h → m/s`: two factors) and prefixes (`kN → N`)
+- [ ] 4. Playground, print view and exports (as the substitution line)
 - [ ] 5. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 13. Factor-label unit chains in Student mode: `12 in × 25.4 mm/in = 304.8 mm`
 - [ ] 14. Exam mode: working, steps and "check my work" turned off by the teacher
 - [ ] 15. Engineer mode: stricter severities (info → warning) and short coded messages
 - [ ] 16. PDF export from the CLI (`lemma export --to pdf`), not only through the browser
@@ -57,3 +54,9 @@ above, not the same value.
 - [x] 11. Student mode: "check my work". Lines starting with `=` under a formula get ✓ or ✗ with
       a hint (units, powers of ten, sign) and the answer stays hidden; algebra is checked at
       sample values. Also fixed: `lemma export --to md` on a `.lemma.md` file overwrote it
+- [x] Renamed the product to MathForge (engine, command and files keep the name `lemma`);
+      [docs/RESOURCES.md](docs/RESOURCES.md) on Mathcad, EngineeringPaper.xyz and Calcpad;
+      repository on GitHub: https://github.com/he80/MathForge
+- [x] 12. Equation steps: `2x + 3 = 7` then `⇔ 2x = 4` (or `<=>`). Each line must have the same
+      solutions as the line above; hints when a step loses a solution (dividing by x) or adds
+      one (squaring)

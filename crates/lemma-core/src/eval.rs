@@ -14,7 +14,7 @@ use num_bigint::BigInt;
 use num_traits::{One, ToPrimitive};
 
 use crate::RegionResult;
-use crate::ast::{Expr, Region, RelOp};
+use crate::ast::{Expr, Region, RelOp, StepMark};
 use crate::linear::parse_region;
 use crate::numeric;
 
@@ -1656,6 +1656,200 @@ fn compare_step(a: &Quantity, b: &Quantity, tol: f64) -> crate::StepCheck {
 /// `x² + 2x + 1`): odd values, so that different expressions rarely agree by chance.
 const SAMPLES: [f64; 7] = [0.7316, 1.3779, 2.2591, 0.4127, 1.8843, 2.9461, 0.5683];
 
+/// The variables of a chain of working: names neither defined above nor constants. A name whose
+/// definition failed (`y = 2x + 3` with `x` a variable) is a variable too.
+fn free_variables(exprs: &[&Expr], env: &Env) -> Vec<String> {
+    let mut free: Vec<String> = Vec::new();
+    for n in exprs.iter().flat_map(|e| e.free_names()) {
+        let unbound = matches!(env.vars.get(&n), None | Some(Binding::Errored));
+        if unbound && !matches!(n.as_str(), "π" | "pi" | "e") && !free.contains(&n) {
+            free.push(n);
+        }
+    }
+    free
+}
+
+/// `env` with the variables set to the `k`-th sample point.
+fn bind_sample(at: &mut Env, free: &[String], k: usize) {
+    for (j, n) in free.iter().enumerate() {
+        let v = SAMPLES[(k + 3 * j) % SAMPLES.len()];
+        let v = if (k + j) % 4 == 3 { -v } else { v };
+        at.vars.insert(
+            n.clone(),
+            Binding::Value(Value::Q(Quantity::number(Number::Float(v)))),
+        );
+    }
+}
+
+/// `lhs − rhs` of an equation in SI, and the size of its sides; `None` where it cannot be
+/// evaluated or the sides do not fit together.
+fn residual(settings: &Settings, eq: &(Expr, Expr), env: &Env) -> Option<(f64, f64)> {
+    let mut cx = Ctx {
+        settings,
+        diags: Vec::new(),
+    };
+    let l = cx.quantity(&eq.0, env).ok()?;
+    let r = cx.quantity(&eq.1, env).ok()?;
+    if !l.dim.compatible(&r.dim) {
+        return None;
+    }
+    let (l, r) = (l.value.to_f64(), r.value.to_f64());
+    let h = l - r;
+    h.is_finite().then_some((h, l.abs().max(r.abs())))
+}
+
+/// The real solutions of a one-variable equation between −1000 and 1000: sign changes on a grid
+/// that is fine near 0 (`x = 1000·t³`), refined by bisection; jumps (`1/x`) are not solutions.
+fn solutions(settings: &Settings, eq: &(Expr, Expr), var: &str, env: &Env) -> Vec<f64> {
+    let mut at = env.clone();
+    let mut h = |x: f64| {
+        at.vars.insert(
+            var.to_string(),
+            Binding::Value(Value::Q(Quantity::number(Number::Float(x)))),
+        );
+        residual(settings, eq, &at)
+    };
+    let mut out: Vec<f64> = Vec::new();
+    let push = |x: f64, out: &mut Vec<f64>| {
+        if !out.iter().any(|r| (r - x).abs() <= 1e-9 * x.abs().max(1.0)) {
+            out.push(x);
+        }
+    };
+    const N: i32 = 1000;
+    let mut last: Option<(f64, f64)> = None;
+    for k in -N..=N {
+        let t = f64::from(k) / f64::from(N);
+        let x = 1000.0 * t * t * t;
+        let Some((y, _)) = h(x) else {
+            last = None;
+            continue;
+        };
+        if y == 0.0 {
+            push(x, &mut out);
+        } else if let Some((x0, y0)) = last {
+            if y0 != 0.0 && y0.signum() != y.signum() {
+                let (mut a, mut b, mut ya) = (x0, x, y0);
+                let mut ok = true;
+                for _ in 0..60 {
+                    let m = 0.5 * (a + b);
+                    let Some((ym, _)) = h(m) else {
+                        ok = false;
+                        break;
+                    };
+                    if ym == 0.0 || ym.signum() == ya.signum() {
+                        if ym == 0.0 {
+                            a = m;
+                            b = m;
+                            break;
+                        }
+                        a = m;
+                        ya = ym;
+                    } else {
+                        b = m;
+                    }
+                }
+                let c = 0.5 * (a + b);
+                if ok {
+                    if let Some((yc, size)) = h(c) {
+                        if yc.abs() <= 1e-6 * size.max(1e-12) {
+                            push(c, &mut out);
+                        }
+                    }
+                }
+            }
+        }
+        last = Some((x, y));
+    }
+    out
+}
+
+/// Checks an equation step (`⇔ 2x = 4`) against the equation above: they must have the same
+/// solutions. First: is it the same equation multiplied by a number (what adding to or
+/// multiplying both sides does)? Otherwise, with one unknown, compare their solutions.
+fn check_equation(
+    prev: &(Expr, Expr),
+    step: &(Expr, Expr),
+    env: &Env,
+    settings: &Settings,
+    typed: &[&str],
+) -> crate::StepCheck {
+    let verdict = |follows: Option<bool>, hint: Option<&str>| crate::StepCheck {
+        follows,
+        hint: hint.map(str::to_string),
+    };
+    let free = free_variables(&[&prev.0, &prev.1, &step.0, &step.1], env);
+    let holds = |h: f64, size: f64| h.abs() <= 1e-12 * size.max(1e-300);
+    let mut at = env.clone();
+    let mut ratio: Option<f64> = None;
+    let mut proportional = true;
+    let mut usable = 0;
+    for k in 0..15 {
+        if usable == 8 || (free.is_empty() && usable == 1) {
+            break;
+        }
+        bind_sample(&mut at, &free, k);
+        let (Some((h1, s1)), Some((h2, s2))) =
+            (residual(settings, prev, &at), residual(settings, step, &at))
+        else {
+            continue;
+        };
+        usable += 1;
+        match (holds(h1, s1), holds(h2, s2)) {
+            (true, true) => {}
+            (false, false) => {
+                let r = h2 / h1;
+                match ratio {
+                    None => ratio = Some(r),
+                    Some(r0) if (r - r0).abs() <= 1e-9 * r0.abs() => {}
+                    Some(_) => proportional = false,
+                }
+            }
+            _ => proportional = false,
+        }
+    }
+    if usable == 0 {
+        return verdict(None, None);
+    }
+    if free.is_empty() {
+        // No unknowns: both statements must be true, or both false.
+        return verdict(Some(proportional), None);
+    }
+    if proportional && usable >= 3 {
+        return verdict(Some(true), None);
+    }
+    let [var] = free.as_slice() else {
+        return verdict(None, None);
+    };
+    // One unknown: compare the solutions, to the digits written in the step.
+    let tol = rounding(&step.0, typed) + rounding(&step.1, typed) + 1e-6;
+    let (a, b) = (
+        solutions(settings, prev, var, env),
+        solutions(settings, step, var, env),
+    );
+    let within = |x: &f64, ys: &[f64]| {
+        ys.iter()
+            .any(|y| (x - y).abs() <= tol * x.abs().max(y.abs()).max(1e-9))
+    };
+    let lost = a.iter().any(|x| !within(x, &b));
+    let added = b.iter().any(|x| !within(x, &a));
+    match (lost, added) {
+        (false, false) => verdict(Some(true), None),
+        (true, false) => verdict(
+            Some(false),
+            Some(
+                "This step loses a solution of the line above: did you divide by something that can be zero?",
+            ),
+        ),
+        (false, true) => verdict(
+            Some(false),
+            Some(
+                "This step adds a solution that the line above does not have: did you square both sides?",
+            ),
+        ),
+        (true, true) => verdict(Some(false), None),
+    }
+}
+
 /// Checks a step of working against the line above ("check my work"). Returns the verdict and
 /// the step's own diagnostics (an error in the step is the student's to see).
 fn check_step(
@@ -1677,15 +1871,7 @@ fn check_step(
         let r = cx.eval(e, env);
         (r, cx.diags)
     };
-    let mut free: Vec<String> = Vec::new();
-    for n in prev.free_names().into_iter().chain(step.free_names()) {
-        if !env.vars.contains_key(&n)
-            && !matches!(n.as_str(), "π" | "pi" | "e")
-            && !free.contains(&n)
-        {
-            free.push(n);
-        }
-    }
+    let free = free_variables(&[prev, step], env);
     if free.is_empty() {
         let (b, mut diags) = eval(step, env);
         let b = match b {
@@ -1711,14 +1897,7 @@ fn check_step(
             break;
         }
         let mut at = env.clone();
-        for (j, n) in free.iter().enumerate() {
-            let v = SAMPLES[(k + 3 * j) % SAMPLES.len()];
-            let v = if (k + j) % 4 == 3 { -v } else { v };
-            at.vars.insert(
-                n.clone(),
-                Binding::Value(Value::Q(Quantity::number(Number::Float(v)))),
-            );
-        }
+        bind_sample(&mut at, &free, k);
         let b = match eval(step, &at).0 {
             Ok(Value::Q(q)) if q.value.to_f64().is_finite() => q,
             Ok(_) => continue,
@@ -1913,19 +2092,29 @@ fn run(
 
     // What each name shows, for substitution lines.
     let mut shown: HashMap<String, String> = HashMap::new();
-    // The expression of the line above, which a step of working (`= …`) continues.
-    let mut chain: Option<Expr> = None;
+    // The line above, which a step of working continues: its expression, and its equation if
+    // it is one (`2x + 3 = 7`, or `y = 2x + 3` read as an equation) for `⇔` steps.
+    let mut chain: Option<(Expr, Option<(Expr, Expr)>)> = None;
+    let as_equation = |e: &Expr| match e {
+        Expr::Compare(a, rel) if rel.len() == 1 && rel[0].0 == RelOp::Eq => {
+            Some(((**a).clone(), rel[0].1.clone()))
+        }
+        _ => None,
+    };
     for (i, p) in parsed.iter().enumerate() {
         let prev = std::mem::replace(
             &mut chain,
             match p {
-                Ok(Region::Evaluate(e) | Region::Display(e) | Region::Step { expr: e, .. })
-                | Ok(Region::Global { expr: e, .. })
+                Ok(Region::Evaluate(e) | Region::Display(e) | Region::Step { expr: e, .. }) => {
+                    Some((e.clone(), as_equation(e)))
+                }
+                Ok(Region::Global { name, expr: e, .. })
                 | Ok(Region::Define {
+                    name,
                     params: None,
                     expr: e,
                     ..
-                }) => Some(e.clone()),
+                }) => Some((e.clone(), Some((Expr::Ident(name.clone()), e.clone())))),
                 _ => None,
             },
         );
@@ -1993,8 +2182,32 @@ fn run(
                 continue;
             }
             Ok(Region::Display(_)) => (None, false),
+            Ok(Region::Step {
+                expr,
+                mark: StepMark::Equivalent,
+            }) => {
+                let Some(prev) = prev.and_then(|p| p.1) else {
+                    record(
+                        &mut results[i],
+                        &d(
+                            "E-STEP-ALONE",
+                            "a line starting with ⇔ continues an equation above it, and there is none",
+                        ),
+                    );
+                    continue;
+                };
+                if settings.check_work {
+                    let mut typed = Vec::new();
+                    for r in parsed[..i].iter().flatten() {
+                        region_numbers(r, &mut typed);
+                    }
+                    let step = as_equation(expr).expect("an equation step is an equation");
+                    results[i].check = Some(check_equation(&prev, &step, &env, settings, &typed));
+                }
+                continue;
+            }
             Ok(Region::Step { expr, .. }) => {
-                let Some(prev) = prev else {
+                let Some((prev, _)) = prev else {
                     record(
                         &mut results[i],
                         &d(

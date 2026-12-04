@@ -159,6 +159,13 @@ export const SHELVES: Shelf[] = [
           },
           { label: "Compare", items: chars("<>≤≥≠") },
           {
+            label: "Your working (Student mode)",
+            items: [
+              { label: "= step", insert: "= ‸", line: true, title: "A step of your working under a formula: checked ✓ / ✗ against the line above" },
+              { label: "⇔ step", insert: "⇔ ‸", line: true, title: "A step of solving an equation (or type <=>): checked for the same solutions as the line above" },
+            ],
+          },
+          {
             label: "Constants",
             items: [
               { label: "π", insert: "π", title: "pi" },

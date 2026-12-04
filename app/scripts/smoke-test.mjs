@@ -1000,6 +1000,36 @@ try {
     "Engineer mode shows each step's value instead of marks",
   );
 
+  // 23. Equation steps: each ⇔ line must have the same solutions as the line above.
+  const equationSteps = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(original + '\\n2x + 3 = 7\\n<=> 2x = 4\\n⇔ x = 3\\nx² = 3x\\n⇔ x = 3');
+    document.activeElement?.blur();
+    await wait(400);
+    const at = (n) => box.querySelector('[data-line="' + n + '"]');
+    const out = {
+      headErrors: at(5)?.querySelectorAll('.note').length ?? -1,
+      ok: !!at(6)?.querySelector('.check.ok'),
+      wrong: at(7)?.querySelector('.check.no')?.textContent ?? null,
+      lost: at(9)?.querySelector('.check.no')?.textContent ?? null,
+    };
+    set(original);
+    await wait(300);
+    return out;
+  }`);
+  console.log("equation steps:", JSON.stringify(equationSteps));
+  check(
+    equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),
+    "equation steps: 2x + 3 = 7 ⇔ 2x = 4 ✓, ⇔ x = 3 ✗, and dividing by x loses a solution",
+  );
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {

@@ -753,7 +753,14 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **The answer stays hidden:** the line a chain of steps starts from shows no result, no substitution line and no second units.
 - **Setting `checkWork`:** on by default in Student mode. Off (Engineer mode), steps show their values instead, a plain derivation (`= 0.05 kN/mm²  = 50 MPa`).
 - **Where it shows:** ✓ / ✗ beside each step in the playground (steps indented in the Math view) and in the print view, `lemma eval` (and `check` in `--json`), MCP results (`check`, `hint`), and the LaTeX, Markdown, HTML and Word exports.
-- **Not yet:** equations (`2x + 3 = 7` → `2x = 4` needs the same solutions on each line, not the same value), the hint ladder, and exam mode.
+- **Not yet:** the hint ladder and exam mode. Equation steps follow below.
+
+**Status (2026-12-04): equation steps.**
+- **How it is written:** a line `2x + 3 = 7` (an `=` after something that is not a name) is an equation; it no longer gives `E-PARSE-NESTED-ASSIGN`. Steps of solving it start with `⇔` (typed `<=>`, or from *Operators ▾ Your working*): `⇔ 2x = 4`, `⇔ x = 2`. A definition above (`y = 2x + 3`) counts as an equation too, and a name whose definition failed because it uses a variable is a variable.
+- **What is checked:** each `⇔` line must have the same solutions as the equation above. First test: is `lhs − rhs` of the step a constant multiple of the line above, at 8 sample points? That covers adding to, subtracting from, multiplying and dividing both sides by a number, and rearranging. Otherwise, with one unknown, the real solutions of both equations between −1000 and 1000 are found (sign changes on a grid that is fine near 0, refined by bisection; jumps such as `1/x` are not solutions) and compared, to the digits written in the step (`⇔ x = 0.667` for `3x = 2` is ✓).
+- **Hints:** a step that loses a solution ("did you divide by something that can be zero?", `x² = 3x ⇔ x = 3`) or adds one ("did you square both sides?", `√(x + 2) = x ⇔ x + 2 = x²`). Neither hint names a solution.
+- **Not checked rather than guessed:** two or more unknowns when the step is not a constant multiple (`x·y = 6 ⇔ x = 6/y`), and unknowns with units (variables are plain numbers).
+- **Everywhere steps show:** the same ✓ / ✗ marks in the playground, print view, CLI, MCP and exports; LaTeX writes `\Leftrightarrow`. In Engineer mode `⇔` lines are shown without a check.
 
 #### Steps engine (`lemma-steps`, Rust)
 

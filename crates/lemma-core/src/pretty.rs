@@ -2,7 +2,7 @@
 //! subscripts, units upright, variables italic (ISO 80000-2). Parentheses are inserted from
 //! operator precedence, so the display matches what the engine actually computes.
 
-use crate::ast::{Expr, Region, RelOp};
+use crate::ast::{Expr, Region, RelOp, StepMark};
 
 /// A display node.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -286,10 +286,11 @@ pub fn region(r: &Region) -> Pretty {
             row(items)
         }
         Region::Evaluate(e) | Region::Display(e) => expr(e, 0),
-        Region::Step { expr: e, approx } => row(vec![
-            text("eq", if *approx { "≈" } else { "=" }),
-            expr(e, 0),
-        ]),
+        Region::Step { expr: e, mark } => match mark {
+            StepMark::Equivalent => row(vec![text("eq", "⇔"), equation(e)]),
+            StepMark::Approx => row(vec![text("eq", "≈"), expr(e, 0)]),
+            StepMark::Equal => row(vec![text("eq", "="), expr(e, 0)]),
+        },
     }
 }
 
