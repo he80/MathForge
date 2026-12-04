@@ -42,3 +42,9 @@ The numeric solvers (BLUEPRINT §2.3, M3) took the engine from 322 KB to 384 KB 
 | Shared numerics, parser forms (`∫`, `Σ`, `d/dx`, `⟦…⟧`), display trees, sheet blocks | the rest (≈ 33 KB) |
 
 The unit tables are not the lever the 2026-12-02 amendment expected: the whole data section is 46 KB, and the other 327 KB is code. Fat LTO made no difference after `wasm-opt`, and keeping one copy of the evaluator (`#[inline(never)]`) neither. The budget is raised to **400 KB** and stays enforced in CI. The next growth (live dependencies, M3) should come with a split of rarely used code into a lazily loaded module, or a reduction elsewhere, before another revision.
+
+## Amendment (2026-12-04): no split; budget 450 KB
+
+Decided with the project owner: the engine stays **one module**. The 2026-12-03 amendment asked for rarely used code (the solver) to move into a lazily loaded module before the next revision. That would not help today. The playground ships as a single HTML file with the engine inside, so a second module would be embedded too, and the shared code (units, evaluator) would be in it twice: the file would grow, not shrink. A split pays off only when the engine is downloaded separately (a hosted web app); revisit it then.
+
+The engine is 388 KB (what-if editing added `defines`/`uses` per line). The budget is raised to **450 KB**, with room for the next M3 work (incremental evaluation, Student-mode steps). It stays enforced in CI by `app/scripts/build-engine.mjs`. Size work, when it is needed, starts from measurements of the code (327 KB of the 384 KB at the last count), not the unit tables.
