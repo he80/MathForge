@@ -1190,7 +1190,7 @@ export function App() {
                 <tr><td><code>F = 12.5[kN]</code></td><td>define; units go in <b>[ ]</b></td></tr>
                 <tr><td><code>σ = F / A</code></td><td>define with a formula</td></tr>
                 <tr><td><code>F / A ==</code></td><td>show a result</td></tr>
-                <tr><td><code>F / A == kPa</code></td><td>in a unit (or use ▾)</td></tr>
+                <tr><td><code>F / A == kPa</code></td><td>in a unit (or use ▾); in Student mode a typed value shown in another unit gets the conversion written out: <code>12 in · 25.4 mm / 1 in</code></td></tr>
                 <tr><td><code>F / A == 50 MPa</code></td><td>check an answer</td></tr>
                 <tr><td><code>= 12.5 kN / 250 mm²</code></td><td>a step of your own working under a formula: in Student mode it gets ✓ or ✗ (with a hint), and the formula's result stays hidden; names not defined above are variables, so <code>(x + 1)²</code> then <code>= x² + 2x + 1</code> works too</td></tr>
                 <tr><td><code>2x + 3 = 7</code><br /><code>⇔ 2x = 4</code></td><td>solving an equation step by step: each <code>⇔</code> line (or <code>&lt;=&gt;</code>) must have the same solutions as the line above; a step that loses or adds a solution is marked ✗ with a hint</td></tr>

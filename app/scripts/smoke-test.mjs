@@ -1024,6 +1024,27 @@ try {
     await wait(300);
     return out;
   }`);
+  // 24. Unit conversions are written out in Student mode: L == mm → 2.5 m · 1000 mm / 1 m.
+  const conversion = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    area.focus();
+    set(original + '\\nL == mm');
+    area.blur();
+    await wait(500);
+    const text = box.querySelector('[data-line="5"] .working')?.textContent ?? null;
+    set(original);
+    await wait(300);
+    return text;
+  }`);
+  console.log("conversion chain:", JSON.stringify(conversion));
+  check(/2\.5\s*m/.test(conversion ?? "") && /1000\s*mm/.test(conversion ?? ""), "Student mode writes out a unit conversion: L == mm shows 2.5 m · 1000 mm / 1 m");
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

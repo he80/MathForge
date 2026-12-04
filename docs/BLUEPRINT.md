@@ -742,7 +742,13 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Left out:** inputs, lone names, function definitions, solve blocks, and formulas with integrals, sums, derivatives or `root`.
 - **When it shows:** setting `showWorking` (by default on in Student mode). Exports have `--profile calc-report` (on) and `clean` (off). The playground shows `σ = F/A = 12.5 kN / 250 mm²  ≈ 50 MPa`, and the print view too.
 - **Speed:** to stay in the speed budget, the page is evaluated first without working lines and again with them when changes pause (150 ms). A working line shows only while its line and result are the ones it was worked out for. Boxes over 60 lines also typeset only the lines near the visible part of the page.
-- **Not yet:** the rule-based derivations of `lemma-steps` and factor-label unit chains. "Check my work" follows below.
+- **Not yet:** the rule-based derivations of `lemma-steps`. Unit chains and "check my work" follow below.
+
+**Status (2026-12-04): factor-label unit chains.**
+- **What it is:** when a typed value is shown in another unit (`L == mm` with `L = 12 in`, or `12 in == mm`), the working line is the conversion written out with factors equal to 1: `12 in · 25.4 mm / 1 in = 304.8 mm`; `90 km/h · 1000 m / 1 km · 1 h / 3600 s = 25 m/s`; `250 mm² · (1 cm / 10 mm)² = 2.5 cm²`.
+- **How:** both units are split into symbols with powers (`unit_factors`). Each symbol of the typed unit pairs with the shown unit's symbol of the same dimension and power, and each pair gives one factor. The larger side of a factor gets the number, so it reads `1 ft / 304.8 mm` rather than `0.00328 ft / 1 mm`. Factors are exact when they have few digits, otherwise 6 significant digits (`1 kN / 224.809 lbf`).
+- **Same rule as the substitution line:** the chain is evaluated and kept only when it gives the shown result. Conversions that do not split into pairs (`N·m` → `J`) and units with an offset (°C, °F) get no chain.
+- **Where it shows:** wherever the substitution line shows (Student mode, `--profile calc-report`).
 
 **Status (2026-12-04): "check my work" for expressions.**
 - **How it is written:** a line starting with `=` or `≈` under a calculation is a step of the student's own working (`Region::Step`). It continues the line above: a formula, an expression or the previous step.

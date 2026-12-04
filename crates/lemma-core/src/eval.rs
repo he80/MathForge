@@ -1426,6 +1426,149 @@ fn substitute(
     })
 }
 
+/// A unit as symbols with integer powers: `kN·m/s²` → `[(kN, 1), (m, 1), (s, −2)]`.
+fn unit_factors(text: &str) -> Option<Vec<(String, i32)>> {
+    fn walk(e: &lemma_units::UExpr, power: i32, out: &mut Vec<(String, i32)>) -> Option<()> {
+        use lemma_units::UExpr;
+        match e {
+            UExpr::Sym(s) => match out.iter_mut().find(|(x, _)| x == s) {
+                Some((_, p)) => *p += power,
+                None => out.push((s.clone(), power)),
+            },
+            UExpr::Num(_) => return None,
+            UExpr::Mul(a, b) => {
+                walk(a, power, out)?;
+                walk(b, power, out)?;
+            }
+            UExpr::Div(a, b) => {
+                walk(a, power, out)?;
+                walk(b, -power, out)?;
+            }
+            UExpr::Pow(a, x) => {
+                if x.den() != 1 {
+                    return None;
+                }
+                walk(a, power * i32::from(x.num()), out)?;
+            }
+        }
+        Some(())
+    }
+    let text = text.replace('\u{00B5}', "\u{03BC}");
+    let parsed = lemma_units::parse_unit_expr(&text).ok()?;
+    let mut out = Vec::new();
+    walk(&parsed.expr, 1, &mut out)?;
+    out.retain(|(_, p)| *p != 0);
+    Some(out)
+}
+
+/// A conversion factor as written in a chain: exact when it has few digits (`25.4`, `3600`,
+/// `0.3048`), otherwise to 6 significant digits; `None` if it would need an exponent.
+fn factor_text(n: &Number) -> Option<String> {
+    let d = lemma_units::to_decimal(n, 6, 9)?;
+    if d.negative || d.exp.abs() > 12 {
+        return None;
+    }
+    let digits = d.digits.to_string();
+    Some(if d.exp >= 0 {
+        format!("{digits}{}", "0".repeat(d.exp as usize))
+    } else {
+        let point = digits.len() as i64 + d.exp;
+        if point > 0 {
+            format!(
+                "{}.{}",
+                &digits[..point as usize],
+                &digits[point as usize..]
+            )
+        } else {
+            format!("0.{}{digits}", "0".repeat((-point) as usize))
+        }
+    })
+}
+
+/// Unit-conversion working (BLUEPRINT §2.4, factor-label method): a typed value times a factor
+/// equal to 1 for each unit that changes, `12 in · 25.4 mm / 1 in`, or for `90 km/h` in m/s,
+/// `· 1000 m / 1 km · 1 h / 3600 s`. Units pair up by dimension and power; a conversion that
+/// does not split that way (`N·m` → `J`), or one with an offset (°C), gets none. Kept only when
+/// it gives the shown result.
+fn conversion_chain(
+    lit: &Expr,
+    settings: &Settings,
+    value: &Quantity,
+    result: &str,
+) -> Option<crate::pretty::Pretty> {
+    let Expr::WithUnit(num, from) = lit else {
+        return None;
+    };
+    if !matches!(**num, Expr::Num(_)) {
+        return None;
+    }
+    let shown = result.trim_start_matches("≈ ");
+    let (_, to) = shown.split_once(' ')?;
+    if to.trim() == from.trim() {
+        return None;
+    }
+    let (a, b) = (unit_factors(from)?, unit_factors(to)?);
+    let resolve = |s: &str| {
+        db().parse(s, &settings.units, &mut Vec::new())
+            .ok()
+            .filter(|u| u.shift.is_none())
+    };
+    let one = Number::int(1);
+    let mut used = vec![false; b.len()];
+    let mut chain = lit.clone();
+    let mut changed = false;
+    for (sa, pa) in &a {
+        let ua = resolve(sa)?;
+        // Its partner: the unit of the same dimension and power on the other side.
+        let k = (0..b.len()).find(|&k| {
+            !used[k] && b[k].1 == *pa && resolve(&b[k].0).is_some_and(|ub| ub.dim == ua.dim)
+        })?;
+        used[k] = true;
+        let sb = &b[k].0;
+        if sb == sa {
+            continue;
+        }
+        let ub = resolve(sb)?;
+        // How many `sb` in one `sa`; the factor is `r sb / 1 sa` (or `1 sb / (1/r) sa` when r
+        // is below 1), turned over when `sa` is in the denominator.
+        let r = ua.scale.divide(&ub.scale)?;
+        let (num_b, num_a) = if r.compare(&one) == Some(std::cmp::Ordering::Less) {
+            ("1".to_string(), factor_text(&one.divide(&r)?)?)
+        } else {
+            (factor_text(&r)?, "1".to_string())
+        };
+        let q =
+            |n: String, u: &str| Box::new(Expr::WithUnit(Box::new(Expr::Num(n)), u.to_string()));
+        let mut factor = if *pa > 0 {
+            Expr::Div(q(num_b, sb), q(num_a, sa))
+        } else {
+            Expr::Div(q(num_a, sa), q(num_b, sb))
+        };
+        if pa.abs() > 1 {
+            factor = Expr::PowLit(Box::new(factor), i64::from(pa.abs()));
+        }
+        chain = Expr::Mul(Box::new(chain), Box::new(factor));
+        changed = true;
+    }
+    if !changed || used.iter().any(|u| !u) {
+        return None;
+    }
+    let mut cx = Ctx {
+        settings,
+        diags: Vec::new(),
+    };
+    let Value::Q(v) = cx.eval(&chain, &Env::default()).ok()? else {
+        return None;
+    };
+    let (x, y) = (v.value.to_f64(), value.value.to_f64());
+    let tol = if result.starts_with('≈') {
+        0.5 * 10f64.powi(y.abs().log10().floor() as i32 - 3)
+    } else {
+        1e-12 * y.abs()
+    };
+    (v.dim.compatible(&value.dim) && (x - y).abs() <= tol).then(|| crate::pretty::expr(&chain, 0))
+}
+
 /// The substitution line of a formula (BLUEPRINT §2.4): its names replaced by their shown values,
 /// kept only when it gives the shown result, so it is a step a student can check by hand.
 fn working(
@@ -1446,7 +1589,11 @@ fn working(
         }
         _ => false,
     };
-    if !any || bare(&sub) {
+    // A value shown in another unit (`L == mm` with `L = 12 in`): the factor-label chain.
+    if bare(&sub) || (!any && bare(e)) {
+        return conversion_chain(if any { &sub } else { e }, settings, value, result);
+    }
+    if !any {
         return None;
     }
     let mut cx = Ctx {

@@ -1293,4 +1293,80 @@ A = 250 mm²
         );
         assert_eq!(none[1].result.diagnostics, ["E-STEP-ALONE"]);
     }
+
+    #[test]
+    fn unit_conversion_chains() {
+        let working = |text: &str| -> Vec<Option<String>> {
+            run(text)
+                .iter()
+                .map(|l| l.result.working.as_ref().map(flat))
+                .collect()
+        };
+        // A typed value shown in another unit: one factor per unit that changes.
+        let w = working(
+            "L = 12 in
+L == mm
+12 in == mm",
+        );
+        assert_eq!(w[0], None, "shown as typed: nothing to convert");
+        let chain = w[1].as_deref().unwrap();
+        assert!(
+            chain.contains("12 in") && chain.contains("25.4 mm") && chain.contains("1 in"),
+            "{chain}"
+        );
+        assert_eq!(w[2], w[1]);
+        // Compound units, a factor below 1 turned over, prefixes, powers.
+        let chain = working(
+            "v = 90 km/h
+v == m/s",
+        )[1]
+        .clone()
+        .unwrap();
+        assert!(
+            chain.contains("1000 m") && chain.contains("1 h") && chain.contains("3600 s"),
+            "{chain}"
+        );
+        let chain = working(
+            "d = 300 mm
+d == ft",
+        )[1]
+        .clone()
+        .unwrap();
+        assert!(
+            chain.contains("1 ft") && chain.contains("304.8 mm"),
+            "{chain}"
+        );
+        let chain = working(
+            "F = 5 kN
+F == N",
+        )[1]
+        .clone()
+        .unwrap();
+        assert!(
+            chain.contains("1000 N") && chain.contains("1 kN"),
+            "{chain}"
+        );
+        let chain = working(
+            "A = 250 mm²
+A == cm²",
+        )[1]
+        .clone()
+        .unwrap();
+        assert!(chain.contains("cm") && chain.contains("10 mm"), "{chain}");
+        // No chain where the units do not pair up, or for temperatures with an offset.
+        assert_eq!(
+            working(
+                "E = 5 N·m
+E == J"
+            )[1],
+            None
+        );
+        assert_eq!(
+            working(
+                "T = 20 °C
+T == °F"
+            )[1],
+            None
+        );
+    }
 }

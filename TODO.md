@@ -4,24 +4,19 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 13 — factor-label unit chains (next, not started)
+## Now: stage 14 — exam mode (next, not started)
 
-In Student mode, a unit conversion is written out as a chain of factors equal to 1:
+A teacher turns the helps off for a test: no working lines, no "check my work" marks, and
+optionally no symbolic or step features, so a notebook can be handed in as the student's own work.
 
-```
-L = 12 in
-L == mm      = 12 in × 25.4 mm/in = 304.8 mm
-```
-
-- [ ] 1. Find the conversion factors between the unit typed and the unit shown (from the unit database)
-- [ ] 2. Show the chain as working on result lines whose unit was converted
-- [ ] 3. Compound units (`km/h → m/s`: two factors) and prefixes (`kN → N`)
-- [ ] 4. Playground, print view and exports (as the substitution line)
+- [ ] 1. Setting `examMode` in the notebook (and `lemma` / export honour it)
+- [ ] 2. With it on: no substitution lines, no unit chains, steps not checked (no ✓ / ✗)
+- [ ] 3. Playground: an "Exam" switch that shows clearly that the helps are off
+- [ ] 4. Saved in the `.lemma` file, so a student cannot miss it when opening the test
 - [ ] 5. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 14. Exam mode: working, steps and "check my work" turned off by the teacher
 - [ ] 15. Engineer mode: stricter severities (info → warning) and short coded messages
 - [ ] 16. PDF export from the CLI (`lemma export --to pdf`), not only through the browser
 - [ ] 17. Rule-based step-by-step derivations (`lemma-steps`): linear equations, derivatives
@@ -60,3 +55,5 @@ L == mm      = 12 in × 25.4 mm/in = 304.8 mm
 - [x] 12. Equation steps: `2x + 3 = 7` then `⇔ 2x = 4` (or `<=>`). Each line must have the same
       solutions as the line above; hints when a step loses a solution (dividing by x) or adds
       one (squaring)
+- [x] 13. Unit conversions written out in Student mode: `12 in · 25.4 mm / 1 in = 304.8 mm`,
+      compound units (`km/h` → `m/s`), powers (`(1 cm / 10 mm)²`)
