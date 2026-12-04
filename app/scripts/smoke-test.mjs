@@ -869,6 +869,39 @@ try {
   check(hist.deleted.boxes === hist.redo.boxes - 1 && hist.restored.boxes === hist.redo.boxes, "Ctrl+Z brings a deleted box back");
   check(!hist.otherPage.undo, "loading another page starts a fresh history");
 
+  // 20. Engineer mode shows each result in a second unit system too (dual units).
+  const dual = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const select = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.text === 'Cantilever deflection'));
+    select.value = 'Cantilever deflection';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(400);
+    const second = () => [...document.querySelectorAll('.chip .secondary')].map(e => e.textContent);
+    const student = second();
+    [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === 'Engineer').click();
+    await wait(300);
+    const engineer = second();
+    const picker = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'none'));
+    picker.value = 'none';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(300);
+    const off = second();
+    const b64 = await window.lemmaPlayground.exportFile();
+    picker.value = 'auto';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await wait(200);
+    await window.lemmaPlayground.importFile(b64, 'dual.lemma');
+    await wait(400);
+    const reopened = { second: second(), choice: [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'none'))?.value };
+    [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === 'Student').click();
+    await wait(300);
+    return { student, engineer, off, reopened, back: second() };
+  }`);
+  console.log("dual units:", JSON.stringify(dual));
+  check(dual.student.length === 0 && dual.engineer.includes("(1.231 in)") && dual.engineer.includes("(18.44 kip·ft)"), "Engineer mode adds the US reading: δ ≈ 31.26 mm (1.231 in)");
+  check(dual.off.length === 0 && dual.reopened.choice === "none" && dual.reopened.second.length === 0, "dual units can be turned off, and that is saved");
+  check(dual.back.length === 0, "Student mode shows one unit system");
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {

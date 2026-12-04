@@ -266,6 +266,9 @@ fn line_json(source: &str, r: Option<&SheetLine>) -> Value {
         if let Some(d) = &l.result.display {
             o.insert("result".into(), json!(d));
         }
+        if let Some(d) = &l.result.secondary {
+            o.insert("also".into(), json!(d));
+        }
         if let Some(dim) = &l.result.dim {
             o.insert("quantity".into(), json!(dim.describe()));
         }

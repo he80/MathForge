@@ -18,7 +18,8 @@ export interface PrintBox {
 
 function resultText(r: LineResult): string | null {
   if (r.display === null || redundant(r)) return null;
-  return r.display.startsWith("≈") ? r.display : `= ${r.display}`;
+  const value = r.display.startsWith("≈") ? r.display : `= ${r.display}`;
+  return r.secondary ? `${value} (${r.secondary})` : value;
 }
 
 function plain(message: string): string {

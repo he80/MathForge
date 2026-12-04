@@ -33,6 +33,9 @@ pub struct RegionResult {
     pub messages: Vec<String>,
     /// Dimension of the displayed quantity (used to offer compatible result units).
     pub dim: Option<units::Dim>,
+    /// The result in the secondary unit system (`7.252 ksi` beside `50 MPa`), when dual units
+    /// are on (BLUEPRINT §2.4, Engineer mode) and it reads differently.
+    pub secondary: Option<String>,
 }
 
 /// Outcome of evaluating a conformance case.
@@ -64,6 +67,7 @@ pub fn evaluate_case(
                     diagnostics: vec!["E-SETTINGS".to_string()],
                     messages: vec![format!("E-SETTINGS: {message}")],
                     dim: None,
+                    secondary: None,
                 })
                 .collect(),
         ),

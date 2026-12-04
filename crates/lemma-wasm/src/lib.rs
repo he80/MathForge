@@ -12,12 +12,18 @@ pub fn engine_version() -> String {
     lemma_core::ENGINE_VERSION.to_string()
 }
 
+/// `unit_system` is `SI`, `SI-mm` or `US`, optionally with the dual-units system after a `+`
+/// (`SI+US`, `US+none`); without one, Engineer mode shows the other system.
 fn settings(unit_system: &str, mode: &str) -> Settings {
-    Settings::from_pairs(&[
-        ("unitSystem".to_string(), unit_system.to_string()),
+    let (primary, secondary) = unit_system.split_once('+').unwrap_or((unit_system, ""));
+    let mut pairs = vec![
+        ("unitSystem".to_string(), primary.to_string()),
         ("mode".to_string(), mode.to_string()),
-    ])
-    .unwrap_or_default()
+    ];
+    if unit_system.contains('+') {
+        pairs.push(("secondaryUnitSystem".to_string(), secondary.to_string()));
+    }
+    Settings::from_pairs(&pairs).unwrap_or_default()
 }
 
 /// Evaluates one expression in linear notation (e.g. `12.5 kN / 250 mm² to MPa`).
@@ -130,6 +136,11 @@ pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
         out.push_str(kind);
         out.push_str("\",\"display\":");
         match &l.result.display {
+            Some(d) => json_str(&mut out, d),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"secondary\":");
+        match &l.result.secondary {
             Some(d) => json_str(&mut out, d),
             None => out.push_str("null"),
         }

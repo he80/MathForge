@@ -730,6 +730,13 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 | "Check my work" | On | Off (available) |
 | Exam mode (admin/teacher) | Steps, symbolic and "check my work" **disabled**; numeric evaluation and units configurable | n/a |
 
+**Status (2026-12-04): dual units and US display units.**
+- **Dual units:** setting `secondaryUnitSystem` (`SI`, `SI-mm`, `US`, `none`). By default Engineer mode shows the other system (SI ↔ US) and Student mode shows none. Each result carries a `secondary` reading, left out for plain numbers and when it would read the same. A value already shown in the secondary system (`2 ft` typed in an SI notebook) gets the notebook's own reading (`609.6 mm`).
+- **Where it shows:** the playground shows it as `≈ 31.26 mm (1.231 in)`, with a *2nd units* menu in Engineer mode; it is saved with the notebook. The exports, `lemma eval` (and `--json`), and MCP results (`also`) show it too.
+- **US display units** follow the size, as engineers write them: in → ft, lbf → kip, psi → ksi, in·lbf → ft·lbf → kip·ft, in²/in³/in⁴ for section properties, choosing the largest unit in which the value is at least 1.
+- **Defaults:** a notebook without a `mode` setting is in Student mode in the exports too, as in the app.
+- **Not yet:** the I → W severity changes of Engineer mode, terse coded messages, and "Show steps".
+
 #### Steps engine (`lemma-steps`, Rust)
 
 - **Input:** semantic AST + operation (solve for x, simplify, differentiate, evaluate-with-substitution, convert units).

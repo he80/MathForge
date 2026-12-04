@@ -200,6 +200,18 @@ static US: &[Pref] = &[
     p([-3, 1, 0, 0, 0, 0, 0, 0], "lb/ft³", false),
 ];
 
+/// US units by size, smallest first (lengths, areas, volumes, second moments of area, forces,
+/// stresses, moments).
+static US_LADDERS: &[([i8; 8], &[&str])] = &[
+    ([1, 0, 0, 0, 0, 0, 0, 0], &["in", "ft"]),
+    ([2, 0, 0, 0, 0, 0, 0, 0], &["in²", "ft²"]),
+    ([3, 0, 0, 0, 0, 0, 0, 0], &["in³", "ft³"]),
+    ([4, 0, 0, 0, 0, 0, 0, 0], &["in⁴", "ft⁴"]),
+    ([1, 1, -2, 0, 0, 0, 0, 0], &["lbf", "kip"]),
+    ([-1, 1, -2, 0, 0, 0, 0, 0], &["psi", "ksi"]),
+    (ENERGY, &["in·lbf", "ft·lbf", "kip·ft"]),
+];
+
 fn energy_pref(system: System) -> Pref {
     match system {
         System::Us => labelled(ENERGY, "BTU_IT", "BTU"),
@@ -375,6 +387,20 @@ pub fn format_quantity(
     };
     let energy = (q.dim == Dim::from_ints(ENERGY) && q.kind.as_deref() == Some("energy"))
         .then(|| energy_pref(system));
+    // US customary has no prefixes: the unit follows the size, as engineers write it (1.231 in,
+    // not 0.1026 ft; 7.252 ksi, not 7252 psi): the largest unit in which the value is at least 1.
+    if let (System::Us, None) = (system, &energy) {
+        if let Some((_, ladder)) = US_LADDERS.iter().find(|(d, _)| Dim::from_ints(*d) == q.dim) {
+            let mut pick = ladder[0];
+            for u in *ladder {
+                if to(&known_unit(u))?.0.to_f64().abs() >= 1.0 {
+                    pick = u;
+                }
+            }
+            let (x, _) = to(&known_unit(pick))?;
+            return render(&x, pick, false, opts);
+        }
+    }
     let pref = energy.as_ref().or_else(|| {
         table
             .iter()
@@ -408,6 +434,21 @@ mod tests {
             &mut Vec::new(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn us_units_follow_the_size() {
+        let us = |x: &str, unit: &str| show(&q(x, unit), None, System::Us);
+        assert_eq!(us("31.26", "mm"), "≈ 1.231 in");
+        assert_eq!(us("2.5", "m"), "≈ 8.202 ft");
+        assert_eq!(us("50", "MPa"), "≈ 7.252 ksi");
+        assert_eq!(us("100", "kPa"), "≈ 14.5 psi");
+        assert_eq!(us("25", "kN·m"), "≈ 18.44 kip·ft");
+        assert_eq!(us("0.5", "N·m"), "≈ 4.425 in·lbf");
+        assert_eq!(us("10", "kN"), "≈ 2.248 kip");
+        assert_eq!(us("100", "N"), "≈ 22.48 lbf");
+        assert_eq!(us("8.33e6", "mm^4"), "≈ 20.01 in⁴");
+        assert_eq!(us("0", "m"), "0 in");
     }
 
     #[test]

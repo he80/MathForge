@@ -1624,6 +1624,12 @@ kbd {
   border-color: var(--accent);
 }
 
+.chip .secondary {
+  margin-left: 6px;
+  color: var(--muted, #6b7280);
+  font-weight: 400;
+}
+
 .plot-tick-mark {
   stroke: var(--muted, #8a94a6);
   stroke-width: 1;

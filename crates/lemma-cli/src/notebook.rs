@@ -61,10 +61,14 @@ pub fn report(boxes: &[BoxResult], errors_only: bool) -> String {
                 Some(l) if l.kind == LineKind::Comment => String::new(),
                 Some(l) => {
                     let value = l.result.display.as_ref().map(|d| {
-                        if d.starts_with('≈') {
+                        let v = if d.starts_with('≈') {
                             d.clone()
                         } else {
                             format!("= {d}")
+                        };
+                        match &l.result.secondary {
+                            Some(s) => format!("{v} ({s})"),
+                            None => v,
                         }
                     });
                     let notes: Vec<String> = l.result.messages.clone();
@@ -94,6 +98,7 @@ pub fn report_json(boxes: &[BoxResult]) -> Value {
             "lines": b.lines.iter().map(|(src, r)| json!({
                 "source": src,
                 "display": r.as_ref().and_then(|l| l.result.display.clone()),
+                "secondary": r.as_ref().and_then(|l| l.result.secondary.clone()),
                 "diagnostics": r.as_ref().map(|l| l.result.diagnostics.clone()).unwrap_or_default(),
                 "messages": r.as_ref().map(|l| l.result.messages.clone()).unwrap_or_default(),
             })).collect::<Vec<_>>(),

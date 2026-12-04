@@ -18,8 +18,9 @@ pub struct BoxResult {
 
 /// Settings from the notebook (unit system and mode), defaulting like the app.
 pub fn settings(nb: &Notebook) -> Settings {
-    let mut pairs = Vec::new();
-    for key in ["unitSystem", "mode"] {
+    // The app's defaults: a notebook without a mode is in Student mode.
+    let mut pairs = vec![("mode".to_string(), "student".to_string())];
+    for key in ["unitSystem", "mode", "secondaryUnitSystem"] {
         if let Some(v) = nb.setting(key) {
             pairs.push((key.to_string(), v.to_string()));
         }
@@ -240,10 +241,17 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                 };
             };
             let result = match &r.result.display {
-                Some(d) if !redundant(r) => Some(match d.strip_prefix("≈ ") {
-                    Some(v) => ("≈", v.to_string()),
-                    None => ("=", d.clone()),
-                }),
+                Some(d) if !redundant(r) => {
+                    let (sign, value) = match d.strip_prefix("≈ ") {
+                        Some(v) => ("≈", v.to_string()),
+                        None => ("=", d.clone()),
+                    };
+                    // Dual units (Engineer mode): `50 MPa (7.252 ksi)`.
+                    Some(match &r.result.secondary {
+                        Some(s) => (sign, format!("{value} ({s})")),
+                        None => (sign, value),
+                    })
+                }
                 _ => None,
             };
             let has_error = r.result.diagnostics.iter().any(|c| c.starts_with("E-"));

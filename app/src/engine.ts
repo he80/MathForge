@@ -11,6 +11,8 @@ export type LineKind = "empty" | "comment" | "define" | "evaluate" | "error" | "
 export interface LineResult {
   kind: LineKind;
   display: string | null;
+  /** The result in the second unit system (Engineer mode's dual units), e.g. `7252 psi`. */
+  secondary: string | null;
   diagnostics: string[];
   messages: string[];
   units: string[];
@@ -54,7 +56,8 @@ export function loadEngine(): Promise<void> {
   return loading;
 }
 
-export function evaluateSheet(text: string, units: UnitSystem, mode: Mode): LineResult[] {
+/** `units` is `SI`, `SI-mm` or `US`, optionally with the dual-units system: `SI+US`, `SI+none`. */
+export function evaluateSheet(text: string, units: UnitSystem | string, mode: Mode): LineResult[] {
   return JSON.parse(evaluate_sheet(text, units, mode)) as LineResult[];
 }
 
@@ -121,7 +124,7 @@ export interface PlotData {
 export type PlotResult = PlotData | { error: { code: string; message: string } };
 
 /** Plots `spec` in the scope after `source` (the calculation lines above the plot). */
-export function computePlot(source: string, units: UnitSystem, mode: Mode, spec: PlotSpec): PlotResult {
+export function computePlot(source: string, units: UnitSystem | string, mode: Mode, spec: PlotSpec): PlotResult {
   const traces = spec.traces.map((t) => t.trim()).filter(Boolean).join("\n");
   const clean = (t: string) => t.replace(/[\t\n]/g, " ");
   const refs = spec.refLines.map((r) => `${r.axis}\t${clean(r.value)}\t${clean(r.label)}`).join("\n");
@@ -134,6 +137,6 @@ export function computePlot(source: string, units: UnitSystem, mode: Mode, spec:
 }
 
 /** Default range for plotting the one-parameter function `name`, or null. */
-export function plotRange(source: string, units: UnitSystem, mode: Mode, name: string): { var: string; from: string; to: string } | null {
+export function plotRange(source: string, units: UnitSystem | string, mode: Mode, name: string): { var: string; from: string; to: string } | null {
   return JSON.parse(plot_range(source, units, mode, name)) as { var: string; from: string; to: string } | null;
 }

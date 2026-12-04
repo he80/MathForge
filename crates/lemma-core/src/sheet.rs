@@ -834,6 +834,42 @@ mod tests {
     }
 
     #[test]
+    fn dual_units_in_engineer_mode() {
+        let with = |pairs: &[(&str, &str)], text: &str| {
+            let pairs: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            evaluate_sheet(text, &Settings::from_pairs(&pairs).unwrap())
+                .into_iter()
+                .map(|l| (l.result.display, l.result.secondary))
+                .collect::<Vec<_>>()
+        };
+        let lines = "σ = 12.5 kN / 250 mm² ==\nx = 2 ft ==\nn = 3 ==\nT = 20 °C ==";
+        let si = with(&[("mode", "engineer")], lines);
+        assert_eq!(si[0], (Some("50 MPa".into()), Some("7.252 ksi".into())));
+        assert_eq!(
+            si[1].1.as_deref(),
+            Some("609.6 mm"),
+            "typed in US units: the SI reading"
+        );
+        assert_eq!(si[2].1, None, "a plain number has no second reading");
+        assert_eq!(si[3].1.as_deref(), Some("68 °F"));
+        let us = with(&[("mode", "engineer"), ("unitSystem", "US")], lines);
+        assert_eq!(us[0].1.as_deref(), Some("50 MPa"));
+        // Student mode: off unless asked for; Engineer mode: can be turned off.
+        assert_eq!(with(&[("mode", "student")], lines)[0].1, None);
+        let asked = with(&[("mode", "student"), ("secondaryUnitSystem", "US")], lines);
+        assert_eq!(asked[0].1.as_deref(), Some("7.252 ksi"));
+        let off = with(
+            &[("mode", "engineer"), ("secondaryUnitSystem", "none")],
+            lines,
+        );
+        assert!(off.iter().all(|(_, s)| s.is_none()));
+        assert!(Settings::from_pairs(&[("secondaryUnitSystem".into(), "metric".into())]).is_err());
+    }
+
+    #[test]
     fn dependencies_and_inputs() {
         let out = run(&format!(
             "{BEAM}\nδ = w(L) == mm\nA = ∫_0^L w(x) dx\nsolve x ≈ 1 m:\n  w(x) = L/250"

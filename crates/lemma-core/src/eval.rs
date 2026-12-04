@@ -47,6 +47,8 @@ pub struct Settings {
     pub units: UnitContext,
     /// Display options.
     pub display: DisplayOptions,
+    /// Unit system of the second value shown beside each result (dual units, BLUEPRINT §2.4).
+    pub secondary: Option<System>,
 }
 
 impl Default for Settings {
@@ -56,19 +58,29 @@ impl Default for Settings {
             mode: Mode::Engineer,
             units: UnitContext::default(),
             display: DisplayOptions::default(),
+            secondary: None,
         }
     }
 }
 
 impl Settings {
     /// Builds settings from `key = value` pairs. Keys: `unitSystem`, `mode`,
-    /// `pressureReference` (Pa), `sigFigs`, `exactDigits`, `unitVariant.<name>`.
+    /// `secondaryUnitSystem` (`SI`, `SI-mm`, `US` or `none`; by default the other system in
+    /// Engineer mode and none in Student mode), `pressureReference` (Pa), `sigFigs`,
+    /// `exactDigits`, `unitVariant.<name>`.
     pub fn from_pairs(pairs: &[(String, String)]) -> Result<Settings, String> {
         let mut s = Settings::default();
+        let mut secondary: Option<Option<System>> = None;
         for (k, v) in pairs {
             let bad = || format!("invalid value `{v}` for setting `{k}`");
             match k.as_str() {
                 "unitSystem" => s.system = System::parse(v).ok_or_else(bad)?,
+                "secondaryUnitSystem" => {
+                    secondary = Some(match v.as_str() {
+                        "none" | "" => None,
+                        other => Some(System::parse(other).ok_or_else(bad)?),
+                    })
+                }
                 "mode" => {
                     s.mode = match v.as_str() {
                         "student" => Mode::Student,
@@ -90,6 +102,14 @@ impl Settings {
             }
         }
         s.units.us_system = s.system == System::Us;
+        s.secondary = match secondary {
+            Some(explicit) => explicit,
+            None if s.mode == Mode::Engineer => Some(match s.system {
+                System::Us => System::Si,
+                System::Si | System::SiMm => System::Us,
+            }),
+            None => None,
+        };
         Ok(s)
     }
 }
@@ -1260,6 +1280,24 @@ fn display(
     }
 }
 
+/// The result in the secondary unit system, when dual units are on, the value has a unit, and
+/// it reads differently from the main display.
+fn secondary_text(q: &Quantity, shown: Option<&str>, settings: &Settings) -> Option<String> {
+    let system = settings.secondary.filter(|s| *s != settings.system)?;
+    if q.dim.compatible(&Dim::DIMENSIONLESS) {
+        return None;
+    }
+    let plain = |t: &str| t.trim_start_matches("≈ ").to_string();
+    let shown = shown.map(plain);
+    // The secondary system's reading; if the value is already shown in it (`2 ft` typed in an SI
+    // notebook), the notebook's own system gives the other reading (`609.6 mm`).
+    [system, settings.system]
+        .into_iter()
+        .filter_map(|sys| format_quantity(q, None, sys, settings.display, &mut Vec::new()).ok())
+        .map(|t| plain(&t))
+        .find(|t| Some(t) != shown.as_ref())
+}
+
 /// Adds a diagnostic to a region result once per code.
 fn record(r: &mut RegionResult, x: &Diag) {
     if !r.diagnostics.iter().any(|c| c == x.code) {
@@ -1513,10 +1551,11 @@ fn run(
             match r {
                 Ok(v) if show => match display(&v, unit, settings, &mut cx.diags) {
                     Ok(text) => {
-                        results[i].display = text;
                         if let Value::Q(q) = &v {
                             results[i].dim = Some(q.dim);
+                            results[i].secondary = secondary_text(q, text.as_deref(), settings);
                         }
+                        results[i].display = text;
                     }
                     Err(e) => errors.push(e),
                 },

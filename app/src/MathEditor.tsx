@@ -66,7 +66,7 @@ function severity(r: LineResult): "error" | "warning" | "info" | null {
 
 /** Approximate width of a line plus its result, in characters (for sizing the box). */
 export function lineWidth(line: string, r: LineResult | undefined): number {
-  const result = r?.display ? r.display.length + 6 : 0;
+  const result = r?.display ? r.display.length + 6 + (r.secondary ? r.secondary.length + 3 : 0) : 0;
   const note = r && severity(r) ? Math.min(60, r.messages.join(" ").length) + 4 : 0;
   return Array.from(line).length + result + note;
 }
@@ -101,6 +101,7 @@ function Result(props: {
       {value !== null && (
         <span className="chip">
           <span className="value">{value}</span>
+          {r.secondary && r.kind !== "solve" && <span className="secondary">({r.secondary})</span>}
           {((r.units.length > 0 && r.kind !== "solve") || (why && r.uses.length > 0)) && (
             <button
               className="unit-menu"

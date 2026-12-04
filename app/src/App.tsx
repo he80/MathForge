@@ -55,6 +55,8 @@ interface Saved {
   autoPlot?: boolean;
   /** The Inputs panel is open. */
   inputs?: boolean;
+  /** Dual units: `auto` (on in Engineer mode), a unit system, or `none`. */
+  secondary?: string;
 }
 
 /** `x₁`, `x₂` …: subscript digits for new names. */
@@ -284,6 +286,9 @@ export function App() {
   const [boxes, setBoxes] = useState<Box[]>(saved.boxes ?? fromSeeds(EXAMPLES[0]!.boxes));
   const [units, setUnits] = useState<UnitSystem>(saved.units ?? "SI");
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
+  const [secondary, setSecondary] = useState(saved.secondary ?? "auto");
+  /** Units as the engine takes them: `SI`, or with the dual-units choice, `SI+US`. */
+  const unitParam = secondary === "auto" ? units : `${units}+${secondary}`;
   const [help, setHelp] = useState(saved.help ?? false);
   const [page, setPage] = useState<PageStyle>(saved.page ?? "grid");
   const [view, setView] = useState<"math" | "text">(saved.view ?? "math");
@@ -307,7 +312,7 @@ export function App() {
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Unsaved-changes tracking: compare with the state at the last save / open / new.
-  const snapshot = JSON.stringify({ title, boxes, units, mode, page });
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const dirty = savedSnapshot !== snapshot;
   // State when the page was last opened, created, loaded or saved: replacing the page asks for
@@ -322,8 +327,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs }));
-  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary]);
 
   useEffect(() => {
     if (!toast) return;
@@ -345,7 +350,7 @@ export function App() {
     boxes.length === 0 ||
     window.confirm("This page has changes that are not saved to a file. Continue anyway?");
 
-  const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
+  const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
     pageReplaced.current = true; // a new page starts a new history
     setBoxes(next.boxes);
@@ -359,7 +364,9 @@ export function App() {
     carry.current = c;
     setActiveId(null);
     setEditingText(null);
-    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p });
+    const sec = next.secondary ?? "auto";
+    setSecondary(sec);
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec });
     setBaseSnapshot(base);
     setSavedSnapshot(markSaved ? base : null);
   };
@@ -372,7 +379,7 @@ export function App() {
   const loadFile = async (file: File, handle: FileHandle | null) => {
     try {
       const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
-      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle }, handle, c, true);
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string }, handle, c, true);
       setToast({
         text: skipped
           ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
@@ -398,7 +405,7 @@ export function App() {
     fileInput.current?.click();
   };
 
-  const fileBytes = () => saveLemma({ title, boxes, units, mode, page }, carry.current, ready ? engineVersion() : "0");
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary }, carry.current, ready ? engineVersion() : "0");
 
   const saveFile = async (as: boolean) => {
     setFileMenu(false);
@@ -417,7 +424,7 @@ export function App() {
         setFileHandle(handle);
         const name = handle.name.replace(/\.lemma$/i, "");
         if (name !== title) setTitle(name);
-        const saved = JSON.stringify({ title: name, boxes, units, mode, page });
+        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary });
         setSavedSnapshot(saved);
         setBaseSnapshot(saved);
         setToast({ text: `Saved ${handle.name}` });
@@ -507,27 +514,27 @@ export function App() {
     for (const b of plotBoxes) {
       if (b.kind !== "plot") continue;
       const source = plotSources.get(b.id) ?? "";
-      const key = `${units}|${mode}|${b.text}|${source}`;
+      const key = `${unitParam}|${mode}|${b.text}|${source}`;
       const cached = plotCache.current.get(b.id);
-      const result = cached?.key === key ? cached.result : computePlot(source, units, mode, parseSpec(b.text));
+      const result = cached?.key === key ? cached.result : computePlot(source, unitParam, mode, parseSpec(b.text));
       plotCache.current.set(b.id, { key, result });
       out.set(b.id, result);
     }
     return out;
-  }, [ready, plotBoxes, plotSources, units, mode]);
+  }, [ready, plotBoxes, plotSources, unitParam, mode]);
   // One stable function per plot box, so a live preview is recomputed only when its view changes.
   const plotCompute = useMemo(() => {
     const out = new Map<string, (s: PlotSpec) => PlotResult | null>();
-    for (const [id, source] of plotSources) out.set(id, (s) => (ready ? computePlot(source, units, mode, s) : null));
+    for (const [id, source] of plotSources) out.set(id, (s) => (ready ? computePlot(source, unitParam, mode, s) : null));
     return out;
-  }, [ready, plotSources, units, mode]);
+  }, [ready, plotSources, unitParam, mode]);
 
   // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
   const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
   const resultsByBox = useMemo(() => {
     const out = new Map<string, LineResult[]>();
     if (!ready) return out;
-    const all = evaluateSheet(order.map((b) => b.text).join("\n"), units, mode);
+    const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, mode);
     let offset = 0;
     for (const b of order) {
       const n = b.text.split("\n").length;
@@ -535,7 +542,7 @@ export function App() {
       offset += n;
     }
     return out;
-  }, [ready, order, units, mode]);
+  }, [ready, order, unitParam, mode]);
 
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
@@ -689,7 +696,7 @@ export function App() {
       .filter((o) => o.kind === "math")
       .map((o) => o.text)
       .join("\n");
-    const range = (ready && plotRange(source, units, mode, name)) || { var: param, from: "-10", to: "10" };
+    const range = (ready && plotRange(source, unitParam, mode, name)) || { var: param, from: "-10", to: "10" };
     const frame = document.querySelector<HTMLElement>(`[data-box="${boxId}"]`);
     const y = snap(box.y + (frame?.offsetHeight ?? estimateHeight(box)) + 20);
     const plot: Box = {
@@ -944,6 +951,18 @@ export function App() {
               </button>
             ))}
           </div>
+          {(mode === "engineer" || secondary !== "auto") && (
+            <label title="Each result also in a second unit system: 50 MPa (7252 psi)">
+              2nd units
+              <select value={secondary} onChange={(e) => setSecondary(e.target.value)}>
+                <option value="auto">{mode === "engineer" ? (units === "US" ? "auto (SI)" : "auto (US)") : "auto (off)"}</option>
+                <option value="US">US customary</option>
+                <option value="SI">SI</option>
+                <option value="SI-mm">SI (mm, MPa)</option>
+                <option value="none">off</option>
+              </select>
+            </label>
+          )}
           <div className="segmented view-toggle" role="group" aria-label="Show calculations as">
             {(["math", "text"] as const).map((v) => (
               <button

@@ -28,6 +28,8 @@ export interface PageState {
   boxes: PageBox[];
   units: string;
   mode: string;
+  /** Dual units (`US`, `SI`, `SI-mm`, `none`); absent: automatic (on in Engineer mode). */
+  secondary?: string;
   page: PageStyle;
 }
 
@@ -306,7 +308,13 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
       ...carry.notebookExtra,
       id: carry.notebookId,
       title: state.title,
-      settings: { ...carry.settingsExtra, unitSystem: state.units, mode: state.mode, rowTolerance: ROW_TOLERANCE_LU },
+      settings: {
+        ...carry.settingsExtra,
+        unitSystem: state.units,
+        mode: state.mode,
+        ...(state.secondary && state.secondary !== "auto" ? { secondaryUnitSystem: state.secondary } : {}),
+        rowTolerance: ROW_TOLERANCE_LU,
+      },
     },
     pages: carry.pageRefs,
     requires: [],
@@ -420,6 +428,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       boxes,
       units: typeof settings.unitSystem === "string" ? settings.unitSystem : "SI",
       mode: typeof settings.mode === "string" ? settings.mode : "student",
+      secondary: typeof settings.secondaryUnitSystem === "string" ? settings.secondaryUnitSystem : "auto",
       page: t === "blank" ? "blank" : t === "lined" ? "lines" : "grid",
     },
     carry: {
@@ -428,7 +437,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       pageRefs: manifest.pages,
       manifestExtra: omit(manifest, ["format", "formatVersion", "parserVersion", "app", "notebook", "pages", "requires"]),
       notebookExtra: omit(notebook, ["id", "title", "settings"]),
-      settingsExtra: omit(settings, ["unitSystem", "mode", "rowTolerance"]),
+      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "rowTolerance"]),
       pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
       otherRegions,
       plotRegions,
