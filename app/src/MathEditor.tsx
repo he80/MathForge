@@ -267,7 +267,7 @@ export function MathEditor(props: {
 
   // Alt+drag on a number scrubs it (BLUEPRINT §2.3 R1): the caret lands where the pointer is
   // pressed; dragging right or left then changes that number, about 1% of its size per pixel.
-  const scrub = useRef<{ line: number; start: number; end: number; v0: number; decimals: number; minus: boolean; base: number; x0: number; text: string } | null>(null);
+  const scrub = useRef<{ line: number; start: number; end: number; v0: number; decimals: number; exp: number | null; minus: boolean; base: number; x0: number; text: string } | null>(null);
   const [scrubbing, setScrubbing] = useState(false);
   const onPointerDown = (e: PointerEvent<HTMLTextAreaElement>) => {
     if (!e.altKey || e.button !== 0) return;
@@ -289,7 +289,8 @@ export function MathEditor(props: {
         start: tok.start,
         end: tok.end,
         v0: tok.value,
-        decimals: Math.max(tok.decimals, Math.max(0, -Math.floor(Math.log10(base) + 1e-9))),
+        decimals: Math.max(tok.decimals, -Math.floor(Math.log10(base) + 1e-9)),
+        exp: tok.exp,
         minus: src.slice(tok.start, tok.end).includes("−"),
         base,
         x0,
@@ -305,7 +306,7 @@ export function MathEditor(props: {
       const el = textarea.current;
       if (!s || !el) return;
       const v = s.v0 + Math.round(e.clientX - s.x0) * s.base;
-      const insert = formatNumber(v, s.decimals, s.minus);
+      const insert = formatNumber(v, s.decimals, s.minus, s.exp);
       const next = replaceInLine(s.text, s.line, s.start, s.end, insert);
       onChangeRef.current(next);
       const lineStart = next.split("\n").slice(0, s.line).join("\n").length + (s.line > 0 ? 1 : 0);

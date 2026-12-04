@@ -75,12 +75,16 @@ export function dependencyMarks(flat: FlatLine[], index: number): Map<string, "u
   return marks;
 }
 
-/** A number typed in a line: its place, value and number of decimals. */
+/**
+ * A number typed in a line: its place, its value, and its resolution as a number of decimals
+ * (`2.50` → 2, `8.33e6` → −4). `exp` is the power of ten when it was written as `8.33e6`.
+ */
 export interface NumberToken {
   start: number;
   end: number;
   value: number;
   decimals: number;
+  exp: number | null;
 }
 
 /** Numbers in a line that are values, not parts of names (`x₁`, `a2`) or exponents (`mm^4`). */
@@ -101,12 +105,15 @@ export function numbersIn(line: string): NumberToken[] {
       start = before.length - 1;
     }
     const text = m[0];
-    const mantissa = text.split(/[eE]/)[0]!;
+    const [mantissa, e] = text.split(/[eE]/) as [string, string | undefined];
+    const exp = e === undefined ? null : Number(e.replace("−", "-"));
+    const places = mantissa.includes(".") ? mantissa.split(".")[1]!.length : 0;
     out.push({
       start,
       end: m.index + text.length,
       value: sign * Number(text.replace("−", "-")),
-      decimals: mantissa.includes(".") ? mantissa.split(".")[1]!.length : 0,
+      decimals: places - (exp ?? 0),
+      exp,
     });
   }
   return out.filter((t) => Number.isFinite(t.value));
@@ -122,10 +129,19 @@ export function numberAt(line: string, col: number): NumberToken | null {
   return rhs.length === 1 ? rhs[0]! : null;
 }
 
-/** `v` written with `decimals` places (and a real minus sign if the line used one). */
-export function formatNumber(v: number, decimals: number, unicodeMinus: boolean): string {
-  const s = Math.abs(v) >= 1e15 ? v.toExponential(6) : v.toFixed(Math.max(0, Math.min(10, decimals)));
-  return unicodeMinus ? s.replace("-", "−") : s;
+/**
+ * `v` written to `decimals` places (and a real minus sign if the line used one); with `exp`,
+ * as `8.34e6`, keeping the power of ten it was typed with.
+ */
+export function formatNumber(v: number, decimals: number, unicodeMinus: boolean, exp: number | null = null): string {
+  const places = (d: number) => Math.max(0, Math.min(10, d));
+  const s =
+    exp !== null
+      ? `${(v / 10 ** exp).toFixed(places(decimals + exp))}e${exp}`
+      : Math.abs(v) >= 1e15
+        ? v.toExponential(6)
+        : v.toFixed(places(decimals));
+  return unicodeMinus ? s.replaceAll("-", "−") : s;
 }
 
 /** `text` with characters `start…end` of line `line` replaced. */
@@ -175,5 +191,5 @@ export function sliderRange(v: number): { min: number; max: number; step: number
   return { min, max, step };
 }
 
-/** Decimals needed to show multiples of `step`. */
-export const decimalsOf = (step: number) => Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+/** The decimals a step needs: 0.01 → 2, 1 → 0, 1e4 → −4 (counts for numbers typed as `8.33e6`). */
+export const decimalsOf = (step: number) => -Math.floor(Math.log10(step) + 1e-9);

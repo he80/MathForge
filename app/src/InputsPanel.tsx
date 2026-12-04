@@ -10,9 +10,9 @@ function InputRow(props: { input: Input; range: Range; onSet: (text: string) => 
   const { input: i, range: r, onSet, onShow } = props;
   const [editing, setEditing] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
-  const shown = editing ?? formatNumber(i.number.value, i.number.decimals, false);
+  const shown = editing ?? formatNumber(i.number.value, i.number.decimals, false, i.number.exp);
   const set = (v: number, decimals: number) => {
-    if (Number.isFinite(v)) onSet(formatNumber(v, decimals, false));
+    if (Number.isFinite(v)) onSet(formatNumber(v, decimals, false, i.number.exp));
   };
   const step = (dir: number, big: boolean) => {
     const s = r.step * (big ? 10 : 1);

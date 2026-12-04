@@ -729,12 +729,24 @@ try {
     await wait(100);
     const why = [...resultsBox.querySelectorAll('.why-row code')].map(e => e.textContent);
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    // A value typed as 8.33e6 is shown, and stepped, in that form.
+    const iField = document.querySelector('.inputs-panel [data-input="I"] .input-value');
+    const iShown = iField.value;
+    iField.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    await wait(250);
+    const iLine = inputsBox.querySelector('textarea').value.split('\\n')[4];
+    panel.iShown = iShown;
+    panel.iLine = iLine;
     return { panel, down, up, why };
   }`);
   console.log("what-if:", JSON.stringify(whatIf));
   check(
     ["L", "P", "E", "I"].every((n) => whatIf.panel.names.includes(n)) && whatIf.panel.line === "L = 3[m]" && whatIf.panel.delta === "≈ 54.02 mm",
     "Inputs panel: every input, and changing L updates the line and δ",
+  );
+  check(
+    whatIf.panel.iShown === "8.33e6" && whatIf.panel.iLine === "I = 8.34e6[mm^4]",
+    "Inputs panel keeps scientific notation: I = 8.33e6 shows and steps as 8.34e6",
   );
   check(whatIf.panel.flashing >= 3 && /values changed/.test(whatIf.panel.pill ?? ""), "changed results flash, and a pill counts them");
   check(whatIf.down >= 4 && [1, 2, 3, 4].every((l) => whatIf.up.includes(l)), "dependencies: what uses L, and what δ uses, are marked");
