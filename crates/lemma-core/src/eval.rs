@@ -808,6 +808,18 @@ impl Ctx<'_> {
                 "e" => Ok(Value::Q(Quantity::number(Number::Float(
                     std::f64::consts::E,
                 )))),
+                // A unit symbol read as a name (`30 K/R` with `R` defined): say how to write it.
+                _ if db()
+                    .parse(name, &self.settings.units, &mut Vec::new())
+                    .is_ok() =>
+                {
+                    Err(d(
+                        "E-UNDEFINED",
+                        format!(
+                            "`{name}` is not defined here; for the unit, put it in brackets: 30[{name}], or (30 {name})/…"
+                        ),
+                    ))
+                }
                 _ => Err(d("E-UNDEFINED", format!("`{name}` is not defined here"))),
             },
         }

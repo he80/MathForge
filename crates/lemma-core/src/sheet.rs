@@ -221,14 +221,20 @@ fn is_superscript(c: char) -> bool {
 }
 
 /// Whether `cand` should be read as a unit: it resolves in the unit database (or is an
-/// ambiguous variant like `gal`, so the user gets the helpful error), and none of its symbols
-/// is a name defined earlier in the sheet.
+/// ambiguous variant like `gal`, so the user gets the helpful error), and a name defined earlier
+/// in the sheet does not make it ambiguous. A lone symbol that is a name is the name (`2 m` with
+/// a mass `m` is 2·m); in a compound the unit wins (`9.81 m/s²` with a mass `m`), unless its
+/// last symbol is a name (`5 m/s²` with a distance `s`, or `30 K/R` with a resistance `R`, could
+/// mean either: an explicit error, not a guess).
 fn accept_unit(cand: &str, defined: &HashSet<String>, settings: &Settings) -> bool {
-    let symbols_defined = cand
+    let symbols: Vec<&str> = cand
         .split(['/', '·', '*', '^'])
         .map(|p| p.trim_end_matches(|c: char| is_superscript(c) || c.is_ascii_digit() || c == '-'))
-        .any(|p| defined.contains(p) || is_builtin_fn(p));
-    if cand.is_empty() || symbols_defined {
+        .filter(|p| !p.is_empty())
+        .collect();
+    let ambiguous = symbols.last().is_some_and(|p| defined.contains(*p))
+        || symbols.iter().any(|p| is_builtin_fn(p));
+    if cand.is_empty() || ambiguous {
         return false;
     }
     match db().parse(cand, &settings.units, &mut Vec::new()) {
@@ -649,8 +655,28 @@ mod tests {
         // `m` is defined as a mass, so `2 m` is 2·m, not two metres.
         let out = shown("m = 3 kg\nw = 2 m\nd = 2 m/s");
         assert_eq!(out[1].as_deref(), Some("6 kg"));
-        // A compound containing a defined symbol is not taken as a unit either.
-        assert_eq!(run("m = 3 kg\nd = 2 m/s")[1].rewritten, "d := 2 m/s=");
+        // In a compound the unit wins: a mass `m` and `9.81 m/s²` in one sheet.
+        assert_eq!(run("m = 3 kg\nd = 2 m/s")[1].rewritten, "d := 2[m/s]=");
+        assert_eq!(
+            shown("m = 50 kg\ng = 9.81 m/s²\nm·g ==")[2].as_deref(),
+            Some("490.5 N")
+        );
+        // …unless its last symbol is a name: `30 K/R` could be (30 K)/R or kelvin per rankine.
+        let out = run("R = 2 m\nq = 30 K/R");
+        assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
+        assert!(
+            out[1].result.messages[0].contains("[K]"),
+            "the message says how to write the unit: {:?}",
+            out[1].result.messages
+        );
+    }
+
+    #[test]
+    fn the_micro_sign_is_micro() {
+        // U+00B5 (what keyboards type) and U+03BC (Greek) both mean micro.
+        let out = shown("C = 47 µF\nC == nF\nC₂ = 47 μF\nC₂ == nF");
+        assert_eq!(out[1].as_deref(), Some("47000 nF"));
+        assert_eq!(out[3].as_deref(), Some("47000 nF"));
     }
 
     #[test]

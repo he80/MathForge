@@ -511,6 +511,9 @@ impl UnitDb {
         ctx: &UnitContext,
         diags: &mut Vec<Diag>,
     ) -> Result<Unit, Diag> {
+        // The micro sign (U+00B5, what most keyboards type) is the prefix μ (U+03BC).
+        let normalized = text.replace('\u{00B5}', "\u{03BC}");
+        let text = normalized.as_str();
         let parsed = parse_unit_expr(text)
             .map_err(|m| Diag::new("E-UNIT-UNKNOWN", format!("`{text}`: {m}")))?;
         if parsed.ambiguous_slash {

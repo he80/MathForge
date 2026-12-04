@@ -8,6 +8,8 @@
 //!
 //! So the suite tracks engine progress without ever silently regressing.
 
+pub mod reference;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

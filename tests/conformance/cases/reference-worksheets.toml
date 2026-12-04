@@ -1,0 +1,590 @@
+# Engineering reference worksheets (BLUEPRINT §3 M3 exit criterion and §3.2 item 4): worked
+# problems with answers computed independently of Lemma (plain SI arithmetic from the named
+# textbook formulas; the script is in docs/plans/reference-values.py). Each result must match to
+# the tolerance (relative, default 1e-3, i.e. the 4 significant digits shown), in the unit
+# named, and no line may have an error. Settings: SI, Student mode, unless a sheet says otherwise.
+#
+# A check names the result (`name`, the last line defining it) or a 1-based `line`.
+
+suite = "reference-worksheets"
+
+# ---------------------------------------------------------------- statics and structures
+
+[[sheet]]
+id = "ST-01"
+domain = "statics"
+title = "Simply supported beam, point load at midspan"
+reference = "M_max = P·L/4"
+text = '''
+P = 12 kN
+L = 6 m
+M = P·L/4 == kN·m
+'''
+expect = [{ name = "M", value = 18, unit = "kN·m" }]
+
+[[sheet]]
+id = "ST-02"
+domain = "statics"
+title = "Simply supported beam, uniform load: moment and deflection"
+reference = "M_max = w·L²/8, δ_max = 5·w·L⁴/(384·E·I)"
+text = '''
+w = 5 kN/m
+L = 8 m
+E = 200 GPa
+I = 8000 cm^4
+M = w·L²/8 == kN·m
+δ = 5·w·L⁴/(384·E·I) == mm
+'''
+expect = [
+  { name = "M", value = 40, unit = "kN·m" },
+  { name = "δ", value = 16.66666667, unit = "mm" },
+]
+
+[[sheet]]
+id = "ST-03"
+domain = "statics"
+title = "Cantilever, end load: tip deflection"
+reference = "δ = P·L³/(3·E·I)"
+text = '''
+P = 10 kN
+L = 2.5 m
+E = 200 GPa
+I = 8.33e6 mm^4
+δ = P·L³/(3·E·I) == mm
+'''
+expect = [{ name = "δ", value = 31.262505, unit = "mm" }]
+
+[[sheet]]
+id = "ST-04"
+domain = "statics"
+title = "Symmetric two-bar truss: member force"
+reference = "F = P/(2·sin θ)"
+text = '''
+P = 20 kN
+θ = 30°
+F = P/(2·sin(θ)) == kN
+'''
+expect = [{ name = "F", value = 20, unit = "kN" }]
+
+[[sheet]]
+id = "ST-05"
+domain = "statics"
+title = "Pushing a block up an incline with friction"
+reference = "F = m·g·(sin θ + μ·cos θ)"
+text = '''
+m = 50 kg
+g = 9.80665 m/s²
+μ = 0.3
+θ = 20°
+F = m·g·(sin(θ) + μ·cos(θ)) == N
+'''
+expect = [{ name = "F", value = 305.9321415, unit = "N" }]
+
+[[sheet]]
+id = "ST-06"
+domain = "statics"
+title = "Beam reactions from equilibrium (solve block)"
+reference = "R_A = P·(L − a)/L, R_B = P·a/L"
+text = '''
+P = 10 kN
+L = 6 m
+a = 2 m
+solve R_A ≈ 5 kN, R_B ≈ 5 kN:
+  R_A + R_B = P
+  R_B·L = P·a
+R_A == kN
+R_B == kN
+'''
+expect = [
+  { line = 7, value = 6.666666667, unit = "kN" },
+  { line = 8, value = 3.333333333, unit = "kN" },
+]
+
+# ---------------------------------------------------------------- mechanics of materials
+
+[[sheet]]
+id = "MM-01"
+domain = "mechanics of materials"
+title = "Round bar in tension: stress and elongation"
+reference = "σ = F/A, δ = F·L/(A·E)"
+text = '''
+F = 150 kN
+d = 30 mm
+L = 2 m
+E = 200 GPa
+A = π·d²/4
+σ = F/A == MPa
+δ = F·L/(A·E) == mm
+'''
+expect = [
+  { name = "σ", value = 212.2065908, unit = "MPa" },
+  { name = "δ", value = 2.122065908, unit = "mm" },
+]
+
+[[sheet]]
+id = "MM-02"
+domain = "mechanics of materials"
+title = "Solid shaft in torsion: shear stress and angle of twist"
+reference = "τ = T·r/J, φ = T·L/(G·J), J = π·d⁴/32"
+text = '''
+T = 2 kN·m
+d = 50 mm
+L = 1.2 m
+G = 80 GPa
+J = π·d⁴/32
+τ = T·(d/2)/J == MPa
+φ = T·L/(G·J) == deg
+'''
+expect = [
+  { name = "τ", value = 81.48733086, unit = "MPa" },
+  { name = "φ", value = 2.801328085, unit = "deg" },
+]
+
+[[sheet]]
+id = "MM-03"
+domain = "mechanics of materials"
+title = "Rectangular section in bending"
+reference = "σ = M·c/I, I = b·h³/12"
+text = '''
+b = 100 mm
+h = 200 mm
+M = 30 kN·m
+I = b·h³/12
+σ = M·(h/2)/I == MPa
+'''
+expect = [{ name = "σ", value = 45, unit = "MPa" }]
+
+[[sheet]]
+id = "MM-04"
+domain = "mechanics of materials"
+title = "Euler buckling of a pinned column"
+reference = "P_cr = π²·E·I/(K·L)²"
+text = '''
+E = 200 GPa
+I = 2.0e6 mm^4
+L = 3 m
+K = 1
+P_cr = π²·E·I/(K·L)² == kN
+'''
+expect = [{ name = "P_cr", value = 438.6490845, unit = "kN" }]
+
+[[sheet]]
+id = "MM-05"
+domain = "mechanics of materials"
+title = "Thin-walled pressure vessel: hoop stress"
+reference = "σ_h = p·r/t"
+text = '''
+p = 2 MPa
+r = 500 mm
+t = 10 mm
+σ_h = p·r/t == MPa
+'''
+expect = [{ name = "σ_h", value = 100, unit = "MPa" }]
+
+[[sheet]]
+id = "MM-06"
+domain = "mechanics of materials"
+title = "Restrained bar heated: thermal stress"
+reference = "σ = E·α·ΔT"
+text = '''
+E = 200 GPa
+α = 12e-6[1/K]
+ΔT = 50 K
+σ = E·α·ΔT == MPa
+'''
+expect = [{ name = "σ", value = 120, unit = "MPa" }]
+
+[[sheet]]
+id = "MM-07"
+domain = "mechanics of materials"
+title = "Helical compression spring rate"
+reference = "k = G·d⁴/(8·D³·n)"
+text = '''
+G = 79 GPa
+d = 5 mm
+D = 40 mm
+n = 10
+k = G·d⁴/(8·D³·n) == N/mm
+'''
+expect = [{ name = "k", value = 9.643554687, unit = "N/mm" }]
+
+# ---------------------------------------------------------------- thermodynamics
+
+[[sheet]]
+id = "TH-01"
+domain = "thermodynamics"
+title = "Ideal gas: mass of air in a tank"
+reference = "m = p·V/(R·T)"
+text = '''
+p = 200 kPa
+V = 0.5 m³
+R = 287[J/(kg·K)]
+T = 300 K
+m = p·V/(R·T) == kg
+'''
+expect = [{ name = "m", value = 1.161440186, unit = "kg" }]
+
+[[sheet]]
+id = "TH-02"
+domain = "thermodynamics"
+title = "Isentropic compression: outlet temperature"
+reference = "T₂ = T₁·(p₂/p₁)^((k−1)/k)"
+text = '''
+T₁ = 300 K
+r = 10
+k = 1.4
+T₂ = T₁·r^((k − 1)/k) == K
+'''
+expect = [{ name = "T₂", value = 579.2093187, unit = "K" }]
+
+[[sheet]]
+id = "TH-03"
+domain = "thermodynamics"
+title = "Carnot efficiency"
+reference = "η = 1 − T_c/T_h"
+text = '''
+T_h = 800 K
+T_c = 300 K
+η = 1 − T_c/T_h ==
+'''
+expect = [{ name = "η", value = 0.625, unit = "" }]
+
+[[sheet]]
+id = "TH-04"
+domain = "thermodynamics"
+title = "Heating water from 20 °C to 80 °C, and the power over 10 minutes"
+reference = "Q = m·c·ΔT, P = Q/t (a difference of two Celsius temperatures is in kelvin)"
+text = '''
+m = 2 kg
+c = 4.186[kJ/(kg·K)]
+T₁ = 20 °C
+T₂ = 80 °C
+Q = m·c·(T₂ − T₁) == kJ
+P = Q/(10 min) == kW
+'''
+expect = [
+  { name = "Q", value = 502.32, unit = "kJ" },
+  { name = "P", value = 0.8372, unit = "kW" },
+]
+
+# ---------------------------------------------------------------- fluids
+
+[[sheet]]
+id = "FL-01"
+domain = "fluids"
+title = "Hydrostatic pressure at 10 m depth"
+reference = "p = ρ·g·h"
+text = '''
+ρ = 1000 kg/m³
+g = 9.80665 m/s²
+h = 10 m
+p = ρ·g·h == kPa
+'''
+expect = [{ name = "p", value = 98.0665, unit = "kPa" }]
+
+[[sheet]]
+id = "FL-02"
+domain = "fluids"
+title = "Continuity in a reducer, and Bernoulli downstream"
+reference = "v₂ = v₁·(d₁/d₂)², p₂ = p₁ + ρ/2·(v₁² − v₂²)"
+text = '''
+d₁ = 100 mm
+d₂ = 50 mm
+v₁ = 2 m/s
+ρ = 1000 kg/m³
+p₁ = 150 kPa
+v₂ = v₁·(d₁/d₂)² == m/s
+p₂ = p₁ + ρ/2·(v₁² − v₂²) == kPa
+'''
+expect = [
+  { name = "v₂", value = 8, unit = "m/s" },
+  { name = "p₂", value = 120, unit = "kPa" },
+]
+
+[[sheet]]
+id = "FL-03"
+domain = "fluids"
+title = "Reynolds number of water in a pipe"
+reference = "Re = ρ·v·D/μ"
+text = '''
+ρ = 998 kg/m³
+v = 1.5 m/s
+D = 50 mm
+μ = 1.0e-3 Pa·s
+Re = ρ·v·D/μ ==
+'''
+expect = [{ name = "Re", value = 74850, unit = "" }]
+
+[[sheet]]
+id = "FL-04"
+domain = "fluids"
+title = "Darcy–Weisbach head loss"
+reference = "h_f = f·(L/D)·v²/(2·g)"
+text = '''
+f = 0.02
+L = 100 m
+D = 0.1 m
+v = 2 m/s
+g = 9.80665 m/s²
+h_f = f·(L/D)·v²/(2·g) == m
+'''
+expect = [{ name = "h_f", value = 4.078864852, unit = "m" }]
+
+[[sheet]]
+id = "FL-05"
+domain = "fluids"
+title = "Pump shaft power"
+reference = "P = ρ·g·Q·H/η"
+text = '''
+ρ = 1000 kg/m³
+g = 9.80665 m/s²
+Q = 0.05 m³/s
+H = 30 m
+η = 0.75
+P = ρ·g·Q·H/η == kW
+'''
+expect = [{ name = "P", value = 19.6133, unit = "kW" }]
+
+[[sheet]]
+id = "FL-06"
+domain = "fluids"
+title = "Volume flow in a pipe, in litres per second"
+reference = "Q = v·π·d²/4"
+text = '''
+v = 2 m/s
+d = 50 mm
+Q = v·π·d²/4 == L/s
+'''
+expect = [{ name = "Q", value = 3.926990817, unit = "L/s" }]
+
+[[sheet]]
+id = "FL-07"
+domain = "fluids"
+title = "Colebrook friction factor (implicit equation, solve block)"
+reference = "1/√f = −2·log₁₀(ε/(3.7·D) + 2.51/(Re·√f)), fixed-point iteration"
+text = '''
+Re = 1e5
+rel = 0.001
+solve f ≈ 0.02:
+  1/sqrt(f) = −2·log(rel/3.7 + 2.51/(Re·sqrt(f)))
+f ==
+'''
+expect = [{ line = 5, value = 0.02217453594, unit = "" }]
+
+# ---------------------------------------------------------------- heat transfer
+
+[[sheet]]
+id = "HT-01"
+domain = "heat transfer"
+title = "Conduction through a wall"
+reference = "q = k·A·ΔT/L"
+text = '''
+k = 0.8[W/(m·K)]
+A = 10 m²
+ΔT = 20 K
+L = 0.2 m
+q = k·A·ΔT/L == W
+'''
+expect = [{ name = "q", value = 800, unit = "W" }]
+
+[[sheet]]
+id = "HT-02"
+domain = "heat transfer"
+title = "Convection from a plate"
+reference = "q = h·A·ΔT"
+text = '''
+h = 25[W/(m²·K)]
+A = 2 m²
+ΔT = 30 K
+q = h·A·ΔT == W
+'''
+expect = [{ name = "q", value = 1500, unit = "W" }]
+
+[[sheet]]
+id = "HT-03"
+domain = "heat transfer"
+title = "Radiation between a surface and its surroundings"
+reference = "q = ε·σ·A·(T₁⁴ − T₂⁴)"
+text = '''
+ε = 0.9
+σ_SB = 5.670374419e-8[W/(m²·K⁴)]
+A = 1 m²
+T₁ = 500 K
+T₂ = 300 K
+q = ε·σ_SB·A·(T₁⁴ − T₂⁴) == W
+'''
+expect = [{ name = "q", value = 2776.215316, unit = "W" }]
+
+[[sheet]]
+id = "HT-04"
+domain = "heat transfer"
+title = "Composite wall with surface film: heat flux"
+reference = "q'' = ΔT/(L₁/k₁ + L₂/k₂ + 1/h)"
+text = '''
+L₁ = 0.2 m
+k₁ = 0.8[W/(m·K)]
+L₂ = 0.05 m
+k₂ = 0.04[W/(m·K)]
+h = 10[W/(m²·K)]
+R = L₁/k₁ + L₂/k₂ + 1/h
+q = (30 K)/R == W/m²
+'''
+expect = [{ name = "q", value = 18.75, unit = "W/m²" }]
+
+[[sheet]]
+id = "HT-05"
+domain = "heat transfer"
+title = "Log-mean temperature difference"
+reference = "ΔT_lm = (ΔT₁ − ΔT₂)/ln(ΔT₁/ΔT₂)"
+text = '''
+ΔT₁ = 60 K
+ΔT₂ = 20 K
+ΔT_lm = (ΔT₁ − ΔT₂)/ln(ΔT₁/ΔT₂) == K
+'''
+expect = [{ name = "ΔT_lm", value = 36.40956907, unit = "K" }]
+
+# ---------------------------------------------------------------- circuits
+
+[[sheet]]
+id = "EL-01"
+domain = "circuits"
+title = "Ohm's law: current and power in a resistor"
+reference = "I = V/R, P = V²/R"
+text = '''
+V = 12 V
+R = 4.7 kΩ
+I = V/R == mA
+P = V²/R == mW
+'''
+expect = [
+  { name = "I", value = 2.553191489, unit = "mA" },
+  { name = "P", value = 30.63829787, unit = "mW" },
+]
+
+[[sheet]]
+id = "EL-02"
+domain = "circuits"
+title = "RC charging: time constant and voltage after 0.2 s"
+reference = "τ = R·C, V = V₀·(1 − e^(−t/τ))"
+text = '''
+R = 10 kΩ
+C = 47 µF
+V₀ = 5 V
+t = 0.2 s
+τ = R·C == s
+V_c = V₀·(1 − exp(−t/τ)) == V
+'''
+expect = [
+  { name = "τ", value = 0.47, unit = "s" },
+  { name = "V_c", value = 1.732889361, unit = "V" },
+]
+
+[[sheet]]
+id = "EL-03"
+domain = "circuits"
+title = "LC resonance"
+reference = "f₀ = 1/(2π·√(L·C))"
+text = '''
+L = 10 mH
+C = 100 nF
+f₀ = 1/(2π·sqrt(L·C)) == Hz
+'''
+expect = [{ name = "f₀", value = 5032.92121, unit = "Hz" }]
+
+[[sheet]]
+id = "EL-04"
+domain = "circuits"
+title = "Three-phase power"
+reference = "P = √3·V·I·cos φ"
+text = '''
+V = 400 V
+I = 32 A
+pf = 0.85
+P = sqrt(3)·V·I·pf == kW
+'''
+expect = [{ name = "P", value = 18.84471279, unit = "kW" }]
+
+[[sheet]]
+id = "EL-05"
+domain = "circuits"
+title = "Capacitive reactance at 50 Hz"
+reference = "X_C = 1/(2π·f·C)"
+text = '''
+f = 50 Hz
+C = 100 µF
+X_C = 1/(2π·f·C) == Ω
+'''
+expect = [{ name = "X_C", value = 31.83098862, unit = "Ω" }]
+
+# ---------------------------------------------------------------- dynamics
+
+[[sheet]]
+id = "DY-01"
+domain = "dynamics"
+title = "Spring–mass: natural frequency and damping ratio"
+reference = "f_n = √(k/m)/(2π), ζ = c/(2·√(k·m))"
+text = '''
+k = 2000 N/m
+m = 5 kg
+c = 40[N·s/m]
+f_n = sqrt(k/m)/(2π) == Hz
+ζ = c/(2·sqrt(k·m)) ==
+'''
+expect = [
+  { name = "f_n", value = 3.183098862, unit = "Hz" },
+  { name = "ζ", value = 0.2, unit = "" },
+]
+
+[[sheet]]
+id = "DY-02"
+domain = "dynamics"
+title = "Projectile range on level ground"
+reference = "R = v²·sin(2θ)/g"
+text = '''
+v = 20 m/s
+θ = 35°
+g = 9.80665 m/s²
+R = v²·sin(2θ)/g == m
+'''
+expect = [{ name = "R", value = 38.32879203, unit = "m" }]
+
+[[sheet]]
+id = "DY-03"
+domain = "dynamics"
+title = "Kinetic energy of a car at 100 km/h"
+reference = "E = m·v²/2"
+text = '''
+m = 1200 kg
+v = 100 km/h
+E_k = m·v²/2 == kJ
+'''
+expect = [{ name = "E_k", value = 462.962963, unit = "kJ" }]
+
+[[sheet]]
+id = "DY-04"
+domain = "dynamics"
+title = "Work to stretch a spring (integral)"
+reference = "W = ∫₀ˣ k·x dx = k·x²/2"
+text = '''
+k = 2000 N/m
+W = integral(k·x, x, 0, 0.1 m) == J
+'''
+expect = [{ name = "W", value = 10, unit = "J" }]
+
+# ---------------------------------------------------------------- unit conversions
+
+[[sheet]]
+id = "UC-01"
+domain = "units"
+title = "Everyday conversions"
+reference = "NIST SP 811 factors: psi = 6894.757293168 Pa, mile = 1609.344 m, mechanical hp = 745.69987158 W"
+text = '''
+12 psi == kPa
+60 mph == km/h
+1[hp_mech] == W
+'''
+expect = [
+  { line = 1, value = 82.73708752, unit = "kPa" },
+  { line = 2, value = 96.56064, unit = "km/h" },
+  { line = 3, value = 745.6998716, unit = "W" },
+]
