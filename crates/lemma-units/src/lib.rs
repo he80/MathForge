@@ -1,4 +1,4 @@
-//! Dimensions, units and quantities for Lemma (SPEC-001 §6, §7.6–7.7).
+//! Dimensions, units and quantities for MathForge (SPEC-001 §6, §7.6–7.7).
 //!
 //! * [`Dim`] / [`Exp`]: the dimension vector with rational exponents (§6.1).
 //! * [`Number`]: exact rationals that fall back to `f64` (§7.6).

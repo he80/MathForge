@@ -1,5 +1,5 @@
 @echo off
-rem Rebuilds "Lemma Playground.html" from the current source code, then opens it.
+rem Rebuilds "MathForge Playground.html" from the current source code, then opens it.
 rem Needs Rust, Node.js and wasm-bindgen (see README). Double-click to run.
 cd /d "%~dp0app"
 if not exist node_modules (

@@ -1,6 +1,6 @@
 # Security Policy
 
-Lemma is pre-alpha and has no supported releases yet.
+MathForge is pre-alpha and has no supported releases yet.
 
 ## Reporting a vulnerability
 

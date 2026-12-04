@@ -1,6 +1,6 @@
 [package]
 name = "lemma-units"
-description = "Dimensions, units and quantities for Lemma (SPEC-001 §6)"
+description = "Dimensions, units and quantities for MathForge (SPEC-001 §6)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

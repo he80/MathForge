@@ -90,7 +90,7 @@ pub fn write(doc: &Document, engine: &str) -> String {
         }
     }
     out.push_str(&format!(
-        "<sub>Calculated with Lemma (engine {engine}), free and open source.</sub>\n"
+        "<sub>Calculated with MathForge (engine {engine}), free and open source.</sub>\n"
     ));
     out
 }

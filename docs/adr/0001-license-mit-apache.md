@@ -7,7 +7,7 @@
 
 ## Context
 
-Lemma is to be free and open source with no paid tiers. Schools, universities and engineering firms should be able to deploy it without legal friction, and parts (the units engine, the file format) should be reusable elsewhere. GPL-3 was considered: it keeps forks open and would allow linking Giac directly, but it discourages embedding and institutional reuse.
+MathForge is to be free and open source with no paid tiers. Schools, universities and engineering firms should be able to deploy it without legal friction, and parts (the units engine, the file format) should be reusable elsewhere. GPL-3 was considered: it keeps forks open and would allow linking Giac directly, but it discourages embedding and institutional reuse.
 
 ## Decision
 

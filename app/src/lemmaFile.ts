@@ -303,7 +303,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
     format: "lemma",
     formatVersion: FORMAT_VERSION,
     parserVersion: 1,
-    app: { name: "Lemma Playground", version: appVersion },
+    app: { name: "MathForge Playground", version: appVersion },
     notebook: {
       ...carry.notebookExtra,
       id: carry.notebookId,

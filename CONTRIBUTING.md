@@ -1,6 +1,6 @@
-# Contributing to Lemma
+# Contributing to MathForge
 
-Thanks for helping. Lemma is pre-alpha; the most useful contributions right now are the M0 spikes ([docs/plans/M0-spike-plan.md](docs/plans/M0-spike-plan.md)), spec review, and conformance cases.
+Thanks for helping. MathForge is pre-alpha; the most useful contributions right now are the M0 spikes ([docs/plans/M0-spike-plan.md](docs/plans/M0-spike-plan.md)), spec review, and conformance cases.
 
 ## Ground rules
 

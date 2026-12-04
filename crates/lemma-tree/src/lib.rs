@@ -1,4 +1,4 @@
-//! The Lemma math tree — the stored source of truth for every math region (SPEC-001 §4).
+//! The MathForge math tree — the stored source of truth for every math region (SPEC-001 §4).
 //!
 //! * [`Row`] / [`Atom`] / [`Template`]: the in-memory tree (atom-level: one char = one atom).
 //! * [`json`]: the compact file encoding (string runs + template objects, SPEC-001 §4.2).

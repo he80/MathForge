@@ -1,6 +1,6 @@
 [package]
 name = "lemma-conformance"
-description = "SPEC conformance suite for the Lemma engine (data-driven)"
+description = "SPEC conformance suite for the MathForge engine (data-driven)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

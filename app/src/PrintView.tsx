@@ -111,7 +111,7 @@ export function PrintView(props: {
         </div>
       ))}
       <div className="p-foot">
-        Calculated with Lemma{version ? ` (engine ${version})` : ""}, free and open source.
+        Calculated with MathForge{version ? ` (engine ${version})` : ""}, free and open source.
       </div>
     </div>
   );

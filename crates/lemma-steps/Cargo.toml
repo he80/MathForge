@@ -1,6 +1,6 @@
 [package]
 name = "lemma-steps"
-description = "Step-by-step derivations (Student mode) for Lemma"
+description = "Step-by-step derivations (Student mode) for MathForge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

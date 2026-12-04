@@ -1,12 +1,14 @@
-# Lemma
+# MathForge
+
+Repository: <https://github.com/he80/MathForge>
 
 **A free, open-source math notebook and unit-aware engineering solver.** Write math by hand or type it on a normal keyboard, get live results with full unit checking, plot inline, and export to PDF, Word and LaTeX — 100% offline.
 
-> **Status: pre-alpha (M0 — spikes).** Nothing is usable yet. "Lemma" is a codename.
+> **Status: pre-alpha.** The browser playground and the `lemma` command line work; the desktop app is not built yet. The engine keeps its codename, Lemma: the `lemma` command, the `lemma-*` crates and `.lemma` files.
 
 ## Try it (no command line)
 
-1. **Double-click `Lemma Playground.html`** in this folder. It opens in your browser and works offline: the calculation engine is inside the file.
+1. **Double-click `MathForge Playground.html`** in this folder. It opens in your browser and works offline: the calculation engine is inside the file.
 2. Type lines like `F = 12.5 kN`, `A = 250 mm²`, `σ = F / A`, `σ == MPa`. Results update as you type, and lines are shown as textbook math (fractions, powers, roots) except the one you are editing; switch **Math / Text** at the top. Use **Example** to load ready-made sheets, and **Help** for the syntax. **Student** mode writes out the working under each formula (`σ = F/A = 12.5 kN / 250 mm²`), checked against the result, and checks your own working: lines starting with `=` under a formula get ✓ or ✗ with a hint, without giving away the answer. **Engineer** mode is stricter about warnings and shows each result in a second unit system too (`≈ 31.26 mm (1.231 in)`; **2nd units** chooses or turns it off).
 3. **Undo / redo** (Ctrl+Z, Ctrl+Y, or ↶ ↷ next to File) cover everything on the page: typing, values changed in the Inputs panel or by dragging, moved and deleted boxes, plot settings. **File ▾ Save** (Ctrl+S) keeps your page as a `.lemma` file; **Open** (Ctrl+O) or drop a file on the page to load it. The command line reads the same files: `lemma eval page.lemma`, `lemma check page.lemma`.
 4. **Math ▾ Templates** inserts a fraction, power, root… with empty boxes `□`; **Tab** jumps to the next box. **File ▾ Print / Save as PDF** (Ctrl+P) prints the page as a clean document; pick *Save as PDF* as the printer to get a PDF file.
@@ -33,6 +35,12 @@ The playground previews the calculation engine. It is not the notebook app yet: 
 | [docs/BLUEPRINT.md](docs/BLUEPRINT.md) | Product strategy, architecture, technical design, roadmap, risks |
 | [docs/specs/SPEC-001-math-document-model.md](docs/specs/SPEC-001-math-document-model.md) | The math document model: tree, grammar, units, evaluation, file format |
 | [docs/plans/M0-spike-plan.md](docs/plans/M0-spike-plan.md) | The first five weeks: eight spikes with pass/fail thresholds |
+| [docs/RESOURCES.md](docs/RESOURCES.md) | Related tools (Mathcad, EngineeringPaper.xyz, Calcpad): what we learn from them, and how MathForge differs |
+| [TODO.md](TODO.md) | The stages of work: done, current and next |
+
+## Related tools
+
+[PTC Mathcad Prime](https://www.ptc.com/en/products/mathcad) (proprietary), [EngineeringPaper.xyz](https://github.com/mgreminger/EngineeringPaper.xyz) (MIT, in the browser) and [Calcpad](https://en.wikipedia.org/wiki/Calcpad) / [CalcpadCE](https://github.com/imartincei/CalcpadCE) (MIT fork) also do engineering calculations with live math and units. [docs/RESOURCES.md](docs/RESOURCES.md) compares them with MathForge.
 
 ## Repository layout
 
@@ -69,7 +77,7 @@ cargo build -p lemma-wasm --target wasm32-unknown-unknown --release
 
 cargo install wasm-bindgen-cli --version 0.2.130   # once; must match Cargo.lock
 cd app && npm ci && npm run dev             # UI dev server (builds the engine first)
-npm run playground                          # writes "Lemma Playground.html" (single file)
+npm run playground                          # writes "MathForge Playground.html" (single file)
 ```
 
 ## Contributing
@@ -80,4 +88,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Everyone taking part is expected to foll
 
 Code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Documentation and specs are [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Machine-learning data provenance is tracked in [DATA_LICENSES.md](DATA_LICENSES.md).
 
-Lemma is engineering software provided **without warranty** (see the licenses). Always check results that matter.
+MathForge is engineering software provided **without warranty** (see the licenses). Always check results that matter.

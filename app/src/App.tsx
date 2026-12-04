@@ -1,4 +1,4 @@
-// Lemma Playground: a page of movable boxes (OneNote-style). Calculation boxes run the real
+// MathForge Playground: a page of movable boxes (OneNote-style). Calculation boxes run the real
 // engine live, with results inline; text boxes take Markdown. Calculation boxes are read top to
 // bottom, then left to right (SPEC-001 §3), so a box can use names defined above or to its left.
 // This is a preview of the calculation engine, not the notebook app (BLUEPRINT §3, M1–M3).
@@ -82,7 +82,7 @@ interface PickerWindow {
   showOpenFilePicker?: (options: unknown) => Promise<FileHandle[]>;
 }
 const picker = window as unknown as PickerWindow;
-const FILE_TYPES = [{ description: "Lemma notebook", accept: { "application/vnd.lemma+zip": [".lemma"] } }];
+const FILE_TYPES = [{ description: "MathForge notebook", accept: { "application/vnd.lemma+zip": [".lemma"] } }];
 
 const newId = () => ulid();
 const fromSeeds = (seeds: BoxSeed[]): Box[] =>
@@ -911,7 +911,7 @@ export function App() {
       <header>
         <div className="brand">
           <span className="logo">∑</span>
-          <span className="name">Lemma</span>
+          <span className="name">MathForge</span>
           <span className="history-buttons">
             <button className="ghost" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={historySize.past === 0} onClick={undoPage}>
               ↶
@@ -1244,7 +1244,7 @@ export function App() {
       )}
 
       <footer>
-        Preview of the Lemma calculation engine{ready ? ` v${engineVersion()}` : ""} · runs offline
+        Preview of the MathForge calculation engine{ready ? ` v${engineVersion()}` : ""} · runs offline
         in your browser · free and open source
       </footer>
       <PrintView

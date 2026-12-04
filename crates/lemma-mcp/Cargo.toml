@@ -1,6 +1,6 @@
 [package]
 name = "lemma-mcp"
-description = "MCP server library for Lemma"
+description = "MCP server library for MathForge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

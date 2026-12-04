@@ -1,4 +1,4 @@
-# Lemma built-in unit database — draft of the SPEC-003 format.
+# MathForge built-in unit database — draft of the SPEC-003 format.
 #
 # Each [[unit]] has exactly one of:
 #   base = "L" | "M" | "T" | "I" | "Θ" | "N" | "J" | "A"   (a base unit of that dimension)

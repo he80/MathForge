@@ -231,10 +231,10 @@ pub fn write(doc: &Document, engine: &str) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta name=\"generator\" content=\"Lemma {engine}\">\n<title>{title}</title>\n\
+         <meta name=\"generator\" content=\"MathForge {engine}\">\n<title>{title}</title>\n\
          <style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
          <header><h1>{title}</h1><div class=\"meta\">{}</div></header>\n{body}\
-         <footer>Calculated with Lemma (engine {engine}), free and open source.</footer>\n\
+         <footer>Calculated with MathForge (engine {engine}), free and open source.</footer>\n\
          </main>\n</body>\n</html>\n",
         esc(&doc.settings_line())
     )

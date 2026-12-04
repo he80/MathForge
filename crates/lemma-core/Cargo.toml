@@ -1,6 +1,6 @@
 [package]
 name = "lemma-core"
-description = "Document model, reading order and evaluation pipeline for Lemma"
+description = "Document model, reading order and evaluation pipeline for MathForge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

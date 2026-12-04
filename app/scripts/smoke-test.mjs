@@ -1,4 +1,4 @@
-// Smoke test for the single-file playground: opens "Lemma Playground.html" from file:// in a
+// Smoke test for the single-file playground: opens "MathForge Playground.html" from file:// in a
 // headless Chromium-based browser (Edge or Chrome) over the DevTools protocol and checks:
 // results, overlay alignment, the unit menu, Markdown text boxes, dragging, adding boxes, and
 // results flowing between boxes in reading order.
@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const html = fileURLToPath(new URL("../../Lemma Playground.html", import.meta.url));
+const html = fileURLToPath(new URL("../../MathForge Playground.html", import.meta.url));
 const candidates = [
   process.argv[2],
   process.env.BROWSER,

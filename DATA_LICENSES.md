@@ -1,6 +1,6 @@
 # Data Licenses
 
-Every dataset used to train, evaluate or benchmark a Lemma model is listed here **before** it is used. Trained weights are published openly, so a dataset may be used for **training** only if its license allows redistributing models trained on it. Datasets that don't allow that may be used for **benchmarking only**.
+Every dataset used to train, evaluate or benchmark a MathForge model is listed here **before** it is used. Trained weights are published openly, so a dataset may be used for **training** only if its license allows redistributing models trained on it. Datasets that don't allow that may be used for **benchmarking only**.
 
 Status values: `unreviewed` → `under review` → `approved: training` / `approved: benchmark only` / `rejected`.
 
@@ -11,8 +11,8 @@ Status values: `unreviewed` → `under review` → `approved: training` / `appro
 | HME100K | Offline handwritten math (images) | _to fill_ | _to verify_ | _to verify_ | _to verify_ | unreviewed | |
 | Aida Calculus Math Handwriting | Synthetic handwritten math | _to fill_ | _to verify_ | _to verify_ | _to verify_ | unreviewed | |
 | im2latex-style printed corpora | Printed math | _to fill_ | _to verify_ | _to verify_ | _to verify_ | unreviewed | |
-| **Lemma engineering benchmark v0** | Online handwritten math, engineering notation | this repo (planned) | CC BY 4.0 (ours) | yes | yes | planned (spike S5) | |
-| **Lemma community donations** | Online handwritten math | in-app / web data drive (planned) | CC0 or CC BY 4.0, explicit consent | yes | per donor choice | planned (spike S5) | |
+| **MathForge engineering benchmark v0** | Online handwritten math, engineering notation | this repo (planned) | CC BY 4.0 (ours) | yes | yes | planned (spike S5) | |
+| **MathForge community donations** | Online handwritten math | in-app / web data drive (planned) | CC0 or CC BY 4.0, explicit consent | yes | per donor choice | planned (spike S5) | |
 
 ## Rules
 

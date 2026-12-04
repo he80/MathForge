@@ -1,6 +1,6 @@
 [package]
 name = "lemma-geometry"
-description = "Geometry engine for Lemma: CAD-style constraint solver (SPEC-011 §2.4)"
+description = "Geometry engine for MathForge: CAD-style constraint solver (SPEC-011 §2.4)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

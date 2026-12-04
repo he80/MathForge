@@ -1,6 +1,6 @@
 # Reproduce: python docs/plans/reference-values.py (values used in tests/conformance/cases/reference-worksheets.toml)
 # Independent reference values for the engineering worksheet suite: plain SI arithmetic
-# (no Lemma code), from the textbook formulas named in each case.
+# (no MathForge code), from the textbook formulas named in each case.
 import math
 g = 9.80665
 pi = math.pi

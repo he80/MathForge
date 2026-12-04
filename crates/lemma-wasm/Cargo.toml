@@ -1,6 +1,6 @@
 [package]
 name = "lemma-wasm"
-description = "WebAssembly bindings for the Lemma core"
+description = "WebAssembly bindings for the MathForge core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -17,6 +17,6 @@ python tools/pint_crosscheck.py units.jsonl
 
 | Unit | Finding | Resolution |
 |------|---------|------------|
-| `mil` | Pint's `mil` is the **angular** (NATO) mil, 2π/6400 rad. Lemma's `mil` is the length unit 0.001 in, as in NIST SP 811 | Naming difference only; the mapping compares against Pint's `thou`. Follow-up: consider making `mil` a variant name (length vs. angular) if users hit it |
-| Angle units (`deg`, `rev`, `rpm`) | Pint treats angle as dimensionless; Lemma tracks it as the soft dimension `A` (SPEC-001 §6.5) | The script compares only the seven SI base dimensions |
+| `mil` | Pint's `mil` is the **angular** (NATO) mil, 2π/6400 rad. MathForge's `mil` is the length unit 0.001 in, as in NIST SP 811 | Naming difference only; the mapping compares against Pint's `thou`. Follow-up: consider making `mil` a variant name (length vs. angular) if users hit it |
+| Angle units (`deg`, `rev`, `rpm`) | Pint treats angle as dimensionless; MathForge tracks it as the soft dimension `A` (SPEC-001 §6.5) | The script compares only the seven SI base dimensions |
 | Gauge units (`psig`, `barg`) | Pint has no gauge units | Compared by scale against `psi` / `bar`; the offset is the notebook reference (SPEC-001 §6.3) |

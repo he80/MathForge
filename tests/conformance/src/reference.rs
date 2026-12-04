@@ -1,5 +1,5 @@
 //! Engineering reference worksheets (BLUEPRINT §3.2 item 4): worked problems whose answers were
-//! computed independently of Lemma. Each sheet is ordinary calculation text; each check names a
+//! computed independently of MathForge. Each sheet is ordinary calculation text; each check names a
 //! result and the value and unit it must show.
 
 use std::path::Path;

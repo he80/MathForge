@@ -1,4 +1,4 @@
-//! WebAssembly bindings for the Lemma core. The UI loads this in the browser (BLUEPRINT §1.2).
+//! WebAssembly bindings for the MathForge core. The UI loads this in the browser (BLUEPRINT §1.2).
 //! Keep this crate to binding code only; logic belongs in `lemma-core`.
 
 use lemma_core::pretty::Pretty;

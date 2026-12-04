@@ -1,5 +1,5 @@
 # Engineering reference worksheets (BLUEPRINT §3 M3 exit criterion and §3.2 item 4): worked
-# problems with answers computed independently of Lemma (plain SI arithmetic from the named
+# problems with answers computed independently of MathForge (plain SI arithmetic from the named
 # textbook formulas; the script is in docs/plans/reference-values.py). Each result must match to
 # the tolerance (relative, default 1e-3, i.e. the 4 significant digits shown), in the unit
 # named, and no line may have an error. Settings: SI, Student mode, unless a sheet says otherwise.

@@ -1,4 +1,4 @@
-//! Geometry engine for Lemma (SPEC-011).
+//! Geometry engine for MathForge (SPEC-011).
 //!
 //! This crate currently holds the **constraint solver** for CAD mode (SPEC-011 §2.4):
 //! points and circles, geometric constraints and dimensions, Levenberg–Marquardt solving

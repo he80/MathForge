@@ -15,7 +15,7 @@ __pycache__/
 /ml/hwr/checkpoints/
 *.onnx
 
-# Lemma temp/autosave files
+# MathForge temp/autosave files
 *.lemma.tmp
 *.lemma.autosave
 
@@ -28,4 +28,4 @@ Thumbs.db
 
 # Generated engine bindings and the single-file playground (rebuild with "Rebuild Playground.cmd")
 /app/src/engine/pkg/
-/Lemma Playground.html
+/MathForge Playground.html

@@ -35,7 +35,7 @@
 3. **One documented prefix shadow:** `ft` would also parse as femto-tonne. Exact symbols win (§5.4), so it reads as foot; a test pins this as the only shadow.
 4. **Runtime TOML was 40% of the WASM.** Compiling the database at build time took the bundle from 494 KB to 298 KB. The budget is now tight: the next engine features will need `wasm-opt` (not yet in the toolchain) or a deliberate budget change at M1.
 5. **Spec gap found and fixed:** conformance cases assume standard severities, but the default mode is Engineer (strict). The suite runs with `mode = "student"`; Engineer-mode promotion is covered by `lemma-core` tests. SPEC-001 §11 updated.
-6. **`mil` is ambiguous in the wider world** (length vs. angular mil). Lemma follows NIST (length); if that confuses users, it could become a variant name.
+6. **`mil` is ambiguous in the wider world** (length vs. angular mil). MathForge follows NIST (length); if that confuses users, it could become a variant name.
 
 ## Follow-ups
 

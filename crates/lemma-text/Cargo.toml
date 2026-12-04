@@ -1,6 +1,6 @@
 [package]
 name = "lemma-text"
-description = "Linear syntax and the .lemma.md text form for Lemma"
+description = "Linear syntax and the .lemma.md text form for MathForge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,4 +1,4 @@
-"""Cross-check Lemma's unit database against Pint (spike S3).
+"""Cross-check MathForge's unit database against Pint (spike S3).
 
 Usage:
     cargo run -q -p lemma-units --example dump_units > units.jsonl
@@ -14,7 +14,7 @@ from fractions import Fraction
 
 import pint
 
-# Lemma symbol -> Pint expression. None = no Pint equivalent (reported, not a failure).
+# MathForge symbol -> Pint expression. None = no Pint equivalent (reported, not a failure).
 PINT_NAMES = {
     "m": "meter", "g": "gram", "s": "second", "A": "ampere", "K": "kelvin", "mol": "mole",
     "cd": "candela", "rad": "radian", "sr": "steradian", "Hz": "hertz", "N": "newton",
@@ -87,12 +87,12 @@ def main(path):
         if not ok:
             rows.append(f"| `{sym}` | {name} | {scale:.15g} | {pint_scale:.15g} | {rel:.2e} | "
                         f"{'yes' if dim_ok else '**no**'} | {status} |")
-    print(f"# Pint cross-check\n\nPint {pint.__version__}; {len(units)} Lemma units; "
+    print(f"# Pint cross-check\n\nPint {pint.__version__}; {len(units)} MathForge units; "
           f"relative tolerance {REL_TOL:g}.\n")
     print(f"- Compared: {len(units) - len(missing)}\n- Mismatches: {len(rows)} "
           f"({failures} unexplained)\n- Not compared: {len(missing)}\n")
     if rows:
-        print("| Lemma | Pint | Lemma SI scale | Pint SI scale | rel. diff | dim ok | status |")
+        print("| MathForge | Pint | MathForge SI scale | Pint SI scale | rel. diff | dim ok | status |")
         print("|-------|------|----------------|---------------|-----------|--------|--------|")
         print("\n".join(rows))
     if missing:

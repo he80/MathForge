@@ -1,4 +1,4 @@
-//! Lemma core: document model, reading order (SPEC-001 §3), and the evaluation pipeline
+//! MathForge core: document model, reading order (SPEC-001 §3), and the evaluation pipeline
 //! `tree → AST → resolve → typecheck → evaluate → format` (SPEC-001 §7).
 //!
 //! Current state (spike S3): a working evaluator over the semantic AST ([`ast`], [`eval`]) with

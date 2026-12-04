@@ -14,8 +14,8 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[command(
     name = "lemma",
     version,
-    about = "Lemma math notebook — command-line tools (pre-alpha)",
-    long_about = "Headless access to Lemma notebooks: check and evaluate calc sheets, run what-if \
+    about = "MathForge math notebook — command-line tools (pre-alpha)",
+    long_about = "Headless access to MathForge notebooks: check and evaluate calc sheets, run what-if \
                   studies, export to PDF/DOCX/LaTeX, and serve notebooks to AI clients over MCP."
 )]
 struct Cli {

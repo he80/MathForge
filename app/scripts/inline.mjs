@@ -1,5 +1,5 @@
 // Turns the Vite build (app/dist) into ONE self-contained HTML file in the project root,
-// "Lemma Playground.html": script, styles and the wasm engine are all inlined, so it opens
+// "MathForge Playground.html": script, styles and the wasm engine are all inlined, so it opens
 // with a double-click (file://), works offline and needs no server.
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,6 @@ if (/(src|href)="\.\/assets\//.test(html)) {
   throw new Error("inline: some assets were not inlined; the file would not work on its own");
 }
 
-const target = fileURLToPath(new URL("../../Lemma Playground.html", import.meta.url));
+const target = fileURLToPath(new URL("../../MathForge Playground.html", import.meta.url));
 writeFileSync(target, html);
 console.log(`wrote ${target} (${Math.round(html.length / 1024)} KB)`);

@@ -1,4 +1,4 @@
-# Lemma — to-do
+# MathForge — to-do
 
 The stages of work, in order. Each stage ends with one commit on `main` after the Rust tests,
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.

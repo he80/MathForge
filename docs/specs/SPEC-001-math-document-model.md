@@ -739,7 +739,7 @@ The container layout is in [BLUEPRINT §1.3](../BLUEPRINT.md#13-file-format-lemm
   "formatVersion": "0.1.0",
   "parserVersion": 1,
   "unitDbVersion": "2026.1",
-  "app": { "name": "Lemma", "version": "0.1.0" },
+  "app": { "name": "MathForge", "version": "0.1.0" },
   "notebook": {
     "id": "01JDX5…",
     "title": "Beam calcs",

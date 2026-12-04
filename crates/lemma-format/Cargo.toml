@@ -1,6 +1,6 @@
 [package]
 name = "lemma-format"
-description = "The .lemma file format for Lemma (SPEC-001 §10)"
+description = "The .lemma file format for MathForge (SPEC-001 §10)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

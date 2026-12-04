@@ -1,6 +1,6 @@
 [package]
 name = "lemma-export"
-description = "Export IR and LaTeX/Markdown/HTML writers for Lemma (PDF and DOCX planned)"
+description = "Export IR and LaTeX/Markdown/HTML writers for MathForge (PDF and DOCX planned)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
