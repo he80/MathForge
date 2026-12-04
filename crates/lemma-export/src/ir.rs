@@ -30,8 +30,27 @@ pub fn settings_with(nb: &Notebook, extra: &[(String, String)]) -> Settings {
             pairs.push((key.to_string(), v.to_string()));
         }
     }
+    // Switches, stored as JSON true/false (or as text).
+    for key in ["showWorking", "checkWork"] {
+        if let Some(v) = switch(nb, key) {
+            pairs.push((key.to_string(), v.to_string()));
+        }
+    }
     pairs.extend(extra.iter().cloned());
+    // Exam mode is the teacher's: an export profile cannot turn the helps back on.
+    if let Some(v) = switch(nb, "examMode") {
+        pairs.push(("examMode".to_string(), v.to_string()));
+    }
     Settings::from_pairs(&pairs).unwrap_or_default()
+}
+
+/// A true/false notebook setting.
+fn switch(nb: &Notebook, key: &str) -> Option<bool> {
+    match nb.manifest.notebook.settings.get(key)? {
+        serde_json::Value::Bool(b) => Some(*b),
+        serde_json::Value::String(s) => s.parse().ok(),
+        _ => None,
+    }
 }
 
 /// Evaluates every calculation box, exactly as the playground evaluates the page. Pages are
@@ -96,6 +115,8 @@ pub struct Document {
     pub unit_system: String,
     /// `student` or `engineer`.
     pub mode: String,
+    /// Exam mode: working, unit chains and step checks are off.
+    pub exam: bool,
     /// Pages, each a list of rows.
     pub pages: Vec<Vec<Row>>,
 }
@@ -113,7 +134,8 @@ impl Document {
         } else {
             "Student"
         };
-        format!("Units: {units} · {mode} mode")
+        let exam = if self.exam { " · exam" } else { "" };
+        format!("Units: {units} · {mode} mode{exam}")
     }
 }
 
@@ -480,6 +502,7 @@ pub fn document_with(nb: &Notebook, extra: &[(String, String)]) -> Document {
         title: nb.manifest.notebook.title.clone(),
         unit_system: nb.setting("unitSystem").unwrap_or("SI").to_string(),
         mode: nb.setting("mode").unwrap_or("student").to_string(),
+        exam: settings.exam,
         pages,
     }
 }

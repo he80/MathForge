@@ -4,20 +4,17 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 14 — exam mode (next, not started)
+## Now: stage 15 — Engineer mode: stricter severities and short messages (next, not started)
 
-A teacher turns the helps off for a test: no working lines, no "check my work" marks, and
-optionally no symbolic or step features, so a notebook can be handed in as the student's own work.
+Engineer mode already turns some warnings into errors. Still to do from the design (BLUEPRINT §2.4):
 
-- [ ] 1. Setting `examMode` in the notebook (and `lemma` / export honour it)
-- [ ] 2. With it on: no substitution lines, no unit chains, steps not checked (no ✓ / ✗)
-- [ ] 3. Playground: an "Exam" switch that shows clearly that the helps are off
-- [ ] 4. Saved in the `.lemma` file, so a student cannot miss it when opening the test
-- [ ] 5. Tests, docs, commit
+- [ ] 1. Info notes that become warnings in Engineer mode (`I-ANGLE-RAD-ASSUMED`, `I-UNIT-VARIANT`)
+- [ ] 2. Short coded messages in Engineer mode (`W-AFFINE-SCALE: 2·20 °C`), full explanations in Student mode
+- [ ] 3. Playground: the code is a link to its explanation in Help
+- [ ] 4. Tests (conformance cases for both modes), docs, commit
 
 ## Next stages
 
-- [ ] 15. Engineer mode: stricter severities (info → warning) and short coded messages
 - [ ] 16. PDF export from the CLI (`lemma export --to pdf`), not only through the browser
 - [ ] 17. Rule-based step-by-step derivations (`lemma-steps`): linear equations, derivatives
 - [ ] 18. More engineering reference worksheets (39 now, 200 is the 1.0 target)
@@ -30,6 +27,7 @@ optionally no symbolic or step features, so a notebook can be handed in as the s
 - [ ] Faster plots: compile functions to a closure for sampling
 - [ ] Symbolic backend (simplify, solve, diff, integrate)
 - [ ] MCP: attach to the running app, with a review queue
+- [ ] Teacher tools: lock exam mode with a password, answer boxes and auto-check (SPEC-011 G8–G10)
 - [ ] Geometry sketch & proof module (SPEC-011)
 - [ ] Handwriting recognition and handwrite-to-solve
 - [ ] Desktop app packaging (installer, auto-update), accessibility audit
@@ -57,3 +55,5 @@ optionally no symbolic or step features, so a notebook can be handed in as the s
       one (squaring)
 - [x] 13. Unit conversions written out in Student mode: `12 in · 25.4 mm / 1 in = 304.8 mm`,
       compound units (`km/h` → `m/s`), powers (`(1 cm / 10 mm)²`)
+- [x] 14. Exam mode: the teacher's **Exam** switch turns working, unit chains and ✓ / ✗ checks off,
+      wins over export profiles, and is saved in the file (locking it comes with the teacher tools)

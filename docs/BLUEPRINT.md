@@ -768,6 +768,11 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Not checked rather than guessed:** two or more unknowns when the step is not a constant multiple (`x·y = 6 ⇔ x = 6/y`), and unknowns with units (variables are plain numbers).
 - **Everywhere steps show:** the same ✓ / ✗ marks in the playground, print view, CLI, MCP and exports; LaTeX writes `\Leftrightarrow`. In Engineer mode `⇔` lines are shown without a check.
 
+**Status (2026-12-04): exam mode.**
+- **Setting `examMode`** (`true`/`false`, saved in the notebook). It turns off the substitution lines, unit chains and "check my work", whatever `showWorking`, `checkWork` or an export profile say: an exam exported as a calc report still has no working. Steps (`=`, `⇔`) show nothing, and the formula they continue keeps its result hidden. Other results show as usual, so numeric evaluation and units stay available.
+- **Where:** the playground's **Exam** button (with a banner while it is on; the print view and exports say "exam" in their header), `lemma eval` / `export` / `check`, and MCP, which all read the notebook's setting.
+- **Not yet:** locking it. A student can turn Exam off again; sealing the setting with a teacher's password is part of the teacher tools (G8–G10). Symbolic features have nothing to turn off yet.
+
 #### Steps engine (`lemma-steps`, Rust)
 
 - **Input:** semantic AST + operation (solve for x, simplify, differentiate, evaluate-with-substitution, convert units).

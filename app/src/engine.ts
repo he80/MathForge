@@ -70,7 +70,8 @@ export function loadEngine(): Promise<void> {
 }
 
 /** `units` is `SI`, `SI-mm` or `US`, optionally with the dual-units system: `SI+US`, `SI+none`. */
-export function evaluateSheet(text: string, units: UnitSystem | string, mode: Mode, working: "auto" | "on" | "off" = "auto"): LineResult[] {
+/** `mode` may carry exam mode: `student+exam`. */
+export function evaluateSheet(text: string, units: UnitSystem | string, mode: Mode | `${Mode}+exam`, working: "auto" | "on" | "off" = "auto"): LineResult[] {
   return JSON.parse(evaluate_sheet_with(text, units, mode, working)) as LineResult[];
 }
 

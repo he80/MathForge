@@ -92,7 +92,7 @@ export function PrintView(props: {
       <div className="p-head">
         <h1>{title || "Untitled"}</h1>
         <div className="p-meta">
-          Units: {units} · {mode === "engineer" ? "Engineer" : "Student"} mode · {date}
+          Units: {units} · {mode.startsWith("engineer") ? "Engineer" : "Student"} mode{mode.endsWith("+exam") ? " · exam" : ""} · {date}
         </div>
       </div>
       {rows.map((row, k) => (

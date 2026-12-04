@@ -58,6 +58,8 @@ interface Saved {
   inputs?: boolean;
   /** Dual units: `auto` (on in Engineer mode), a unit system, or `none`. */
   secondary?: string;
+  /** Exam mode: the helps (working, unit chains, step checks) are off. */
+  exam?: boolean;
 }
 
 /** `x₁`, `x₂` …: subscript digits for new names. */
@@ -288,6 +290,9 @@ export function App() {
   const [units, setUnits] = useState<UnitSystem>(saved.units ?? "SI");
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
   const [secondary, setSecondary] = useState(saved.secondary ?? "auto");
+  const [exam, setExam] = useState(saved.exam ?? false);
+  /** The mode as the engine takes it: `student`, or with exam mode, `student+exam`. */
+  const modeParam: Mode | `${Mode}+exam` = exam ? `${mode}+exam` : mode;
   /** Units as the engine takes them: `SI`, or with the dual-units choice, `SI+US`. */
   const unitParam = secondary === "auto" ? units : `${units}+${secondary}`;
   const [help, setHelp] = useState(saved.help ?? false);
@@ -313,7 +318,7 @@ export function App() {
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Unsaved-changes tracking: compare with the state at the last save / open / new.
-  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary });
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const dirty = savedSnapshot !== snapshot;
   // State when the page was last opened, created, loaded or saved: replacing the page asks for
@@ -328,8 +333,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary }));
-  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam]);
 
   useEffect(() => {
     if (!toast) return;
@@ -351,7 +356,7 @@ export function App() {
     boxes.length === 0 ||
     window.confirm("This page has changes that are not saved to a file. Continue anyway?");
 
-  const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
+  const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
     pageReplaced.current = true; // a new page starts a new history
     setBoxes(next.boxes);
@@ -367,7 +372,9 @@ export function App() {
     setEditingText(null);
     const sec = next.secondary ?? "auto";
     setSecondary(sec);
-    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec });
+    const ex = next.exam ?? false;
+    setExam(ex);
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex });
     setBaseSnapshot(base);
     setSavedSnapshot(markSaved ? base : null);
   };
@@ -380,7 +387,7 @@ export function App() {
   const loadFile = async (file: File, handle: FileHandle | null) => {
     try {
       const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
-      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string }, handle, c, true);
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean }, handle, c, true);
       setToast({
         text: skipped
           ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
@@ -406,7 +413,7 @@ export function App() {
     fileInput.current?.click();
   };
 
-  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary }, carry.current, ready ? engineVersion() : "0");
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam }, carry.current, ready ? engineVersion() : "0");
 
   const saveFile = async (as: boolean) => {
     setFileMenu(false);
@@ -425,7 +432,7 @@ export function App() {
         setFileHandle(handle);
         const name = handle.name.replace(/\.lemma$/i, "");
         if (name !== title) setTitle(name);
-        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary });
+        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam });
         setSavedSnapshot(saved);
         setBaseSnapshot(saved);
         setToast({ text: `Saved ${handle.name}` });
@@ -536,7 +543,7 @@ export function App() {
   const resultsFast = useMemo(() => {
     const out = new Map<string, LineResult[]>();
     if (!ready) return out;
-    const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, mode, "off");
+    const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, modeParam, "off");
     let offset = 0;
     for (const b of order) {
       const n = b.text.split("\n").length;
@@ -544,19 +551,19 @@ export function App() {
       offset += n;
     }
     return out;
-  }, [ready, order, unitParam, mode]);
+  }, [ready, order, unitParam, modeParam]);
   // …then, when changes pause, the substitution lines of Student mode (BLUEPRINT §2.4), so
   // scrubbing a value or typing never waits for them. A line shows its working only while its
   // text and its result are the ones it was worked out for (never stale numbers).
   type Worked = { text: string; display: string | null; working: PrettyNode | null };
   const [workingRun, setWorkingRun] = useState<Map<string, Worked[]> | null>(null);
   useEffect(() => {
-    if (!ready || mode !== "student") {
+    if (!ready || mode !== "student" || exam) {
       setWorkingRun(null);
       return;
     }
     const timer = window.setTimeout(() => {
-      const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, mode, "on");
+      const all = evaluateSheet(order.map((b) => b.text).join("\n"), unitParam, modeParam, "on");
       const out = new Map<string, Worked[]>();
       let offset = 0;
       for (const b of order) {
@@ -570,7 +577,7 @@ export function App() {
       setWorkingRun(out);
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [ready, order, unitParam, mode]);
+  }, [ready, order, unitParam, mode, exam, modeParam]);
   const resultsByBox = useMemo(() => {
     if (!workingRun) return resultsFast;
     const out = new Map<string, LineResult[]>();
@@ -996,6 +1003,14 @@ export function App() {
               </button>
             ))}
           </div>
+          <button
+            className={`exam-toggle${exam ? " on" : ""}`}
+            aria-pressed={exam}
+            title="Exam mode (for a teacher): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page"
+            onClick={() => setExam(!exam)}
+          >
+            Exam
+          </button>
           {(mode === "engineer" || secondary !== "auto") && (
             <label title="Each result also in a second unit system: 50 MPa (7252 psi)">
               2nd units
@@ -1057,6 +1072,11 @@ export function App() {
           </button>
         </div>
       </header>
+      {exam && (
+        <div className="exam-banner" role="status">
+          <b>Exam mode.</b> Working lines, unit-conversion chains and ✓ / ✗ checks are off, and the result of a formula you continue with <code>=</code> or <code>⇔</code> lines stays hidden. Results of calculations still show.
+        </div>
+      )}
 
       <nav className="palette" aria-label="Insert">
         {SHELVES.map((shelf) => (
@@ -1181,6 +1201,7 @@ export function App() {
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step.</li>
+              <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units.</li>
             </ul>
@@ -1254,7 +1275,7 @@ export function App() {
         results={resultsByBox}
         plots={plots}
         units={units === "SI-mm" ? "SI (mm, MPa)" : units === "US" ? "US customary" : "SI"}
-        mode={mode}
+        mode={modeParam}
         version={ready ? engineVersion() : ""}
       />
     </div>

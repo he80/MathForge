@@ -16,10 +16,18 @@ pub fn engine_version() -> String {
 /// (`SI+US`, `US+none`); without one, Engineer mode shows the other system.
 fn settings(unit_system: &str, mode: &str) -> Settings {
     let (primary, secondary) = unit_system.split_once('+').unwrap_or((unit_system, ""));
+    // `student+exam`: exam mode on top of a mode.
+    let (mode, exam) = match mode.split_once('+') {
+        Some((m, "exam")) => (m, true),
+        _ => (mode, false),
+    };
     let mut pairs = vec![
         ("unitSystem".to_string(), primary.to_string()),
         ("mode".to_string(), mode.to_string()),
     ];
+    if exam {
+        pairs.push(("examMode".to_string(), "true".to_string()));
+    }
     if unit_system.contains('+') {
         pairs.push(("secondaryUnitSystem".to_string(), secondary.to_string()));
     }

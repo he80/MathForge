@@ -194,6 +194,27 @@ textarea:focus-visible {
   background: transparent;
 }
 
+/* Exam mode: a toggle in the toolbar and a banner that cannot be missed. */
+.exam-toggle.on {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #fff;
+}
+
+.exam-banner {
+  padding: 6px 16px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  font-size: 13px;
+}
+
+@media print {
+  .exam-banner {
+    display: none;
+  }
+}
+
 /* Palette: one compact row of menus */
 .palette {
   display: flex;

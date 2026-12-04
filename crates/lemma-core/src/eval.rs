@@ -54,6 +54,10 @@ pub struct Settings {
     /// Check steps of working (`= …` lines) against the line above, and hide the result of the
     /// line they start from ("check my work", Student mode). Off: steps show their values.
     pub check_work: bool,
+    /// Exam mode (BLUEPRINT §2.4): a teacher's setting that turns the helps off. No working
+    /// lines, no unit chains, steps neither checked nor evaluated. It wins over `showWorking`
+    /// and `checkWork`.
+    pub exam: bool,
 }
 
 impl Default for Settings {
@@ -66,6 +70,7 @@ impl Default for Settings {
             secondary: None,
             working: false,
             check_work: false,
+            exam: false,
         }
     }
 }
@@ -75,7 +80,7 @@ impl Settings {
     /// `secondaryUnitSystem` (`SI`, `SI-mm`, `US` or `none`; by default the other system in
     /// Engineer mode and none in Student mode), `pressureReference` (Pa), `sigFigs`,
     /// `exactDigits`, `unitVariant.<name>`, `showWorking` and `checkWork` (`true`/`false`; by
-    /// default on in Student mode).
+    /// default on in Student mode), `examMode` (`true`/`false`; turns both off).
     pub fn from_pairs(pairs: &[(String, String)]) -> Result<Settings, String> {
         let mut s = Settings::default();
         let mut secondary: Option<Option<System>> = None;
@@ -87,6 +92,7 @@ impl Settings {
                 "unitSystem" => s.system = System::parse(v).ok_or_else(bad)?,
                 "showWorking" => working = Some(v.parse().map_err(|_| bad())?),
                 "checkWork" => check_work = Some(v.parse().map_err(|_| bad())?),
+                "examMode" => s.exam = v.parse().map_err(|_| bad())?,
                 "secondaryUnitSystem" => {
                     secondary = Some(match v.as_str() {
                         "none" | "" => None,
@@ -124,6 +130,10 @@ impl Settings {
         };
         s.working = working.unwrap_or(s.mode == Mode::Student);
         s.check_work = check_work.unwrap_or(s.mode == Mode::Student);
+        if s.exam {
+            s.working = false;
+            s.check_work = false;
+        }
         Ok(s)
     }
 }
@@ -2267,7 +2277,7 @@ fn run(
         );
         // The line a chain of steps starts from shows no result while the steps are checked,
         // so the answer stays the student's to find.
-        let head = settings.check_work
+        let head = (settings.check_work || settings.exam)
             && !matches!(p, Ok(Region::Step { .. }))
             && matches!(parsed.get(i + 1), Some(Ok(Region::Step { .. })));
         let unit = result_units.get(i).and_then(|u| u.as_deref());
@@ -2375,6 +2385,10 @@ fn run(
                     for x in &diags {
                         record(&mut results[i], x);
                     }
+                    continue;
+                }
+                // Exam mode: a step is the student's own; nothing is shown for it.
+                if settings.exam {
                     continue;
                 }
                 // Not checking: a step shows its value, like `expr =`.

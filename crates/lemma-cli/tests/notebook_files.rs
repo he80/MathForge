@@ -679,3 +679,35 @@ A = 250 mm²
         "{tex}"
     );
 }
+
+#[test]
+fn exam_mode_keeps_the_helps_off_in_exports() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("exam");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = "F = 12.5 kN\nA = 250 mm²\nσ = F/A == MPa\nL = 12 in\nL == mm\nx = 2·3\n  = 6";
+    let mut nb = notebook("Test", vec![sheet("S", 1000, 0, source)]);
+    let settings = &mut nb.manifest.notebook.settings;
+    settings.insert("mode".into(), json!("student"));
+    settings.insert("examMode".into(), json!(true));
+    let input = dir.join("test.lemma");
+    std::fs::write(&input, lemma_format::write(&nb).unwrap()).unwrap();
+    let path = input.to_string_lossy().into_owned();
+    // Even a calc report: no working, no unit chain, no ✓ / ✗.
+    let (code, tex) = lemma(&[
+        "export",
+        &path,
+        "--to",
+        "tex",
+        "--profile",
+        "calc-report",
+        "-o",
+        "-",
+    ]);
+    assert_eq!(code, 0, "{tex}");
+    assert!(!tex.contains(r"\frac{12.5"), "{tex}");
+    assert!(!tex.contains("25.4"), "{tex}");
+    assert!(!tex.contains(r"\checkmark"), "{tex}");
+    assert!(tex.contains("exam"), "the header says it is an exam: {tex}");
+    let (_, out) = lemma(&["eval", &path]);
+    assert!(out.contains("= 50 MPa") && !out.contains('✓'), "{out}");
+}

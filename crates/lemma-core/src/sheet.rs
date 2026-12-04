@@ -1369,4 +1369,47 @@ T == °F"
             None
         );
     }
+
+    #[test]
+    fn exam_mode_turns_the_helps_off() {
+        let exam = |mode: &str, extra: &[(&str, &str)]| {
+            let mut pairs = vec![
+                ("mode".to_string(), mode.to_string()),
+                ("examMode".to_string(), "true".to_string()),
+            ];
+            pairs.extend(extra.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+            Settings::from_pairs(&pairs).unwrap()
+        };
+        let sheet = "F = 12.5 kN
+A = 250 mm²
+σ = F/A == MPa
+= 12.5 kN / 250 mm²
+L = 12 in
+L == mm
+2x + 3 = 7
+⇔ 2x = 4";
+        for s in [
+            exam("student", &[]),
+            exam("engineer", &[("showWorking", "true")]),
+        ] {
+            assert!(!s.working && !s.check_work, "the exam setting wins");
+            let lines = evaluate_sheet(sheet, &s);
+            assert!(
+                lines
+                    .iter()
+                    .all(|l| l.result.working.is_none() && l.result.check.is_none())
+            );
+            assert_eq!(
+                lines[2].result.display, None,
+                "the formula a step continues stays hidden"
+            );
+            assert_eq!(lines[3].result.display, None, "a step shows nothing");
+            assert_eq!(
+                lines[5].result.display.as_deref(),
+                Some("304.8 mm"),
+                "plain results stay"
+            );
+        }
+        assert!(Settings::from_pairs(&[("examMode".into(), "maybe".into())]).is_err());
+    }
 }

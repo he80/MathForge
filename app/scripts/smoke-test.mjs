@@ -1045,6 +1045,55 @@ try {
   }`);
   console.log("conversion chain:", JSON.stringify(conversion));
   check(/2\.5\s*m/.test(conversion ?? "") && /1000\s*mm/.test(conversion ?? ""), "Student mode writes out a unit conversion: L == mm shows 2.5 m · 1000 mm / 1 m");
+  // 25. Exam mode: the helps are off, a banner says so, and it is saved with the page.
+  const examMode = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const toggle = () => document.querySelector('.exam-toggle').click();
+    area.focus();
+    set(original + '\\nL == mm\\nσ = P/(250 mm²)\\n= 10 kN / 250 mm²');
+    area.blur();
+    await wait(500);
+    const before = { working: document.querySelectorAll('.working').length, checks: box.querySelectorAll('.check').length };
+    toggle();
+    await wait(500);
+    const during = {
+      working: document.querySelectorAll('.working').length,
+      checks: box.querySelectorAll('.check').length,
+      banner: !!document.querySelector('.exam-banner'),
+      head: box.querySelector('[data-line="6"] .res .value')?.textContent ?? null,
+      plain: box.querySelector('[data-line="5"] .res .value')?.textContent ?? null,
+    };
+    const b64 = await window.lemmaPlayground.exportFile();
+    toggle();
+    await wait(200);
+    await window.lemmaPlayground.importFile(b64, 'exam.lemma');
+    await wait(500);
+    const reopened = !!document.querySelector('.exam-banner');
+    toggle();
+    await wait(200);
+    const box2 = document.querySelectorAll('.frame.math')[0];
+    const area2 = box2.querySelector('textarea');
+    area2.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area2, original);
+    area2.dispatchEvent(new Event('input', { bubbles: true }));
+    area2.blur();
+    await wait(300);
+    return { before, during, reopened, after: !!document.querySelector('.exam-banner') };
+  }`);
+  console.log("exam mode:", JSON.stringify(examMode));
+  check(examMode.before.working > 0 && examMode.before.checks > 0, "before the exam: working lines and checks show");
+  check(
+    examMode.during.working === 0 && examMode.during.checks === 0 && examMode.during.banner && examMode.during.head === null && examMode.during.plain === "= 2500 mm",
+    "exam mode: no working, no ✓ / ✗, the continued formula's result hidden, a banner; plain results stay",
+  );
+  check(examMode.reopened && !examMode.after, "exam mode is saved in the file, and can be turned off");
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),
