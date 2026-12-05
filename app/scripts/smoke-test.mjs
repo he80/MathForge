@@ -1222,6 +1222,37 @@ try {
     !lineSolve.engineerButton && lineSolve.engineer.length === 3,
     "Engineer mode: the steps are in the result's ▾ menu",
   );
+  // 28. A derivative has steps too: the rules one at a time, then the value.
+  const derivSteps = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const line = () => box.querySelector('[data-line="6"]');
+    area.focus();
+    set(original + '\\nx = 2\\nd/dx(x³ + 2x) ==');
+    area.blur();
+    await wait(500);
+    const value = line()?.querySelector('.res .value')?.textContent ?? null;
+    line()?.querySelector('.steps-btn')?.click();
+    await wait(200);
+    const why = [...(line()?.querySelectorAll('.steps-why') ?? [])].map(w => w.textContent);
+    line()?.querySelector('.steps-btn')?.click();
+    area.focus();
+    set(original);
+    area.blur();
+    await wait(300);
+    return { value, why };
+  }`);
+  console.log("derivative steps:", JSON.stringify(derivSteps));
+  check(
+    derivSteps.value === "= 14" && derivSteps.why[0] === "sum rule" && derivSteps.why.at(-1) === "at x = 2",
+    "d/dx(x³ + 2x) shows its steps: sum rule … at x = 2",
+  );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

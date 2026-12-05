@@ -798,7 +798,14 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Where it shows:** in the playground, **▸ steps** next to the answer opens the steps under the line (Student mode). In Engineer mode, *Show steps* is in the result's ▾ menu. Exports (LaTeX, Markdown, HTML, DOCX, PDF), the print view and `lemma eval` list the steps under the line when the notebook setting `showSteps` is on. It defaults to on in Student mode and off in Engineer mode, and exam mode forces it off. `lemma eval --json` and MCP results carry `solvedFor` and `steps` (`why`, `math`).
 - **Design change:** the rules live in `lemma-core` (`eval::steps`), not in a separate `lemma-steps` crate, because they need the evaluator and the evaluator would need them back (a dependency cycle). The output is `DerivStep { why, pretty }`, without the rule IDs, i18n keys or highlight paths sketched below. Those come with the next rule sets.
 - **Cost:** about 19 KB of engine code, of which verification is about 3 KB. The engine is 454 KB. The budget is now 500 KB ([ADR-0002](adr/0002-units-engine.md), amendment of 2026-12-05).
-- **Not yet:** derivatives (stage 17b), quadratics, systems, isolating a variable in a formula, and "steps not available" as a visible note.
+- **Not yet:** quadratics, systems, isolating a variable in a formula, and "steps not available" as a visible note.
+
+**Status (2026-12-05): steps for derivatives (stage 17b).**
+- **What:** `d/dx(…)` (and `θ = d/dz(w(z))`) gets steps (`lemma-core/src/eval/calculus.rs`). Functions defined above are put in first ("put in the definition of w"). Then one rule at a time, applied everywhere it fits so the list stays short: constant, `x`, sum, constant factor, product, quotient, power (`xⁿ`, `x^a` with a constant exponent), chain, `aᵘ` and `eᵘ`, `√u`, sin, cos, tan, exp, ln. Then *simplify* (`·1`, `+ 0`, whole numbers multiplied out, a product written `2P·z·(3L − z)`, `x · 1/x` cancelled), and last the value *at x = 2.5 m* as the line shows it. Each step is `= …` with its reason.
+- **Verification:** the engine's derivative stays numeric. Every step must equal it at three values of `x` near the current one (0.83, 1.07 and 1.29 times it), within 1e-6 of the values' size. If any step fails, none is shown. Expressions the rules do not cover (`|x|`, `x^x`, integrals inside) get the value without steps. Not in exam mode.
+- **Where it shows:** as for linear equations (*steps v1* above): ▸ steps in Student mode, the ▾ menu in Engineer mode, and exports and `lemma eval` with `showSteps`.
+- **Cost:** about 27 KB of engine code. The engine is 481 KB of the 500 KB budget.
+- **Not yet:** a symbolic simplifier (the last tidied form can still hold `x − 1 − (x + 1)`), and integrals (§2.4: through the symbolic backend).
 
 #### Steps engine (`lemma-steps`, Rust)
 

@@ -285,9 +285,11 @@ fn line_json(source: &str, r: Option<&SheetLine>) -> Value {
                 o.insert("hint".into(), json!(h));
             }
         }
-        // An equation solved on its line, with its verified working.
+        // An equation solved on its line; the verified working of it or of a derivative.
         if let Some(v) = &l.result.solved_for {
             o.insert("solvedFor".into(), json!(v));
+        }
+        if !l.result.steps.is_empty() {
             let steps: Vec<_> = l
                 .result
                 .steps

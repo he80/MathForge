@@ -18,6 +18,7 @@ use crate::ast::{Expr, Region, RelOp, StepMark};
 use crate::linear::parse_region;
 use crate::numeric;
 
+mod calculus;
 mod steps;
 
 /// Solver mode (SPEC-001 §7.8). Modes never change values.
@@ -2499,6 +2500,15 @@ fn run(
                             (settings.working, formula, &text, &v)
                         {
                             results[i].working = working(e, &env, &shown, settings, q, t);
+                        }
+                        // `d/dx(…)`: the rules that give it, each checked (not in exam mode,
+                        // nor for the head of the student's own steps).
+                        if let (Some(Expr::Derivative { var, body }), Some(t), false) =
+                            (formula, &text, settings.exam || head)
+                        {
+                            let at = shown.get(var).map(String::as_str);
+                            results[i].steps =
+                                calculus::derivative(settings, var, body, at, t, &env);
                         }
                         if let (Some(n), Some(t)) = (defines, &text) {
                             shown.insert(n.clone(), t.clone());

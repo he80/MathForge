@@ -139,7 +139,8 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
         Sub(a, b) => row(vec![wrap(a, 1, depth), text("op", "−"), right(b, 2, depth)]),
         Mul(a, b) => {
             let (l, r) = (wrap(a, 2, depth), right(b, 3, depth));
-            if matches!(**a, Num(_)) && starts_with_name(b) {
+            // `2x`, but `1 · ln(x)`: a lone 1 written against a name reads as part of it.
+            if matches!(&**a, Num(n) if n != "1") && starts_with_name(b) {
                 row(vec![l, r])
             } else {
                 row(vec![l, text("op", "·"), r])
@@ -303,6 +304,20 @@ pub fn region(r: &Region) -> Pretty {
     }
 }
 
+/// `d/dx` for the display of a derivative's `d over dx`.
+fn derivative(p: &Pretty) -> Option<String> {
+    let Pretty::Frac(top, bottom) = p else {
+        return None;
+    };
+    let (Pretty::Text("fn", d), Pretty::Row(v)) = (top.as_ref(), bottom.as_ref()) else {
+        return None;
+    };
+    match v.as_slice() {
+        [Pretty::Text("fn", d2), x] if d == "d" && d2 == "d" => Some(format!("d/d{}", plain(x))),
+        _ => None,
+    }
+}
+
 /// One line of plain text for a display tree (`2x + 3 = 7`, `x = (7 − 3)/2`, `A = F/σ`), for
 /// terminal output and plain-text reports.
 pub fn plain(p: &Pretty) -> String {
@@ -342,13 +357,20 @@ pub fn plain(p: &Pretty) -> String {
             let mut out = String::new();
             for (i, item) in items.iter().enumerate() {
                 let part = plain(item);
-                // `2x`, not `2 x`: a number written against a name; `−6`, not `− 6`.
+                // `2x`, not `2 x`: a number written against a name; `−6`, not `− 6`;
+                // `ln(x)` and `d/dx(x³)`, not `ln (x)`.
                 let tight = i > 0
                     && ((matches!(items[i - 1], Pretty::Text("num", _))
                         && matches!(
                             item,
-                            Pretty::Text("id" | "const", _) | Pretty::Sub(..) | Pretty::Paren(_)
+                            Pretty::Text("id" | "const", _)
+                                | Pretty::Sub(..)
+                                | Pretty::Sup(..)
+                                | Pretty::Paren(_)
                         ))
+                        || (matches!(item, Pretty::Paren(_))
+                            && (matches!(items[i - 1], Pretty::Text("fn", _))
+                                || derivative(&items[i - 1]).is_some()))
                         || (i == 1 && matches!(&items[0], Pretty::Text("op", s) if s == "−")));
                 if i > 0 && !tight {
                     out.push(' ');
@@ -357,10 +379,22 @@ pub fn plain(p: &Pretty) -> String {
             }
             out
         }
-        Pretty::Frac(a, b) => format!("{}/{}", atom(a), atom(b)),
+        Pretty::Frac(..) if derivative(p).is_some() => derivative(p).unwrap_or_default(),
+        // A denominator of more than one factor is bracketed: `F/(6EI)`, not `F/6EI`.
+        Pretty::Frac(a, b) => match b.as_ref() {
+            Pretty::Row(v) if v.len() > 1 => format!("{}/({})", atom(a), plain(b)),
+            _ => format!("{}/{}", atom(a), atom(b)),
+        },
         Pretty::Sup(a, b) => match sup(&plain(b)) {
             Some(e) => format!("{}{e}", atom(a)),
-            None => format!("{}^{}", atom(a), atom(b)),
+            None => {
+                let e = plain(b);
+                if e.chars().count() == 1 {
+                    format!("{}^{e}", atom(a))
+                } else {
+                    format!("{}^({e})", atom(a))
+                }
+            }
         },
         Pretty::Sub(a, b) => format!("{}_{}", plain(a), plain(b)),
         Pretty::Sqrt(a) => format!("√{}", atom(a)),

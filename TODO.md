@@ -4,20 +4,20 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 17b — steps for derivatives (next, not started)
+## Now: stage 18 — more engineering reference worksheets (next, not started)
 
-Stage 17 shows the steps of a linear equation. Next, the same for `d/dx(…)` (BLUEPRINT §2.4):
+39 worked problems are checked against independent reference values; 200 is the 1.0 target
+(BLUEPRINT §3, `tests/conformance/cases/reference-worksheets.toml`):
 
-- [ ] 1. Derivative rules with their names: sum, constant factor, power, product, quotient, chain,
-      and sin / cos / exp / ln; each step an expression with its reason
-- [ ] 2. Every step checked at sample points (as in stage 17); no step shown that was not checked
-- [ ] 3. The steps under `d/dx(w(x)) ==` in the app, exports and CLI, like stage 17
-- [ ] 4. Engine size stays within the 500 KB budget (454 KB after stage 17)
-- [ ] 5. Tests, docs, commit
+- [ ] 1. 30 more problems, first in the areas with the fewest now (unit conversions 1,
+      dynamics 4, thermodynamics 4)
+- [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`), not MathForge
+- [ ] 3. Fix what the new problems find in the engine
+- [ ] 4. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 18. More engineering reference worksheets (39 now, 200 is the 1.0 target)
+- [ ] 19. Steps for quadratics and for isolating a variable in a formula (`σ = F/A`, solve for A)
 
 ## Later (bigger pieces)
 
@@ -70,3 +70,7 @@ Stage 17 shows the steps of a linear equation. Next, the same for `d/dx(…)` (B
       mode, the ▾ menu in Engineer mode; exports, print and `lemma eval` with `showSteps`. The rules
       live in `lemma-core` (`eval/steps.rs`), not a separate `lemma-steps` crate: they need the
       evaluator, which would need them back
+- [x] 17b. Steps for derivatives: `d/dx(…)` shows the rules one at a time (functions defined
+      above put in, sum, constant factor, product, quotient, power, chain, sin/cos/tan/exp/ln/√),
+      tidied, then the value at x; every step checked against the engine's derivative.
+      Engine size budget raised to 500 KB (engine 481 KB)
