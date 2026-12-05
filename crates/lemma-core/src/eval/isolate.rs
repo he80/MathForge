@@ -1,7 +1,7 @@
 //! Getting the unknown of a one-equation `solve` block on its own (BLUEPRINT §2.4): `σ = F/A`,
 //! solved for A, gives `A = F/σ`. The unknown must appear once. The operations around it are
 //! undone from the outside in, one step each: add ↔ subtract, multiply ↔ divide, a power ↔ its
-//! root. With the other names defined, the block keeps its numeric answer and the steps lead to
+//! root, `e^x` or `exp(x)` ↔ `ln`, `10^x` ↔ `log` (another base `a^x` becomes `x·ln(a)`). With the other names defined, the block keeps its numeric answer and the steps lead to
 //! it; with some not defined, the answer is the formula.
 //!
 //! Every step is checked: with values for the other names (theirs, or sample values in the
@@ -40,6 +40,12 @@ fn neg(e: Expr) -> Expr {
         e => Expr::Neg(b(e)),
     }
 }
+
+fn call(f: &str, x: Expr) -> Expr {
+    Expr::Call(f.into(), vec![x])
+}
+
+const LN: &str = "take the natural logarithm (ln) of both sides";
 
 /// Undoes the outermost operation around `var` in `v`, the side that holds it: the new side
 /// with `var`, the new other side, and why.
@@ -87,6 +93,44 @@ fn undo(var: &str, v: &Expr, o: Expr) -> Option<(Expr, Expr, String)> {
             format!("raise both sides to the power 1/{n}"),
         ),
         Sqrt(x) => (*x.clone(), PowLit(b(o), 2), "square both sides".into()),
+        Call(f, a) if a.len() == 1 && f == "exp" => (a[0].clone(), call("ln", o), LN.into()),
+        Call(f, a) if a.len() == 1 && f == "ln" => (
+            a[0].clone(),
+            call("exp", o),
+            "raise e to the power of each side (exp undoes ln)".into(),
+        ),
+        Call(f, a) if a.len() == 1 && f == "log" => (
+            a[0].clone(),
+            Pow(b(Num("10".into())), b(o)),
+            "raise 10 to the power of each side (it undoes log)".into(),
+        ),
+        Pow(x, y) if !has(x) => match &**x {
+            Ident(e) if e == "e" => (*y.clone(), call("ln", o), LN.into()),
+            Num(t) if t == "10" => (
+                *y.clone(),
+                call("log", o),
+                "take log (base 10) of both sides".into(),
+            ),
+            // `ln(aˣ) = x·ln(a)`; the next step divides.
+            _ => (
+                Mul(y.clone(), b(call("ln", *x.clone()))),
+                call("ln", o),
+                LN.into(),
+            ),
+        },
+        Pow(x, y) if !has(y) => {
+            let t = text(y);
+            let t = if matches!(**y, Mul(..) | Div(..) | Neg(..)) {
+                format!("({t})")
+            } else {
+                t
+            };
+            (
+                *x.clone(),
+                Pow(b(o), b(Div(b(Num("1".into())), y.clone()))),
+                format!("raise both sides to the power 1/{t}"),
+            )
+        }
         _ => return None,
     })
 }
@@ -171,6 +215,18 @@ fn inlined(lhs: &Expr, rhs: &Expr, env: &Env) -> Option<(Expr, Expr)> {
     ))
 }
 
+/// The unknown appears once and each operation around it is undone one-to-one (no square
+/// root, no even power): the equation has one solution at most, whatever the guess.
+pub(super) fn one_solution(var: &str, lhs: &Expr, rhs: &Expr, env: &Env) -> bool {
+    inlined(lhs, rhs, env)
+        .and_then(|(l, r)| rearrange(var, &l, &r))
+        .is_some_and(|(steps, _)| {
+            steps.iter().all(|(why, ..)| {
+                !why.contains("root") && !why.starts_with("raise both sides to the power")
+            })
+        })
+}
+
 /// `solve A:` with the one equation `σ = F/A`, where other names are not defined: the formula
 /// `A = F/σ` and its steps.
 pub(super) fn formula(
@@ -193,19 +249,35 @@ pub(super) fn formula(
         .infer_dims(&others, &[&compare], env)
         .unwrap_or_else(|_| vec![Dim::DIMENSIONLESS; others.len()]);
     const SAMPLES: [f64; 6] = [1.37, 2.71, 0.53, 4.19, 1.83, 3.07];
-    for set in 0..2 {
+    // Two sets where the formula has a value (`ln(a − y)` has none with y > a): the first
+    // three sets, then the same numbers the other way round.
+    let mut good = 0;
+    for set in 0..6usize {
         let mut at = env.clone();
         for (j, (n, dim)) in others.iter().zip(&dims).enumerate() {
+            let k = if set < 3 {
+                2 * set + j
+            } else {
+                (2 * set + 1 + 6 * j).wrapping_sub(j)
+            };
             let q = Quantity {
-                value: Number::Float(SAMPLES[(2 * set + j) % SAMPLES.len()]),
+                value: Number::Float(SAMPLES[k % SAMPLES.len()]),
                 dim: *dim,
                 point: false,
                 kind: None,
             };
             at.vars.insert(n.clone(), Binding::Value(Value::Q(q)));
         }
+        if cx.quantity(&done.1, &at).is_err() {
+            continue;
+        }
         check(settings, var, (&lhs, &rhs), &done, &at)?;
+        good += 1;
+        if good == 2 {
+            break;
+        }
     }
+    (good == 2).then_some(())?;
     let (steps, f) = done;
     let sentence = plain(&equation(&eq(Expr::Ident(var.to_string()), f)));
     Some((sentence, deriv_steps(steps)))
@@ -312,6 +384,56 @@ mod tests {
         .unwrap();
         let r = evaluate_sheet("solve A:\n  σ = F/A", &exam);
         assert_eq!(r[0].result.display, None);
+    }
+
+    #[test]
+    fn logarithms_and_exponentials() {
+        let r = sheet("solve t:\n  T = T_0·e^(−t/τ)");
+        assert_eq!(r[0].result.display.as_deref(), Some("t = −τ · ln(T/T_0)"));
+        assert_eq!(
+            steps(&r[0]),
+            [
+                ("divide both sides by T_0".into(), "e^(−t/τ) = T/T_0".into()),
+                (
+                    "take the natural logarithm (ln) of both sides".into(),
+                    "−t/τ = ln(T/T_0)".into()
+                ),
+                (
+                    "multiply both sides by −1".into(),
+                    "t/τ = −ln(T/T_0)".into()
+                ),
+                (
+                    "multiply both sides by τ".into(),
+                    "t = −τ · ln(T/T_0)".into()
+                ),
+            ]
+        );
+        let r = sheet("solve t:\n  N = N_0·exp(−λ·t)");
+        assert_eq!(r[0].result.display.as_deref(), Some("t = −ln(N/N_0)/λ"));
+        // Another base: ln(2ⁿ) = n·ln(2).
+        let r = sheet("solve n:\n  P = P_0·2^n");
+        assert_eq!(r[0].result.display.as_deref(), Some("n = ln(P/P_0)/ln(2)"));
+        // log is base 10; ln is undone by exp.
+        let r = sheet("solve x:\n  L = 10·log(x/x_0)");
+        assert_eq!(r[0].result.display.as_deref(), Some("x = x_0 · 10^(L/10)"));
+        let r = sheet("solve x:\n  y = ln(x/a)");
+        assert_eq!(r[0].result.display.as_deref(), Some("x = a · exp(y)"));
+        // The formula has a value only where a > y: other sample values are tried.
+        let r = sheet("solve x:\n  y = a − e^x");
+        assert_eq!(r[0].result.display.as_deref(), Some("x = ln(a − y)"));
+        // A power with the unknown in its base.
+        let r = sheet("solve r:\n  A = P·(1 + r)^n");
+        assert_eq!(r[0].result.display.as_deref(), Some("r = (A/P)^(1/n) − 1"));
+        // With values: the time to cool from 70 K above ambient to 30 K, and no warning
+        // about a guess (one solution).
+        let r = sheet("θ_0 = 70 K\nτ = 8 min\nsolve t:\n  30 K = θ_0·e^(−t/τ)");
+        assert_eq!(r[2].result.display.as_deref(), Some("t = 406.7 s"));
+        assert!(r[2].result.diagnostics.is_empty(), "{:?}", r[2].result);
+        let s = steps(&r[2]);
+        assert_eq!(
+            s[s.len() - 2].1,
+            "t = −8 min · ln((30 K)/(70 K))".to_string()
+        );
     }
 
     #[test]

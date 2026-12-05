@@ -1123,6 +1123,11 @@ impl Form {
         }
     }
 
+    /// A plain number whatever the unknowns are (an angle counts as one).
+    fn is_zero(&self) -> bool {
+        self.c[..7].iter().chain(&self.k).all(|v| *v == 0.0)
+    }
+
     fn scaled(&self, p: f64) -> Form {
         Form {
             c: self.c.map(|v| v * p),
@@ -1203,7 +1208,12 @@ impl Infer<'_> {
                 if self.unknowns.iter().any(|u| b.mentions(u))
                     || params.keys().any(|p| b.mentions(p))
                 {
-                    return None;
+                    // `e^(−t/τ)`: the exponent is a plain number, and so is the power of one.
+                    if let Some(f) = sub(self, b) {
+                        self.eqs.push(f);
+                    }
+                    let base = sub(self, a)?;
+                    return base.is_zero().then_some(base);
                 }
                 let p = Ctx {
                     settings,
@@ -2373,8 +2383,12 @@ fn run(
                 }
                 // Defines each unknown at this position (SPEC-001 §8.2); shows `x = …, y = …`.
                 let solved = cx.solve_block(unknowns, constraints, &env);
-                // Independent linear equations have one solution, whatever the guess.
-                if linear.is_some() {
+                // Independent linear equations have one solution, whatever the guess, and so
+                // has `T = T_0·e^(−t/τ)` for t.
+                let once = single
+                    .as_ref()
+                    .is_some_and(|(v, (l, r))| isolate::one_solution(v, l, r, &before));
+                if linear.is_some() || once {
                     cx.diags.retain(|x| x.code != "W-SOLVE-DEFAULT-GUESS");
                 }
                 let solved = solved.and_then(|v| match promoted(settings, &cx.diags) {

@@ -672,7 +672,7 @@ A `solve` region is a container:
    - from `unknowns[].guess` if non-empty;
    - otherwise from the latest preceding definition of the same name (Mathcad-compatible);
    - otherwise `1` in the inferred dimension's coherent SI unit, with `W-SOLVE-DEFAULT-GUESS`.
-   - Two or more equations, all linear in the unknowns and independent, have one solution whatever the guess, so they get no `W-SOLVE-DEFAULT-GUESS`. (One equation keeps it, case 49.)
+   - Two or more equations, all linear in the unknowns and independent, have one solution whatever the guess, so they get no `W-SOLVE-DEFAULT-GUESS`. Nor does one equation where the unknown appears once and every operation around it is undone one-to-one (`F = m·a` for a, `T = T_0·e^(−t/τ)` for t; not a square or another even power, which has a second root): cases 49 and 69.
 4. **Dimension inference:**
    - Unknowns without a dimensional guess get dimension variables; constraints are unified (§6.6) and solved over ℚ.
    - Inconsistent → `E-DIM-SOLVE-INCONSISTENT`.
@@ -917,7 +917,7 @@ These run in CI against the reference core. Linear notation is used for readabil
 | 46 | `x:=2` · `d/dx(x³)=` | `12` |
 | 47 | `Σ_{k=1}^{10} k=` | `55` |
 | 48 | ⟦unknown `x` guess `1`; `x²⩵2`⟧ · `x=` | `1.414` |
-| 49 | `F:=10[N]` · `m:=2[kg]` · ⟦unknown `a`, no guess; `F⩵m·a`⟧ · `a=` | `5 m/s²` (dimension inferred) + `W-SOLVE-DEFAULT-GUESS` |
+| 49 | `F:=10[N]` · `m:=2[kg]` · ⟦unknown `a`, no guess; `F⩵m·a`⟧ · `a=` | `5 m/s²` (dimension inferred); no `W-SOLVE-DEFAULT-GUESS` (one solution) |
 | 50 | `1[Hz]=` result unit `rad/s` | `1 rad/s` + `W-ANGLE-HZ` |
 | 51 | `1[N·m]=` result unit `J` | `1 J` |
 | 52 | `10[psig]=` result unit `kPa` | `≈ 170.3 kPa` + `W-GAUGE-REF` |
@@ -938,6 +938,7 @@ These run in CI against the reference core. Linear notation is used for readabil
 | 66 | Engineer: `1[kg/m s]=` | no value; `W-AMBIGUOUS-SLASH` (**error**) |
 | 67 | Engineer: `T:=20[°C]` · `k:=2T` · `k=` | `W-AFFINE-SCALE` (**error**) on `k:=2T`; `E-UPSTREAM` on `k=` |
 | 68 | Engineer: `1[J/(kg·°C)]=` result unit `J/(kg·K)` | `1 J/(kg·K)` + `I-AFFINE-AS-DELTA` (stays info) |
+| 69 | `E:=100[J]` · `m:=2[kg]` · ⟦unknown `v`, no guess; `E⩵m·v²/2`⟧ · `v=` | `10 m/s` + `W-SOLVE-DEFAULT-GUESS` (a square has two roots) |
 
 **Editor and format invariants (property tests, not table rows):**
 

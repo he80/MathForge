@@ -1351,8 +1351,8 @@ try {
       subs.defined === "σ_y = 250 MPa" && subs.force === "= 50 kN" && subs.subscripts >= 2,
     "subscript template σ_y; materials and mechanics symbols in Templates; F.max = σ.y · 2 cm² = 50 kN",
   );
-  // 31. Solve blocks with steps: two linear equations by elimination, and a quadratic whose
-  // other root is named in a note.
+  // 31. Solve blocks with steps: two and three linear equations by elimination, a quadratic
+  // whose other root is named in a note, and a formula rearranged with a logarithm.
   const blockSteps = await run(`async () => {
     const wait = (ms) => new Promise(r => setTimeout(r, ms));
     const box = document.querySelectorAll('.frame.math')[0];
@@ -1372,7 +1372,9 @@ try {
       return w;
     };
     area.focus();
-    set(original + '\\nsolve x, y:\\n  2x + 3y = 12\\n  x − y = 1\\nsolve s:\\n  s² − 5s + 6 = 0');
+    set(original + '\\nsolve x, y:\\n  2x + 3y = 12\\n  x − y = 1\\nsolve s:\\n  s² − 5s + 6 = 0' +
+      '\\nsolve u, v, w:\\n  u + v + w = 6\\n  2u − v + w = 3\\n  u + 2v − w = 2' +
+      '\\nsolve t_c:\\n  θ = θ_0·e^(−t_c/τ_c)');
     area.blur();
     await wait(500);
     const out = {
@@ -1381,6 +1383,10 @@ try {
       quad: line(n + 3)?.querySelector('.res .value')?.textContent ?? null,
       quadWhy: await why(n + 3),
       note: line(n + 3)?.textContent.includes('I-SOLVE-OTHER-ROOT') ?? false,
+      three: line(n + 5)?.querySelector('.res .value')?.textContent ?? null,
+      threeWhy: await why(n + 5),
+      log: line(n + 9)?.querySelector('.res .value')?.textContent ?? null,
+      logWhy: await why(n + 9),
     };
     area.focus();
     set(original);
@@ -1391,8 +1397,10 @@ try {
   console.log("solve block steps:", JSON.stringify(blockSteps));
   check(
     /x = 3, y = 2/.test(blockSteps.system ?? "") && blockSteps.systemWhy[0]?.startsWith("multiply the second equation by 2") &&
-      /s = 2/.test(blockSteps.quad ?? "") && blockSteps.quadWhy[0] === "factor",
-    "solve x, y: 2x + 3y = 12, x − y = 1 has elimination steps; solve s: a quadratic is factored",
+      /s = 2/.test(blockSteps.quad ?? "") && blockSteps.quadWhy[0] === "factor" &&
+      /u = 1, v = 2, w = 3/.test(blockSteps.three ?? "") && blockSteps.threeWhy.some((w) => w.endsWith("equation (5)")) &&
+      /ln\(/.test(blockSteps.log ?? "") && blockSteps.logWhy.includes("take the natural logarithm (ln) of both sides"),
+    "solve x, y and solve u, v, w have elimination steps (equations (4), (5)); a quadratic is factored; θ = θ₀·e^(−t/τ) is solved for t with ln",
   );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(

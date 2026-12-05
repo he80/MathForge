@@ -151,7 +151,8 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
         Ident(name) => ident(name),
         WithUnit(x, u) => row(vec![wrap(x, 5, depth), unit(u)]),
         Degree(x) => row(vec![wrap(x, 5, depth), text("unit", "°")]),
-        Neg(x) => row(vec![text("op", "−"), wrap(x, 3, depth)]),
+        // `−2b`, `−a·b`: a negated product needs no bracket, a negated sum does.
+        Neg(x) => row(vec![text("op", "−"), wrap(x, 2, depth)]),
         Add(a, b) => row(vec![wrap(a, 1, depth), text("op", "+"), right(b, 2, depth)]),
         Sub(a, b) => row(vec![wrap(a, 1, depth), text("op", "−"), right(b, 2, depth)]),
         Mul(a, b) => {
@@ -409,6 +410,10 @@ pub fn plain(p: &Pretty) -> String {
         Pretty::Frac(..) if derivative(p).is_some() => derivative(p).unwrap_or_default(),
         // A denominator of more than one factor is bracketed: `F/(6EI)`, not `F/6EI`.
         Pretty::Frac(a, b) => match b.as_ref() {
+            // `ln(2)` is one factor.
+            Pretty::Row(v) if v.len() == 2 && matches!(&v[0], Pretty::Text("fn", _)) => {
+                format!("{}/{}", atom(a), plain(b))
+            }
             Pretty::Row(v) if v.len() > 1 => format!("{}/({})", atom(a), plain(b)),
             _ => format!("{}/{}", atom(a), atom(b)),
         },

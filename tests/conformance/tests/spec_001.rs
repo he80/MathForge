@@ -13,8 +13,8 @@ fn suite() -> Suite {
 fn case_file_matches_spec_table() {
     let s = suite();
     assert_eq!(s.spec, "SPEC-001");
-    // SPEC-001 §11 lists cases 1–68 plus 54b.
-    assert_eq!(s.cases.len(), 69);
+    // SPEC-001 §11 lists cases 1–69 plus 54b.
+    assert_eq!(s.cases.len(), 70);
 }
 
 #[test]

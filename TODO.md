@@ -4,13 +4,7 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 24 — more steps
-
-- [ ] 1. Steps for three linear equations
-- [ ] 2. Logarithms and exponentials when rearranging a formula (`solve t:` with `T = T_0·e^(−t/τ)`)
-- [ ] 3. Tests, docs, commit
-
-## Next stages
+## Now: stage 25 — sign-off of the reference worksheets
 
 - [ ] 25. A second tool and a domain specialist signing the reference worksheets off (BLUEPRINT §3.2)
 
@@ -91,3 +85,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       them. Fixed: `5 m/s²` after names `m` and `s` was silently 5·m/s² (now `E-UNIT-OR-NAME`
       with both bracketed forms); `T_h_in` (subscript h,in); no 2π warning on times, torques and
       energies; the stokes (`cSt`). Engine budget 600 KB
+- [x] 24. Steps for three linear equations (equations (4) and (5), then back-substitution), and
+      logarithms and exponentials when rearranging (`T = T_0·e^(−t/τ)` gives
+      `t = −τ · ln(T/T_0)`). An unknown in an exponent is inferred dimensionless there; no
+      default-guess warning when the equation has one solution

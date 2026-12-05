@@ -12,6 +12,9 @@
 //! 3. solve for the unknown left (the steps for one linear equation);
 //! 4. put its value into an equation and solve that for the other.
 //!
+//! Three equations: one unknown is eliminated from two of them with the third (the pivot), the
+//! two new equations (4) and (5) are solved as above, and both values go into the pivot.
+//!
 //! Every equation shown is checked at sample values to be the right combination of the
 //! equations typed (with the numbers as shown). If one is not, there are no steps.
 
@@ -212,21 +215,21 @@ impl<'a> System<'a> {
         }
     }
 
-    /// `l = r` is `w₀·(first) + w₁·(second)`, as `lhs − rhs`, at sample values; with `fix`, one
-    /// unknown is held at a value in both.
+    /// `l = r` is the combination `w` of the typed equations (as `lhs − rhs`) at sample values,
+    /// with the unknowns in `fix` held at their values in both.
     fn combines(
         &self,
         (l, r): &(Expr, Expr),
-        w: [f64; 2],
-        fix: Option<(usize, &Number)>,
+        w: &[f64],
+        fix: &[(usize, Number)],
         rounded: bool,
     ) -> bool {
         let tol = if rounded { 2e-3 } else { 1e-9 };
         let ctx = (self.names, self.dims.as_slice());
         (1..4).all(|k| {
-            let mut p = sample(k, 2);
-            if let Some((j, v)) = fix {
-                p[j] = v.clone();
+            let mut p = sample(k, self.names.len());
+            for (j, v) in fix {
+                p[*j] = v.clone();
             }
             let step = residuals(self.settings, &[(l.clone(), r.clone())], ctx, &p, self.env);
             let base = residuals(self.settings, self.eqs, ctx, &p, self.env);
@@ -234,25 +237,29 @@ impl<'a> System<'a> {
                 return false;
             };
             let s = step[0].value.to_f64();
-            let parts = [w[0] * base[0].value.to_f64(), w[1] * base[1].value.to_f64()];
-            let scale = (parts[0].abs() + parts[1].abs()).max(s.abs()).max(1e-300);
-            (s - parts[0] - parts[1]).abs() <= tol * scale
+            let parts: Vec<f64> = w
+                .iter()
+                .zip(&base)
+                .map(|(w, b)| w * b.value.to_f64())
+                .collect();
+            let scale = parts.iter().map(|p| p.abs()).sum::<f64>();
+            (s - parts.iter().sum::<f64>()).abs() <= tol * scale.max(s.abs()).max(1e-300)
         })
     }
 
-    /// `a·x + b·y = k` with these coefficients, checked to be `w₀·(first) + w₁·(second)`.
-    fn checked(&self, row: &[Quantity], k: &Quantity, w: [f64; 2]) -> Option<(Expr, Expr)> {
+    /// `Σ a[j]·xⱼ = k`, checked to be the combination `w` of the typed equations.
+    fn row(&self, name: String, a: Vec<Quantity>, k: Quantity, w: Vec<f64>) -> Option<Row> {
         let mut lhs: Option<Expr> = None;
         let mut rounded = false;
-        for (a, var) in row.iter().zip(self.names) {
-            if a.value.is_zero() {
+        for (q, var) in a.iter().zip(self.names) {
+            if q.value.is_zero() {
                 continue;
             }
-            let minus = a.value.is_negative() && lhs.is_some();
+            let minus = q.value.is_negative() && lhs.is_some();
             let t = steps::term(
                 self.settings,
                 var,
-                &if minus { a.negated() } else { a.clone() },
+                &if minus { q.negated() } else { q.clone() },
             )?;
             rounded |= t.rounded;
             lhs = Some(match lhs {
@@ -261,14 +268,16 @@ impl<'a> System<'a> {
                 Some(e) => Expr::Add(Box::new(e), Box::new(t.expr)),
             });
         }
-        let k = steps::lit(self.settings, k)?;
-        let f = (lhs?, k.expr);
-        self.combines(&f, w, None, rounded || k.rounded)
-            .then_some(f)
+        let kl = steps::lit(self.settings, &k)?;
+        let f = (lhs?, kl.expr);
+        self.combines(&f, &w, &[], rounded || kl.rounded)
+            .then_some(Row { name, a, k, w, f })
     }
 
     /// Adds the steps that solve linear `f` for unknown `j`, which must end at its value as
-    /// shown; the first reason starts with `from`.
+    /// shown; the first reason starts with `from`. With rounded numbers put in, the value may
+    /// differ from the block's in the last digit (within 2e-3): the last step then shows the
+    /// block's value.
     fn solve_one(
         &self,
         out: &mut Vec<DerivStep>,
@@ -280,12 +289,26 @@ impl<'a> System<'a> {
         let steps::Outcome::Solved {
             sentence,
             mut steps,
+            value,
             ..
         } = steps::solve_linear(self.settings, l, r, None, self.env)
         else {
             return None;
         };
-        (sentence == steps::sentence(&self.names[j], &shown[j])).then_some(())?;
+        if sentence != steps::sentence(&self.names[j], &shown[j]) {
+            let block = literal(&shown[j])?;
+            let mut cx = Ctx {
+                settings: self.settings,
+                diags: Vec::new(),
+            };
+            let (b, v) = (
+                cx.quantity(&block, self.env).ok()?.value.to_f64(),
+                value.value.to_f64(),
+            );
+            ((b - v).abs() <= 2e-3 * b.abs().max(v.abs()).max(1e-300)).then_some(())?;
+            let name = Expr::Ident(self.names[j].clone());
+            steps.last_mut()?.pretty = equation(&eq(name, block));
+        }
         if let Some(s) = steps.first_mut() {
             s.why.insert_str(0, from);
         }
@@ -293,150 +316,264 @@ impl<'a> System<'a> {
         Some(())
     }
 
-    /// The steps for two equations in two unknowns, ending at the values as the block shows
-    /// them (`shown`, one per unknown); `None` if any step fails its check.
-    pub(super) fn steps(&self, shown: &[String]) -> Option<Vec<DerivStep>> {
-        let [x, y] = self.names else {
-            return None;
+    /// λ = a_o[j]/a_m[j], to take λ times row `m` from row `o`, and how simple it is (0 for 1,
+    /// then a whole number, a fraction, anything else).
+    fn ratio(&self, o: &Row, m: &Row, j: usize) -> Option<(Quantity, String, u8)> {
+        let l = o.a[j].divided_by(&m.a[j], &mut Vec::new()).ok()?;
+        let abs = Quantity {
+            value: l.value.abs(),
+            ..l.clone()
         };
-        const ORD: [&str; 2] = ["first", "second"];
-        let pair = |e: &[(Expr, Expr)]| {
-            let one = |i: usize| equation(&eq(e[i].0.clone(), e[i].1.clone()));
-            Pretty::Row(vec![one(0), Pretty::Text("word", "and".into()), one(1)])
+        let t = steps::lit(self.settings, &abs)?.text;
+        let score = match t.as_str() {
+            "1" => 0,
+            t if t.chars().all(|c| c.is_ascii_digit()) => 1,
+            t if t.contains('/') => 2,
+            _ => 3,
         };
-        let k: Vec<Quantity> = self.c.iter().map(Quantity::negated).collect();
-        let forms = [
-            self.checked(&self.a[0], &k[0], [1.0, 0.0])?,
-            self.checked(&self.a[1], &k[1], [0.0, 1.0])?,
-        ];
-        let mut out = Vec::new();
-        let standard = pair(&forms);
-        if plain(&pair(self.eqs)) != plain(&standard) {
-            let knowns = self.env.vars.keys().any(|n| {
-                !self.names.contains(n)
-                    && self.eqs.iter().any(|(l, r)| l.mentions(n) || r.mentions(n))
-            });
-            let put = if knowns {
-                "put in the known values and "
-            } else {
-                ""
+        Some((l, t, score))
+    }
+
+    /// Row `o` minus λ times row `m`, without unknown `j`, and the step that says so.
+    fn eliminate(
+        &self,
+        (o, m): (&Row, &Row),
+        j: usize,
+        name: String,
+        out: &mut Vec<DerivStep>,
+    ) -> Option<Row> {
+        let (lambda, text, _) = self.ratio(o, m, j)?;
+        let less =
+            |p: &Quantity, q: &Quantity| p.minus(&lambda.times(q, &mut Vec::new()).ok()?).ok();
+        let mut a: Vec<Quantity> =
+            o.a.iter()
+                .zip(&m.a)
+                .map(|(p, q)| less(p, q))
+                .collect::<Option<_>>()?;
+        a[j] = quantity(Number::int(0), a[j].dim);
+        let l = lambda.value.to_f64();
+        let w = o.w.iter().zip(&m.w).map(|(p, q)| p - l * q).collect();
+        let r = self.row(name, a, less(&o.k, &m.k)?, w)?;
+        let times = if text == "1" {
+            String::new()
+        } else if lambda.dim.compatible(&Dim::DIMENSIONLESS) {
+            format!("multiply {} by {text} and ", m.name)
+        } else {
+            // λ = 1/m reads better as dividing by 1 m.
+            let one = quantity(Number::int(1), Dim::DIMENSIONLESS);
+            let inv = one.divided_by(&lambda, &mut Vec::new()).ok()?;
+            let inv = Quantity {
+                value: inv.value.abs(),
+                ..inv
             };
-            out.push(DerivStep {
-                why: format!("{put}write each equation as a·{x} + b·{y} = c"),
-                pretty: standard,
-            });
+            let by = steps::lit(self.settings, &inv)?.text;
+            format!("divide {} by {by} and ", m.name)
+        };
+        let it = if times.is_empty() { &m.name } else { "it" };
+        let (verb, to) = if lambda.value.is_negative() {
+            ("add", "to")
+        } else {
+            ("subtract", "from")
+        };
+        out.push(DerivStep {
+            why: format!("{times}{verb} {it} {to} {}", o.name),
+            pretty: equation(&eq(r.f.0.clone(), r.f.1.clone())),
+        });
+        Some(r)
+    }
+
+    /// Puts the values of the unknowns `known` (as shown) into `row` and solves it for `t`.
+    fn put(
+        &self,
+        out: &mut Vec<DerivStep>,
+        row: &Row,
+        known: &[usize],
+        t: usize,
+        shown: &[String],
+    ) -> Option<()> {
+        let mut f = row.f.clone();
+        let (mut fix, mut said, mut rounded) = (Vec::new(), Vec::new(), false);
+        let mut cx = Ctx {
+            settings: self.settings,
+            diags: Vec::new(),
+        };
+        for &s in known {
+            let (name, v) = (&self.names[s], literal(&shown[s])?);
+            let q = cx.quantity(&v, self.env).ok()?;
+            if !row.a[s].value.is_zero() {
+                f = (
+                    calculus::replace(&f.0, name, &v)?,
+                    calculus::replace(&f.1, name, &v)?,
+                );
+                said.push(steps::sentence(name, &shown[s]));
+                rounded |= shown[s].starts_with('≈') || !q.value.is_exact();
+            }
+            fix.push((s, q.value));
         }
-        let zero = |i: usize, j: usize| self.a[i][j].value.is_zero();
-        let from = |i: usize| format!("from the {} equation: ", ORD[i]);
-        // `s`: the unknown found first.
+        self.combines(&f, &row.w, &fix, rounded).then_some(())?;
+        if said.is_empty() {
+            // The row has only `t`.
+            return self.solve_one(out, &f, t, shown, &format!("from {}: ", row.name));
+        }
+        out.push(DerivStep {
+            why: format!("put {} into {}", said.join(" and "), row.name),
+            pretty: equation(&eq(f.0.clone(), f.1.clone())),
+        });
+        self.solve_one(out, &f, t, shown, "")
+    }
+
+    /// Two equations in the unknowns `act`: eliminate one (or use an equation that has only
+    /// one), solve for the other, and put it back.
+    fn solve2(
+        &self,
+        rows: [&Row; 2],
+        act: [usize; 2],
+        shown: &[String],
+        out: &mut Vec<DerivStep>,
+    ) -> Option<()> {
+        let zero = |i: usize, j: usize| rows[i].a[act[j]].value.is_zero();
+        // `s`: the place in `act` of the unknown found first.
         let s = match [(0, 0), (0, 1), (1, 0), (1, 1)]
             .into_iter()
             .find(|&(i, j)| zero(i, j))
         {
-            // An equation with one unknown: solve it as it is.
             Some((i, j)) => {
-                self.solve_one(&mut out, &forms[i], 1 - j, shown, &from(i))?;
+                let from = format!("from {}: ", rows[i].name);
+                self.solve_one(out, &rows[i].f, act[1 - j], shown, &from)?;
                 1 - j
             }
-            // Eliminate unknown `j`: equation `o` minus λ times equation `m`, λ = a[o][j]/a[m][j];
-            // the simplest λ (1, then a whole number, then a fraction), the first unknown first.
+            // The simplest λ (1, a whole number, a fraction), the first unknown first.
             None => {
-                let score = |t: &str| match t {
-                    "1" => 0,
-                    t if t.chars().all(|c| c.is_ascii_digit()) => 1,
-                    t if t.contains('/') => 2,
-                    _ => 3,
-                };
-                let mut best: Option<(usize, usize, Quantity, String)> = None;
-                for j in 0..2 {
+                let mut best: Option<(u8, usize, usize)> = None;
+                for (j, &x) in act.iter().enumerate() {
                     for m in [1, 0] {
-                        let l = self.a[1 - m][j]
-                            .divided_by(&self.a[m][j], &mut Vec::new())
-                            .ok()?;
-                        let abs = Quantity {
-                            value: l.value.abs(),
-                            ..l.clone()
-                        };
-                        let t = steps::lit(self.settings, &abs)?.text;
-                        if best.as_ref().is_none_or(|b| score(&t) < score(&b.3)) {
-                            best = Some((j, m, l, t));
+                        let (_, _, score) = self.ratio(rows[1 - m], rows[m], x)?;
+                        if best.is_none_or(|b| score < b.0) {
+                            best = Some((score, j, m));
                         }
                     }
                 }
-                let (j, m, lambda, text) = best?;
-                let o = 1 - m;
-                // Unknown `j` is gone.
-                let less = |p: &Quantity, q: &Quantity| {
-                    p.minus(&lambda.times(q, &mut Vec::new()).ok()?).ok()
-                };
-                let mut row = vec![
-                    less(&self.a[o][0], &self.a[m][0])?,
-                    less(&self.a[o][1], &self.a[m][1])?,
-                ];
-                row[j] = quantity(Number::int(0), row[j].dim);
-                let mut w = [0.0; 2];
-                w[o] = 1.0;
-                w[m] = -lambda.value.to_f64();
-                let f = self.checked(&row, &less(&k[o], &k[m])?, w)?;
-                let times = if text == "1" {
-                    String::new()
-                } else {
-                    format!("multiply the {} equation by {text} and ", ORD[m])
-                };
-                let (verb, to) = if lambda.value.is_negative() {
-                    ("add", "to")
-                } else {
-                    ("subtract", "from")
-                };
-                let it = if times.is_empty() {
-                    format!("the {} equation", ORD[m])
-                } else {
-                    "it".into()
-                };
-                out.push(DerivStep {
-                    why: format!("{times}{verb} {it} {to} the {} equation", ORD[o]),
-                    pretty: equation(&eq(f.0.clone(), f.1.clone())),
-                });
-                self.solve_one(&mut out, &f, 1 - j, shown, "")?;
+                let (_, j, m) = best?;
+                let r = self.eliminate((rows[1 - m], rows[m]), act[j], String::new(), out)?;
+                self.solve_one(out, &r.f, act[1 - j], shown, "")?;
                 1 - j
             }
         };
         // The other unknown, from the equation where it is simplest.
         let t = 1 - s;
         let p = (0..2).filter(|&p| !zero(p, t)).min_by(|&p, &q| {
-            let (a, b) = (self.a[p][t].value.abs(), self.a[q][t].value.abs());
+            let (a, b) = (rows[p].a[act[t]].value.abs(), rows[q].a[act[t]].value.abs());
             a.compare(&b).unwrap_or(std::cmp::Ordering::Equal)
         })?;
-        if zero(p, s) {
-            self.solve_one(&mut out, &forms[p], t, shown, &from(p))?;
-            return Some(out);
+        self.put(out, rows[p], &[act[s]], act[t], shown)
+    }
+
+    /// Three equations: eliminate one unknown from two of them with the third (the pivot),
+    /// solve those two, and put both values into the pivot.
+    fn solve3(&self, rows: &[Row], shown: &[String], out: &mut Vec<DerivStep>) -> Option<()> {
+        let zero = |i: usize, j: usize| rows[i].a[j].value.is_zero();
+        // The unknown and pivot with the simplest multiples (an equation without it needs none).
+        let mut best: Option<(u8, usize, usize)> = None;
+        for j in 0..3 {
+            for p in (0..3).filter(|&p| !zero(p, j)) {
+                let mut score = 0;
+                for o in (0..3).filter(|&o| o != p && !zero(o, j)) {
+                    score += self.ratio(&rows[o], &rows[p], j)?.2;
+                }
+                if best.is_none_or(|b| score < b.0) {
+                    best = Some((score, j, p));
+                }
+            }
         }
-        let (name, value) = (&self.names[s], literal(&shown[s])?);
-        let put = (
-            calculus::replace(&forms[p].0, name, &value)?,
-            calculus::replace(&forms[p].1, name, &value)?,
-        );
-        let mut cx = Ctx {
-            settings: self.settings,
-            diags: Vec::new(),
+        let (_, j, p) = best?;
+        let (mut reduced, mut made) = (Vec::new(), 0);
+        for o in (0..3).filter(|&o| o != p) {
+            if zero(o, j) {
+                reduced.push(rows[o].clone());
+                continue;
+            }
+            made += 1;
+            let name = format!("equation ({})", 3 + made);
+            let r = self.eliminate((&rows[o], &rows[p]), j, name.clone(), out)?;
+            out.last_mut()?.why.push_str(&format!(": {name}"));
+            reduced.push(r);
+        }
+        let act: Vec<usize> = (0..3).filter(|&x| x != j).collect();
+        self.solve2([&reduced[0], &reduced[1]], [act[0], act[1]], shown, out)?;
+        self.put(out, &rows[p], &act, j, shown)
+    }
+
+    /// The steps for two or three equations, ending at the values as the block shows them
+    /// (`shown`, one per unknown); `None` if any step fails its check.
+    pub(super) fn steps(&self, shown: &[String]) -> Option<Vec<DerivStep>> {
+        let n = self.names.len();
+        if n > 3 {
+            return None;
+        }
+        let ord = ["first", "second", "third"];
+        let mut rows = Vec::new();
+        for i in 0..n {
+            let mut w = vec![0.0; n];
+            w[i] = 1.0;
+            let name = format!("the {} equation", ord[i]);
+            rows.push(self.row(name, self.a[i].clone(), self.c[i].negated(), w)?);
+        }
+        let all = |fs: Vec<&(Expr, Expr)>| {
+            let mut items = Vec::new();
+            for (i, f) in fs.into_iter().enumerate() {
+                if i > 0 {
+                    items.push(Pretty::Text("word", "and".into()));
+                }
+                items.push(equation(&eq(f.0.clone(), f.1.clone())));
+            }
+            Pretty::Row(items)
         };
-        let v = cx.quantity(&value, self.env).ok()?;
-        let rounded = shown[s].starts_with('≈') || !v.value.is_exact();
-        let mut w = [0.0; 2];
-        w[p] = 1.0;
-        self.combines(&put, w, Some((s, &v.value)), rounded)
-            .then_some(())?;
-        out.push(DerivStep {
-            why: format!(
-                "put {} into the {} equation",
-                steps::sentence(name, &shown[s]),
-                ORD[p]
-            ),
-            pretty: equation(&eq(put.0.clone(), put.1.clone())),
-        });
-        self.solve_one(&mut out, &put, t, shown, "")?;
+        let mut out = Vec::new();
+        let standard = all(rows.iter().map(|r| &r.f).collect());
+        if plain(&all(self.eqs.iter().collect())) != plain(&standard) {
+            let knowns = self.env.vars.keys().any(|v| {
+                !self.names.contains(v)
+                    && self.eqs.iter().any(|(l, r)| l.mentions(v) || r.mentions(v))
+            });
+            let put = if knowns {
+                "put in the known values and "
+            } else {
+                ""
+            };
+            // `a·x + b·y = c`, `a·x + b·y + c·z = d`.
+            let terms: Vec<String> = self
+                .names
+                .iter()
+                .zip(["a", "b", "c"])
+                .map(|(x, k)| format!("{k}·{x}"))
+                .collect();
+            out.push(DerivStep {
+                why: format!(
+                    "{put}write each equation as {} = {}",
+                    terms.join(" + "),
+                    ["c", "d"][n - 2]
+                ),
+                pretty: standard,
+            });
+        }
+        if n == 2 {
+            self.solve2([&rows[0], &rows[1]], [0, 1], shown, &mut out)?;
+        } else {
+            self.solve3(&rows, shown, &mut out)?;
+        }
         Some(out)
     }
+}
+
+/// An equation of the working, `Σ a[j]·xⱼ = k`: its name in the reasons, its form as shown,
+/// and the combination `w` of the typed equations it is.
+#[derive(Clone)]
+struct Row {
+    name: String,
+    a: Vec<Quantity>,
+    k: Quantity,
+    w: Vec<f64>,
+    f: (Expr, Expr),
 }
 
 #[cfg(test)]
@@ -533,6 +670,83 @@ mod tests {
             "engineer",
         );
         assert!(r[1].result.diagnostics.is_empty(), "{:?}", r[1].result);
+    }
+
+    #[test]
+    fn three_equations() {
+        let r = sheet(
+            "solve x, y, z:
+  x + y + z = 6
+  2x − y + z = 3
+  x + 2y − z = 2",
+        );
+        assert_eq!(r[0].result.display.as_deref(), Some("x = 1, y = 2, z = 3"));
+        assert_eq!(
+            steps(&r[0]),
+            pairs(&[
+                (
+                    "subtract the first equation from the second equation: equation (4)",
+                    "x − 2y = −3"
+                ),
+                (
+                    "add the first equation to the third equation: equation (5)",
+                    "2x + 3y = 8"
+                ),
+                (
+                    "multiply equation (4) by 2 and subtract it from equation (5)",
+                    "7y = 14"
+                ),
+                ("divide both sides by 7", "y = 14/7"),
+                ("work out the value", "y = 2"),
+                ("put y = 2 into equation (4)", "x − 2 · 2 = −3"),
+                ("add 4 to both sides", "x = 1"),
+                (
+                    "put x = 1 and y = 2 into the first equation",
+                    "1 + 2 + z = 6"
+                ),
+                ("subtract 3 from both sides", "z = 3"),
+            ])
+        );
+        // Reactions of a beam: an equation without the pivot's unknown is used as it is, and
+        // a multiple with a unit is a division.
+        let r = sheet(
+            "F = 12 kN
+solve R_A, R_B, R_C:
+  R_A + R_B + R_C = F
+  R_B·2 m + R_C·4 m = F·3 m
+  R_A − R_B = 0 kN",
+        );
+        assert_eq!(
+            r[1].result.display.as_deref(),
+            Some("R_A = 2 kN, R_B = 2 kN, R_C = 8 kN")
+        );
+        let s = steps(&r[1]);
+        assert_eq!(
+            s[1],
+            pairs(&[(
+                "subtract the first equation from the third equation: equation (4)",
+                "−2R_B − R_C = −12 kN"
+            )])[0]
+        );
+        assert_eq!(
+            s[2].0,
+            "divide the second equation by 1 m and add it to equation (4)"
+        );
+        assert_eq!(s.last().unwrap().1, "R_A = 2 kN");
+        // Rounded values put back in: the last step shows the block's value.
+        let r = sheet(
+            "solve a, b, c:
+  a + b + c = 6 m
+  a − b = 0 m
+  a + 2c = 5 m",
+        );
+        assert_eq!(
+            r[0].result.display.as_deref(),
+            Some("a = 2.333 m, b = 2.333 m, c = 1.333 m")
+        );
+        let s = steps(&r[0]);
+        assert_eq!(s[0].1, "−2b − c = −6 m");
+        assert_eq!(s.last().unwrap().1, "a = 2.333 m");
     }
 
     #[test]

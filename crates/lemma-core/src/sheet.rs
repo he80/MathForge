@@ -1010,11 +1010,14 @@ mod tests {
         let out = run("solve x ≈ 1:\n  x² = (2");
         assert_eq!(out[1].kind, LineKind::Constraint);
         assert!(out[1].result.diagnostics[0].starts_with("E-PARSE"));
-        // In Engineer mode a default guess withholds the value (SPEC-001 §7.8).
+        // In Engineer mode a default guess withholds the value (SPEC-001 §7.8)…
         let eng = Settings::from_pairs(&[("mode".into(), "engineer".into())]).unwrap();
-        let out = evaluate_sheet("F = 10 N\nm = 2 kg\nsolve a:\n  F = m·a\na ==", &eng);
+        let out = evaluate_sheet("E = 100 J\nm = 2 kg\nsolve v:\n  E = m·v²/2\nv ==", &eng);
         assert_eq!(out[2].result.display, None);
         assert_eq!(out[4].result.diagnostics, ["E-UPSTREAM"]);
+        // …unless the equation has one solution, whatever the guess.
+        let out = evaluate_sheet("F = 10 N\nm = 2 kg\nsolve a:\n  F = m·a\na ==", &eng);
+        assert_eq!(out[4].result.display.as_deref(), Some("5 m/s²"));
     }
 
     #[test]

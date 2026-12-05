@@ -329,7 +329,7 @@ id = "049"
 title = "solve block infers the unknown's dimension"
 regions = ["F:=10[N]", "m:=2[kg]", "⟦a; F⩵m·a⟧", "a="]
 expect = "5 m/s²"
-diagnostics = [{ code = "W-SOLVE-DEFAULT-GUESS", at = 2 }]
+diagnostics = []
 
 [[case]]
 id = "050"
@@ -487,3 +487,10 @@ settings = { mode = "engineer", secondaryUnitSystem = "none" }
 result_unit = "J/(kg·K)"
 expect = "1 J/(kg·K)"
 diagnostics = [{ code = "I-AFFINE-AS-DELTA", severity = "info" }]
+
+[[case]]
+id = "069"
+title = "a solve block with more than one solution and no guess warns"
+regions = ["E:=100[J]", "m:=2[kg]", "⟦v; E⩵m·v²/2⟧", "v="]
+expect = "10 m/s"
+diagnostics = [{ code = "W-SOLVE-DEFAULT-GUESS", at = 2 }]
