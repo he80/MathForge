@@ -8,17 +8,16 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 - [ ] 1. 71 more problems to reach 200, controls among them (BLUEPRINT §3.2)
 - [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`)
-- [ ] 3. Fix what the new problems find in the engine (the engine is 0.3 KB under its 540 KB
-      budget: make room before adding code)
+- [ ] 3. Fix what the new problems find in the engine (engine budget now 600 KB)
 - [ ] 4. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 24. Make room in the engine budget (find what links in code it does not need)
-- [ ] 25. Steps for three linear equations, and for logarithms and exponentials when rearranging
+- [ ] 24. Steps for three linear equations, and for logarithms and exponentials when rearranging
 
 ## Later (bigger pieces)
 
+- [ ] Engine size: find code that is linked in but not needed (Rust's float formatting?)
 - [ ] Reactive engine: re-evaluate only what a change affects
 - [ ] Undo as an op log with transactions (SPEC-001 §9), replacing the snapshot history
 - [ ] Auto-plot as a notebook setting (`settings.autoPlot`), not only a playground preference

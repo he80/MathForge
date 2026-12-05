@@ -60,3 +60,9 @@ The budget is raised to **500 KB**, which leaves room for the next step rules (d
 Decided with the project owner. Steps for quadratics and for solving a formula for one of its names (stage 19) brought the engine to **513.6 KB**. Measured with function names kept: the quadratic steps are about 18 KB and the rearranging about 9 KB; 18 KB more was `str::parse::<f64>`, which pulled Rust's float parser in and was removed. `wasm-opt -Oz` already runs, the unit tables are already compiled, and a rewrite for size would save a few KB, not 14. Compressed, the engine grows from 207 KB to 215 KB (about 4 %).
 
 The budget is raised to **540 KB**, so the next step rules fit without another revision. As before, the revision after this one should start from measurements and consider splitting the engine once it is served separately.
+
+## Amendment (2026-12-06, stage 22): budget 600 KB
+
+Decided with the project owner. Steps in solve blocks and for two linear equations, and the check that linear equations are independent (stage 22), brought the engine to **539.7 KB**, 0.3 KB under the 540 KB budget. Measured with function names kept: the linear-system code is about 12 KB (reading and the independence check 4 KB, the steps 7 KB), and the one-equation steps it reuses are now a function of their own (11 KB) instead of being inlined. Merging two steps into one saved 1.5 KB; keeping functions apart (`#[inline(never)]`) did not help.
+
+The budget is raised to **600 KB**, room for the fixes the remaining reference worksheets find and the next step rules. As before, the next revision should start from measurements, look for code that is linked in but not needed (Rust's float formatting is one candidate), and consider splitting the engine once it is served separately.
