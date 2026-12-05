@@ -19,7 +19,7 @@ run("wasm-bindgen", [
 ]);
 
 // Shrink the shipped wasm with Binaryen's wasm-opt (npm "binaryen", Apache-2.0), then enforce
-// the size budget on the file that actually ships (ADR-0002: 460 KB since 2026-12-05).
+// the size budget on the file that actually ships (ADR-0002: 500 KB since 2026-12-05).
 const wasmPath = join(out, "lemma_wasm_bg.wasm");
 const wasmOpt = fileURLToPath(new URL("../node_modules/binaryen/bin/wasm-opt", import.meta.url));
 execFileSync(process.execPath, [
@@ -28,7 +28,7 @@ execFileSync(process.execPath, [
   "--enable-mutable-globals", "--enable-multivalue", "--enable-reference-types",
   wasmPath, "-o", wasmPath,
 ], { stdio: "inherit" });
-const BUDGET = 460_000; // ADR-0002 (revised 2026-12-05, pending the owner's confirmation)
+const BUDGET = 500_000; // ADR-0002 (revised 2026-12-05 with the project owner)
 const size = statSync(wasmPath).size;
 console.log(`engine wasm: ${size} bytes (budget ${BUDGET})`);
 if (size > BUDGET) {

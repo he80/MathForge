@@ -12,8 +12,7 @@ Stage 17 shows the steps of a linear equation. Next, the same for `d/dx(…)` (B
       and sin / cos / exp / ln; each step an expression with its reason
 - [ ] 2. Every step checked at sample points (as in stage 17); no step shown that was not checked
 - [ ] 3. The steps under `d/dx(w(x)) ==` in the app, exports and CLI, like stage 17
-- [ ] 4. Engine size: steps v1 took the engine to 454 KB (budget 460 KB, pending your OK in
-      ADR-0002); find room before adding rules, or decide a new budget
+- [ ] 4. Engine size stays within the 500 KB budget (454 KB after stage 17)
 - [ ] 5. Tests, docs, commit
 
 ## Next stages
