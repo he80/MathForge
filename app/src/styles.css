@@ -1333,6 +1333,12 @@ kbd {
   margin: 0 0.35em;
 }
 
+/* "or" between the solutions of a quadratic */
+.m-word {
+  font-style: normal;
+  margin: 0 0.8em;
+}
+
 .m-delim {
   color: var(--op);
   font-size: 1.1em;

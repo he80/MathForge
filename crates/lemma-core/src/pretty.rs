@@ -113,6 +113,17 @@ fn starts_with_name(e: &Expr) -> bool {
     }
 }
 
+/// A factor that a bracketed sum is written against: `2(x − 1)`, `3x(x − 4)`,
+/// `(x − 2)(x − 3)`. Not a lone name: `w(x − 1)` reads as a call.
+fn tight_left(e: &Expr) -> bool {
+    match e {
+        Expr::Num(n) => n != "1",
+        Expr::Add(..) | Expr::Sub(..) => true,
+        Expr::Mul(x, y) => matches!((&**x, &**y), (Expr::Num(n), Expr::Ident(_)) if n != "1"),
+        _ => false,
+    }
+}
+
 fn args(list: &[Expr]) -> Pretty {
     let mut items = Vec::new();
     for (i, a) in list.iter().enumerate() {
@@ -140,7 +151,11 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
         Mul(a, b) => {
             let (l, r) = (wrap(a, 2, depth), right(b, 3, depth));
             // `2x`, but `1 · ln(x)`: a lone 1 written against a name reads as part of it.
-            if matches!(&**a, Num(n) if n != "1") && starts_with_name(b) {
+            // A bracketed sum is written against a number or another bracket: `2(x − 1)`,
+            // `(x − 2)(x − 3)`.
+            if matches!(&**a, Num(n) if n != "1") && starts_with_name(b)
+                || (matches!(**b, Add(..) | Sub(..)) && tight_left(a))
+            {
                 row(vec![l, r])
             } else {
                 row(vec![l, text("op", "·"), r])
@@ -369,9 +384,15 @@ pub fn plain(p: &Pretty) -> String {
                                 | Pretty::Paren(_)
                         ))
                         || (matches!(item, Pretty::Paren(_))
-                            && (matches!(items[i - 1], Pretty::Text("fn", _))
-                                || derivative(&items[i - 1]).is_some()))
-                        || (i == 1 && matches!(&items[0], Pretty::Text("op", s) if s == "−")));
+                            && (!matches!(
+                                items[i - 1],
+                                Pretty::Text("op" | "eq" | "rel" | "word", _)
+                            ) || derivative(&items[i - 1]).is_some()))
+                        || (i == 1 && matches!(&items[0], Pretty::Text("op", s) if s == "−" || s == "±"))
+                        // `1/R_1`, not `1 / R_1`.
+                        || [item, &items[i - 1]]
+                            .iter()
+                            .any(|p| matches!(p, Pretty::Text("op", s) if s == "/")));
                 if i > 0 && !tight {
                     out.push(' ');
                 }

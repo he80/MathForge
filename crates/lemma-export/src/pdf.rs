@@ -307,6 +307,7 @@ fn math(fonts: &Fonts, p: &Pretty, size: f64) -> MBox {
                     glyphs(fonts, s, Style::Regular, size, ACCENT, 0.35 * em, 0.35 * em)
                 }
                 "fn" => glyphs(fonts, s, Style::Regular, size, INK, 0.0, 0.08 * em),
+                "word" => glyphs(fonts, s, Style::Regular, size, INK, 0.8 * em, 0.8 * em),
                 "const" if s.chars().count() == 1 && s != "e" => {
                     glyphs(fonts, s, Style::Italic, size, INK, 0.0, 0.0)
                 }

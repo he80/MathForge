@@ -101,7 +101,7 @@ pub(super) fn derivative(
 
 /// `e` with calls of functions defined above replaced by their formulas (arguments put in for
 /// the parameters), and `a(b)` that is not a call written as the product it is.
-fn inline(e: &Expr, env: &Env, names: &mut Vec<String>, depth: u8) -> Option<Expr> {
+pub(super) fn inline(e: &Expr, env: &Env, names: &mut Vec<String>, depth: u8) -> Option<Expr> {
     use Expr::*;
     let mut s = |x: &Expr| inline(x, env, names, depth);
     Some(match e {
@@ -145,7 +145,7 @@ fn inline(e: &Expr, env: &Env, names: &mut Vec<String>, depth: u8) -> Option<Exp
 }
 
 /// `e` with the name `p` replaced by `a` (a function's parameter by its argument).
-fn replace(e: &Expr, p: &str, a: &Expr) -> Option<Expr> {
+pub(super) fn replace(e: &Expr, p: &str, a: &Expr) -> Option<Expr> {
     use Expr::*;
     let s = |x: &Expr| replace(x, p, a);
     Some(match e {
@@ -331,7 +331,7 @@ fn apply(e: &Expr, var: &str, why: &str) -> Expr {
 }
 
 /// Tidies a result: `·1`, `+ 0`, `0·…`, `x¹`, products of whole numbers, signs in front.
-fn simplify(e: &Expr) -> Expr {
+pub(super) fn simplify(e: &Expr) -> Expr {
     let mut cur = e.clone();
     for _ in 0..8 {
         let next = tidy(&cur);

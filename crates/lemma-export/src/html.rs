@@ -35,6 +35,9 @@ pub fn mathml(p: &Pretty) -> String {
                     "<mspace width=\"0.2em\"></mspace><mi mathvariant=\"normal\" class=\"u\">{s}</mi>"
                 ),
                 "fn" => format!("<mi>{s}</mi><mo>&#x2061;</mo>"),
+                "word" => format!(
+                    "<mspace width=\"1em\"></mspace><mtext>{s}</mtext><mspace width=\"1em\"></mspace>"
+                ),
                 "const" if s == "e" => "<mi mathvariant=\"normal\">e</mi>".into(),
                 "const" => format!("<mi>{s}</mi>"),
                 "hole" => "<mi class=\"hole\">□</mi>".into(),

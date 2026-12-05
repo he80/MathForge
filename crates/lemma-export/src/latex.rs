@@ -208,6 +208,7 @@ pub fn pretty(p: &Pretty) -> String {
             }
             "unit" => unit(s),
             "fn" => function(s),
+            "word" => format!(r"\quad\text{{{s}}}\quad"),
             "const" if s == "e" => "\\mathrm{e}".into(),
             "op" if s == "," => ",\\,".into(),
             "big" if s == "∫" => "\\int".into(),

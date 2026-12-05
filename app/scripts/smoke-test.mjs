@@ -1253,6 +1253,42 @@ try {
     derivSteps.value === "= 14" && derivSteps.why[0] === "sum rule" && derivSteps.why.at(-1) === "at x = 2",
     "d/dx(x³ + 2x) shows its steps: sum rule … at x = 2",
   );
+  // 29. A quadratic is solved on its line (factored, both roots, "or" between them), and a
+  // one-equation solve block rearranges a formula for its unknown.
+  const quadSteps = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const line = (n) => box.querySelector('[data-line="' + n + '"]');
+    area.focus();
+    set(original + '\\nx² − 5x + 6 = 0\\nsolve A:\\n  σ = F/A');
+    area.blur();
+    await wait(500);
+    const value = line(5)?.querySelector('.res .value')?.textContent ?? null;
+    line(5)?.querySelector('.steps-btn')?.click();
+    await wait(200);
+    const why = [...(line(5)?.querySelectorAll('.steps-why') ?? [])].map(w => w.textContent);
+    const or = line(5)?.querySelectorAll('.steps-panel .m-word').length ?? 0;
+    line(5)?.querySelector('.steps-btn')?.click();
+    const formula = line(6)?.querySelector('.res .value')?.textContent ?? null;
+    const formulaSteps = !!line(6)?.querySelector('.steps-btn');
+    area.focus();
+    set(original);
+    area.blur();
+    await wait(300);
+    return { value, why, or, formula, formulaSteps };
+  }`);
+  console.log("quadratic and rearranging:", JSON.stringify(quadSteps));
+  check(
+    quadSteps.value === "x = 2 or x = 3" && quadSteps.why[0] === "factor" && quadSteps.or >= 2 &&
+      quadSteps.formula === "A = F/σ" && quadSteps.formulaSteps,
+    "x² − 5x + 6 = 0 is factored (x = 2 or x = 3); solve A: σ = F/A gives A = F/σ with steps",
+  );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

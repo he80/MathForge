@@ -19,6 +19,7 @@ use crate::linear::parse_region;
 use crate::numeric;
 
 mod calculus;
+mod isolate;
 mod steps;
 
 /// Solver mode (SPEC-001 §7.8). Modes never change values.
@@ -2312,6 +2313,27 @@ fn run(
                 unknowns,
                 constraints,
             }) => {
+                // One unknown in one equation, with other names in it not defined: the formula
+                // for the unknown (`solve A:` with `σ = F/A` gives `A = F/σ`), with its steps.
+                let single = match (unknowns.as_slice(), constraints.as_slice()) {
+                    ([(var, _)], [c]) => as_equation(c).map(|e| (var, e)),
+                    _ => None,
+                };
+                if let Some((var, (l, r))) = &single {
+                    if free_variables(&[l, r], &env).iter().any(|n| n != *var) {
+                        if settings.exam {
+                            continue;
+                        }
+                        if let Some((sentence, steps)) = isolate::formula(settings, var, l, r, &env)
+                        {
+                            let res = &mut results[i];
+                            res.display = Some(sentence);
+                            res.solved_for = Some(var.to_string());
+                            res.steps = steps;
+                            continue;
+                        }
+                    }
+                }
                 // Defines each unknown at this position (SPEC-001 §8.2); shows `x = …, y = …`.
                 let solved =
                     cx.solve_block(unknowns, constraints, &env).and_then(|v| {
@@ -2339,6 +2361,13 @@ fn run(
                         results[i].display = Some(parts.join(", "));
                         if let [(_, q)] = values.as_slice() {
                             results[i].dim = Some(q.dim);
+                            let t = single.as_ref().and_then(|(var, _)| shown.get(*var));
+                            if let (Some((var, (l, r))), Some(t), false) =
+                                (&single, t, settings.exam)
+                            {
+                                results[i].steps =
+                                    isolate::steps_to(settings, var, (l, r), &env, &shown, (q, t));
+                            }
                         }
                     }
                     Err(e) => {

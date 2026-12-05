@@ -63,7 +63,11 @@ pub fn severity(code: &str, mode: Mode) -> Severity {
 pub const CATALOG: &[(&str, &str)] = &[
     (
         "E-SOLVE-NONLINEAR",
-        "An equation in a name that is not defined is solved on its line only when it is linear in it (no x², 1/x or sin x). Use a solve block (`solve x:`) or root(…) for the others.",
+        "An equation in a name that is not defined is solved on its line when it is linear or quadratic in it (not 1/x, x³ or sin x). Use a solve block (`solve x:`) or root(…) for the others.",
+    ),
+    (
+        "E-EQ-NO-REAL-SOLUTION",
+        "A quadratic a·x² + b·x + c = 0 has no real solution when b² − 4ac is negative: its graph does not cross zero. Check the signs in the equation.",
     ),
     (
         "E-EQ-NO-SOLUTION",

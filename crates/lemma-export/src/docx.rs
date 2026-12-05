@@ -171,6 +171,7 @@ fn omml(p: &Pretty) -> String {
             // Units, function names and constants are upright; a thin space sets units apart.
             "unit" if s != "°" => mrun(&format!("\u{2009}{s}"), true),
             "unit" | "fn" | "const" => mrun(s, true),
+            "word" => mrun(&format!("\u{2003}{s}\u{2003}"), true),
             _ => mrun(s, false),
         },
         Pretty::Row(items) => {

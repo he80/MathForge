@@ -4,16 +4,17 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 19 — steps for quadratics and for isolating a variable (next, not started)
+## Now: stage 20 — engineering symbols and subscripts in the templates (next, not started)
 
-- [ ] 1. Quadratics: `x² − 5x + 6 = 0` solved on its line, both roots, with the formula steps
-      (or factoring when the roots are whole numbers), each step checked like the linear ones
-- [ ] 2. Isolating a variable in a formula: `σ = F/A`, solve for A, with units
-- [ ] 3. Help, docs, tests, commit
+- [ ] 1. Material and mechanical engineering symbols in *Math ▾ Templates* (σ, τ, ε, E, ν, μ, δ,
+      Δ, ω, ρ, η, …, with what each usually means)
+- [ ] 2. A subscript template (`x_□`) and a power with a subscript (`x_□^□`)
+- [ ] 3. SMath-style subscripts: `σ.y` typed as σ_y
+- [ ] 4. Help, docs, tests, commit
 
 ## Next stages
 
-- [ ] 20. 60 more reference worksheet problems (131 to go for 1.0), the areas with the
+- [ ] 21. 60 more reference worksheet problems (131 to go for 1.0), the areas with the
       fewest first (heat transfer, circuits, units)
 
 ## Later (bigger pieces)
@@ -75,3 +76,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       unit conversions first), each value from plain SI arithmetic. Two engine bugs found and fixed:
       `r = 50 m` after a mass `m` was read as 50·m (a space after the number now means the unit;
       `3L` is still 3·L; SPEC-001 §5.1a), and `287 J/(kg·K)` split off its bracketed denominator
+- [x] 19. Quadratics solved on their line (`x² − 5x + 6 = 0` ⇒ `x = 2 or x = 3`), factored when the
+      roots are rational, otherwise the quadratic formula; a one-equation `solve A:` block rearranges
+      a formula (`σ = F/A` ⇒ `A = F/σ`) or shows the steps to its number. Engine budget 540 KB
