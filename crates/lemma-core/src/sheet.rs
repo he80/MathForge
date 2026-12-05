@@ -292,6 +292,10 @@ fn bracket_quantities(body: &str, defined: &HashSet<String>, settings: &Settings
 }
 
 /// [`bracket_quantities`], also returning the character ranges of `body` read as units.
+///
+/// A unit whose last symbol is also a name defined above (`800 N/m` after a mass `m`) has two
+/// readings; it is written `800[?N/m]`, which the evaluator reports as `E-UNIT-OR-NAME` (even
+/// where every symbol is a defined name and the product would evaluate).
 fn scan_quantities(
     body: &str,
     defined: &HashSet<String>,
@@ -388,6 +392,7 @@ fn scan_quantities(
             }
             // `25 m/s·t` with `t` defined: the unit is `m/s`, times t. Only a trailing product
             // is dropped; `5 m/s²` with a name `s` stays unread (an explicit error, not a guess).
+            let mut doubtful = false;
             while !accept_unit(&cand, defined, settings, spaced) {
                 // Only the last symbol after the last bracket is dropped, never part of
                 // `/(kg·K)`. A quotient by a name that is not a unit is a division
@@ -404,6 +409,7 @@ fn scan_quantities(
                     && defined.contains(last)
                     && is_unit_symbol(last, settings)
                 {
+                    doubtful = true;
                     break;
                 }
                 cand.truncate(k);
@@ -414,6 +420,11 @@ fn scan_quantities(
                 out.push(']');
                 i = ustart + cand.chars().count();
                 spans.push((ustart, i));
+            } else if doubtful {
+                out.push_str("[?");
+                out.push_str(&cand);
+                out.push(']');
+                i = ustart + cand.chars().count();
             }
         }
     }
@@ -820,11 +831,22 @@ mod tests {
         // …unless its last symbol is a name that is also a unit: `30 kN/g` with a gravity `g`
         // could be (30 kN)/g or kilonewtons per gram.
         let out = run("g = 9.81 m/s²\nm = 30 kN/g");
-        assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
+        assert_eq!(out[1].result.diagnostics, ["E-UNIT-OR-NAME"]);
         assert!(
-            out[1].result.messages[0].contains("[kN]"),
-            "the message says how to write the unit: {:?}",
+            out[1].result.messages[0].contains("30[kN/g]")
+                && out[1].result.messages[0].contains("(30 kN)/g"),
+            "the message says how to write either reading: {:?}",
             out[1].result.messages
+        );
+        // Even when every symbol is a defined name, so the product would evaluate: `5 m/s²`
+        // after a mass `m` and a distance `s` was silently 5·m/s² in kg/m².
+        let out = run("m = 2 kg\ns = 3 m\na = 5 m/s²\nb = 2·a");
+        assert_eq!(out[2].result.diagnostics, ["E-UNIT-OR-NAME"]);
+        assert_eq!(out[2].result.display, None);
+        assert_eq!(out[3].result.diagnostics, ["E-UPSTREAM"]);
+        assert_eq!(
+            shown("m = 2 kg\nk = 800[N/m]\nsqrt(k/m) == rad/s")[2].as_deref(),
+            Some("20 rad/s")
         );
         // A name that is not a unit, or a function, divides (`R` is not a unit; rankine is °R).
         let out = shown(
@@ -1165,7 +1187,22 @@ mod tests {
         );
         // But a name inside a quotient is not guessed around.
         let out = run("s = 40 m\n5 m/s² ==");
-        assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
+        assert_eq!(out[1].result.diagnostics, ["E-UNIT-OR-NAME"]);
+    }
+
+    #[test]
+    fn a_subscript_of_two_parts() {
+        // `T_h_in` (hot inlet) is one name, shown T with the subscript h,in.
+        let out = run("T_h_in = 150 °C\nT_c_out = 70 °C\nΔT_1 = T_h_in − T_c_out == K");
+        assert_eq!(out[0].defines, ["T_h_in"]);
+        assert_eq!(out[2].result.display.as_deref(), Some("80 K"));
+        let p = crate::pretty::plain(out[0].pretty.as_ref().unwrap());
+        assert!(p.starts_with("T_h,in") || p.starts_with("Th,in"), "{p}");
+        // Kinematic viscosity in centistokes.
+        assert_eq!(
+            shown("ν = 1.002 cP/(998 kg/m³) == cSt")[0].as_deref(),
+            Some("≈ 1.004 cSt")
+        );
     }
 
     #[test]

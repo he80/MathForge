@@ -132,8 +132,15 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
             if cs.get(i) == Some(&'_') {
                 let sub_start = i + 1;
                 let mut j = sub_start;
-                // `F_1²`: the power is not part of the subscript.
-                while j < cs.len() && cs[j].is_alphanumeric() && sup_digit(cs[j]).is_none() {
+                // `F_1²`: the power is not part of the subscript. `T_h_in`: a subscript of two
+                // parts (shown T_h,in).
+                let part = |c: char| c.is_alphanumeric() && sup_digit(c).is_none();
+                while j < cs.len()
+                    && (part(cs[j])
+                        || (cs[j] == '_'
+                            && j > sub_start
+                            && cs.get(j + 1).is_some_and(|c| part(*c))))
+                {
                     j += 1;
                 }
                 if j == sub_start {

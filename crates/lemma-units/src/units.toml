@@ -690,6 +690,13 @@ def = "0.1 Pa * s"
 prefixable = true
 source = "NIST SP 811, B.8 (exact)"
 
+[[unit]]
+symbol = "St"
+name = "stokes"
+def = "0.0001 m^2 / s"
+prefixable = true
+source = "NIST SP 811, B.8 (exact); cSt = mm²/s"
+
 # ---------------------------------------------------------------- ambiguous names (SPEC-001 §5.4 step 5)
 [[variant]]
 name = "gal"

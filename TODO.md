@@ -4,16 +4,15 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 23 — more engineering reference worksheets
+## Now: stage 24 — more steps
 
-- [ ] 1. 71 more problems to reach 200, controls among them (BLUEPRINT §3.2)
-- [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`)
-- [ ] 3. Fix what the new problems find in the engine (engine budget now 600 KB)
-- [ ] 4. Tests, docs, commit
+- [ ] 1. Steps for three linear equations
+- [ ] 2. Logarithms and exponentials when rearranging a formula (`solve t:` with `T = T_0·e^(−t/τ)`)
+- [ ] 3. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 24. Steps for three linear equations, and for logarithms and exponentials when rearranging
+- [ ] 25. A second tool and a domain specialist signing the reference worksheets off (BLUEPRINT §3.2)
 
 ## Later (bigger pieces)
 
@@ -88,3 +87,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       note with a guess for the other) and two linear equations (eliminate, solve, put back).
       Linear equations that are not independent were given an arbitrary answer; now
       `E-SOLVE-DEPENDENT` or `E-SOLVE-INCONSISTENT`. No default-guess warning for them
+- [x] 23. 71 more reference worksheets: 200 problems (the target), 289 results, controls among
+      them. Fixed: `5 m/s²` after names `m` and `s` was silently 5·m/s² (now `E-UNIT-OR-NAME`
+      with both bracketed forms); `T_h_in` (subscript h,in); no 2π warning on times, torques and
+      energies; the stokes (`cSt`). Engine budget 600 KB

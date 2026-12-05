@@ -155,6 +155,10 @@ pub const CATALOG: &[(&str, &str)] = &[
         "The chosen result unit measures another kind of quantity than the result. Pick a unit from the menu.",
     ),
     (
+        "E-UNIT-OR-NAME",
+        "MathForge does not guess between a unit and a name defined above with the same symbol: brackets say which you mean.",
+    ),
+    (
         "E-UNIT-UNKNOWN",
         "The unit is not in the unit library. Check the spelling, or pick it from the units palette.",
     ),

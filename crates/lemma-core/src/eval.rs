@@ -218,6 +218,24 @@ impl Ctx<'_> {
                 })?))
             }
             Expr::Ident(name) => self.lookup(name, env),
+            // `800 N/m` with a mass `m` defined (marked `[?N/m]` by the sheet).
+            Expr::WithUnit(inner, text) if text.starts_with('?') => {
+                let (n, u) = (
+                    crate::pretty::plain(&crate::pretty::expr(inner, 0)),
+                    &text[1..],
+                );
+                let k = u.rfind('/').unwrap_or(0);
+                let name =
+                    u[k + 1..].trim_end_matches(|c: char| "⁰¹²³⁴⁵⁶⁷⁸⁹⁻^-0123456789".contains(c));
+                Err(d(
+                    "E-UNIT-OR-NAME",
+                    format!(
+                        "`{name}` is a unit and also a name defined above, so `{n} {u}` has two readings: write {n}[{u}] for the unit, or ({n} {}){} for the name",
+                        &u[..k],
+                        &u[k..]
+                    ),
+                ))
+            }
             Expr::WithUnit(inner, text) => {
                 let x = self.quantity(inner, env)?;
                 let u = self.unit(text)?;

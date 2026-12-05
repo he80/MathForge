@@ -35,6 +35,8 @@ fn row(items: Vec<Pretty>) -> Pretty {
 
 /// Unit text in canonical form (`m/s^2` → `m/s²`, `kg/m s` → `kg/(m·s)`).
 fn unit(u: &str) -> Pretty {
+    // `[?N/m]`: a unit or a name (sheet.rs), shown as typed.
+    let u = u.trim_start_matches('?');
     let shown = lemma_units::parse_unit_expr(u)
         .map(|p| p.expr.to_string())
         .unwrap_or_else(|_| u.to_string());
@@ -51,7 +53,11 @@ fn ident(name: &str) -> Pretty {
     }
     match name.split_once('_') {
         Some((base, sub)) if !base.is_empty() && !sub.is_empty() => {
-            Pretty::Sub(Box::new(text("id", base)), Box::new(text("id", sub)))
+            // `T_h_in` is T with the subscript `h,in`.
+            Pretty::Sub(
+                Box::new(text("id", base)),
+                Box::new(text("id", sub.replace('_', ","))),
+            )
         }
         _ => text("id", name),
     }

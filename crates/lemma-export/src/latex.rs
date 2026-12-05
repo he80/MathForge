@@ -256,7 +256,11 @@ pub fn value(v: &str) -> String {
 /// A name in a sentence (`x`, `σ_y`): italic, its subscript upright.
 fn name_tex(name: &str) -> String {
     match name.split_once('_') {
-        Some((base, sub)) => format!(r"{}_{{\mathrm{{{}}}}}", text(base), text(sub)),
+        Some((base, sub)) => format!(
+            r"{}_{{\mathrm{{{}}}}}",
+            text(base),
+            text(&sub.replace('_', ","))
+        ),
         None => text(name),
     }
 }

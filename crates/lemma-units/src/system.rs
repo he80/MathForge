@@ -352,8 +352,13 @@ pub fn format_quantity(
                 ),
             ));
         }
+        // A frequency (Hz ↔ rad/s, rpm ↔ 1/s): apart from angle, exactly 1/time. Not a time
+        // (`4/(ζ·ω_n)` in s/rad is a settling time in s) and not an energy from rpm (`I·n²/2`).
         let angle = BaseDim::Angle;
-        if q.dim.exp(angle) != u.dim.exp(angle) && !q.dim.exp(BaseDim::Time).is_zero() {
+        let frequency = BaseDim::ALL
+            .iter()
+            .all(|&b| b == angle || q.dim.exp(b).num() == if b == BaseDim::Time { -1 } else { 0 });
+        if q.dim.exp(angle) != u.dim.exp(angle) && frequency {
             diags.push(Diag::new(
                 "W-ANGLE-HZ",
                 "converting between Hz and rad/s applies no factor of 2π",
@@ -502,6 +507,18 @@ mod tests {
         .unwrap();
         assert_eq!(s, "1 rad/s");
         assert_eq!(diags[0].code, "W-ANGLE-HZ");
+        // A time in s/rad (a settling time 4/(ζ·ω_n)) is not a frequency: no warning.
+        let mut diags = Vec::new();
+        let s = format_quantity(
+            &q("2", "s/rad"),
+            Some(&known_unit("s")),
+            System::Si,
+            DisplayOptions::default(),
+            &mut diags,
+        )
+        .unwrap();
+        assert_eq!(s, "2 s");
+        assert!(diags.is_empty(), "{diags:?}");
     }
 
     #[test]

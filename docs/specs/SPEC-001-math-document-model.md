@@ -289,7 +289,7 @@ The lexer scans character atoms left to right; templates are single tokens. Long
 2. **Identifier:** a letter, followed by letters, digits and `′`, plus an optional trailing literal `sub` template (and an `accent` wrapping a single identifier counts as a letter).
    - **Exceptions:** `π`, `∞`, `ⅇ`, `ⅈ`, `∂`, `∇` are always single tokens and never part of identifiers.
    - Examples: `F_net`, `σ_y`, `f′_c` (concrete strength), `Re`, `x2`, `ωt` (a single identifier — see §5.5), `v⃗`.
-   - The canonical identifier name is the base characters plus `_` plus the subscript text, e.g. `"σ_y"`, `"f′_c"`. A literal subscript is limited to letters, digits and `,`.
+   - The canonical identifier name is the base characters plus `_` plus the subscript text, e.g. `"σ_y"`, `"f′_c"`. A literal subscript is limited to letters, digits and `,`. In linear text a subscript's comma is written `_`: `T_h_in` is T with the subscript `h,in` (hot inlet).
 3. **Built-in prefix function names** (reserved; the full list is in SPEC-002): `sin cos tan cot sec csc asin acos atan sinh cosh tanh asinh acosh atanh ln log exp`. These lex as `Fn` tokens *only* when the whole identifier equals the name. `sinx` is an identifier; `sin x` is a function application.
 4. **Operators and relations:** single atoms per §4.2.
 5. **U+2062:** an explicit multiplication-by-juxtaposition token.
@@ -317,7 +317,7 @@ The editor converts each form into its template as it is typed; the playground c
 | `r = 50 m` after `m = 1500 kg` | 50 metres | A space between number and symbol is how quantities are written (SI Brochure §5.4.3, NIST SP 811 §7.2) |
 | `A = 3L` after `L = 4 m` | 3·L | Written against the number, a defined name is a factor |
 | `9.81 m/s²` after a mass `m` | the unit | In a compound the unit wins… |
-| `5 m/s²` after a distance `s`, `30 kN/g` after a gravity `g` | `E-UNDEFINED`, with how to write the unit (`5[m/s²]`) | …unless its last symbol is a defined name that is also a unit: either reading is plausible, so the user decides |
+| `5 m/s²` after a distance `s`, `800 N/m` after a mass `m`, `30 kN/g` after a gravity `g` | `E-UNIT-OR-NAME`, with both forms (`800[N/m]` for the unit, `(800 N)/m` for the name); dependents get `E-UPSTREAM` | …unless its last symbol is a defined name that is also a unit: either reading is plausible, so the user decides. Also when every symbol is a defined name and the product would evaluate (`5 m/s²` after `m` and `s` was silently 5·m/s²) |
 | `25 m/s·t` after a time `t` | 25 m/s · t | A name multiplied on at the end is a factor |
 | `25 K/R_tot`, `10 ms/τ`, `30 K/R` (`R` is not a unit; rankine is `°R`), `325 V/sqrt(2)` | (25 K)/R_tot, … | A name that is not a unit, or a function, divides |
 | `100 mm·10 mm`, `50 N·m·0.95` | 100 mm · 10 mm, 50 N·m · 0.95 | A number never starts a unit symbol: it is a factor |
@@ -467,7 +467,7 @@ Unit DB records (format in SPEC-003): `symbol`, `aliases`, `definition` (an expr
 
 - `A` is tracked for display and diagnostics but is **soft**: A^n is compatible with dimensionless in `+`, `−`, comparison and conversion. Dimension equality for compatibility ignores `A`; for display and unit choice it uses `A`.
 - Trig functions take A¹ or dimensionless arguments. Any other dimension → `E-DIM-FN-ARG`. A dimensionless argument gets the hint `I-ANGLE-RAD-ASSUMED` (once per region, can be turned off).
-- Converting `Hz` ↔ `rad/s` is allowed but emits `W-ANGLE-HZ` ("no factor of 2π is applied").
+- Converting `Hz` ↔ `rad/s` is allowed but emits `W-ANGLE-HZ` ("no factor of 2π is applied"). Only a frequency (apart from angle, exactly 1/time) gets it: a settling time `4/(ζ·ω_n)` in s/rad shown in s, a torque `P/n` or an energy `I·n²/2` from a speed in rpm do not.
 - Steradian is A².
 
 ### 6.6 Static dimension checking (type inference)
@@ -512,6 +512,7 @@ Severity: **E** error (region not evaluated), **W** warning (evaluated, flagged)
 | `E-DIM-SOLVE-INCONSISTENT` | E | Solve-block equations imply contradictory dimensions |
 | `E-UNIT-UNKNOWN` | E | Unknown unit symbol |
 | `E-UNIT-AMBIG` | E | More than one unit parse, or a variant name (`gal`) in a non-US notebook with no stored choice |
+| `E-UNIT-OR-NAME` | E | After a number, a unit whose last symbol is also a name defined above (`800 N/m` after a mass `m`); the message gives both bracketed forms (§5.1a) |
 | `E-RESULT-UNIT-MISMATCH` | E | Requested result unit has the wrong dimension |
 | `E-AFFINE-ADD` | E | point + point |
 | `E-GLOBAL-DEPENDS-LOCAL` | E | `≡` definition uses a local (`≔`) name |

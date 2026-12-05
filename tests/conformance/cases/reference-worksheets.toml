@@ -1931,3 +1931,1166 @@ expect = [
   { name = "v_max", value = 1.570796327, unit = "m/s" },
   { name = "a_max", value = 493.4802201, unit = "m/s²" },
 ]
+
+# ---------------------------------------------------------------- stage 23: 71 more problems
+
+[[sheet]]
+id = "CT-01"
+domain = "controls"
+title = "First-order system: step response after two time constants"
+reference = "y = K·u·(1 − e^(−t/τ))"
+text = '''
+K = 2
+τ = 5 s
+u_0 = 3 V
+t = 10 s
+y = K·u_0·(1 − exp(−t/τ)) == V
+'''
+expect = [
+  { name = "y", value = 5.187988301, unit = "V" },
+]
+
+[[sheet]]
+id = "CT-02"
+domain = "controls"
+title = "Mass–spring–damper: natural frequency and damping ratio"
+reference = "ω_n = √(k/m), ζ = c/(2√(k·m))"
+text = '''
+m = 2 kg
+k = 800[N/m]
+c = 16[N·s/m]
+ω_n = sqrt(k/m) == rad/s
+ζ = c/(2·sqrt(k·m))
+'''
+expect = [
+  { name = "ω_n", value = 20, unit = "rad/s" },
+  { name = "ζ", value = 0.2, unit = "" },
+]
+
+[[sheet]]
+id = "CT-03"
+domain = "controls"
+title = "Second-order step response: overshoot and peak time"
+reference = "M_p = e^(−πζ/√(1−ζ²)), t_p = π/(ω_n·√(1−ζ²))"
+text = '''
+ζ = 0.2
+ω_n = 20 rad/s
+M_p = exp(−π·ζ/sqrt(1 − ζ²))
+t_p = π/(ω_n·sqrt(1 − ζ²)) == s
+'''
+expect = [
+  { name = "M_p", value = 0.5266205993, unit = "" },
+  { name = "t_p", value = 0.1603187288, unit = "s" },
+]
+
+[[sheet]]
+id = "CT-04"
+domain = "controls"
+title = "Settling time (2 % band)"
+reference = "T_s = 4/(ζ·ω_n)"
+text = '''
+ζ = 0.5
+ω_n = 4 rad/s
+T_s = 4/(ζ·ω_n) == s
+'''
+expect = [
+  { name = "T_s", value = 2, unit = "s" },
+]
+
+[[sheet]]
+id = "CT-05"
+domain = "controls"
+title = "Damped frequency and rise time"
+reference = "ω_d = ω_n·√(1 − ζ²), t_r = (π − acos ζ)/ω_d"
+text = '''
+ζ = 0.6
+ω_n = 10 rad/s
+ω_d = ω_n·sqrt(1 − ζ²) == rad/s
+t_r = (π − acos(ζ))/ω_d == s
+'''
+expect = [
+  { name = "ω_d", value = 8, unit = "rad/s" },
+  { name = "t_r", value = 0.2767871794, unit = "s" },
+]
+
+[[sheet]]
+id = "CT-06"
+domain = "controls"
+title = "Steady-state errors of a unity-feedback loop"
+reference = "e_ss = 1/(1 + K_p) for a step, R/K_v for a ramp"
+text = '''
+K_p = 9
+e_step = 1/(1 + K_p)
+K_v = 5[1/s]
+R = 2 m/s
+e_ramp = R/K_v == m
+'''
+expect = [
+  { name = "e_step", value = 0.1, unit = "" },
+  { name = "e_ramp", value = 0.4, unit = "m" },
+]
+
+[[sheet]]
+id = "CT-07"
+domain = "controls"
+title = "Closed-loop gain with negative feedback"
+reference = "T = G/(1 + G·H)"
+text = '''
+G = 100
+H = 0.05
+T_cl = G/(1 + G·H)
+T_dB = 20·log(T_cl)
+'''
+expect = [
+  { name = "T_cl", value = 16.66666667, unit = "" },
+  { name = "T_dB", value = 24.43697499, unit = "" },
+]
+
+[[sheet]]
+id = "CT-08"
+domain = "controls"
+title = "First-order low-pass: magnitude and phase at 20 rad/s"
+reference = "|G| = K/√(1 + (ωτ)²), φ = −atan(ωτ)"
+text = '''
+K = 10
+τ = 0.1 s
+ω = 20 rad/s
+G_mag = K/sqrt(1 + (ω·τ)²)
+φ = −atan(ω·τ) == deg
+'''
+expect = [
+  { name = "G_mag", value = 4.472135955, unit = "" },
+  { name = "φ", value = -63.43494882, unit = "deg" },
+]
+
+[[sheet]]
+id = "CT-09"
+domain = "controls"
+title = "Cut-off frequency of an RC filter"
+reference = "f_c = 1/(2π·R·C)"
+text = '''
+R = 10 kΩ
+C = 100 nF
+f_c = 1/(2·π·R·C) == Hz
+ω_c = 1/(R·C) == rad/s
+'''
+expect = [
+  { name = "f_c", value = 159.1549431, unit = "Hz" },
+  { name = "ω_c", value = 1000, unit = "rad/s" },
+]
+
+[[sheet]]
+id = "CT-10"
+domain = "controls"
+title = "PID controller output for a heater"
+reference = "u = K_p·e + K_i·∫e dt + K_d·de/dt"
+text = '''
+K_p = 200 W/K
+K_i = 10[W/(K·s)]
+K_d = 50[W·s/K]
+e = 3 K
+e_int = 12 K·s
+e_dot = −0.5 K/s
+u = K_p·e + K_i·e_int + K_d·e_dot == W
+'''
+expect = [
+  { name = "u", value = 695, unit = "W" },
+]
+
+[[sheet]]
+id = "CT-11"
+domain = "controls"
+title = "Ziegler–Nichols PID tuning from the ultimate gain"
+reference = "K_p = 0.6K_u, T_i = T_u/2, T_d = T_u/8"
+text = '''
+K_u = 4
+T_u = 2 s
+K_p = 0.6·K_u
+T_i = T_u/2
+T_d = T_u/8
+K_i = K_p/T_i == 1/s
+K_d = K_p·T_d == s
+'''
+expect = [
+  { name = "K_p", value = 2.4, unit = "" },
+  { name = "K_i", value = 2.4, unit = "1/s" },
+  { name = "K_d", value = 0.6, unit = "s" },
+]
+
+[[sheet]]
+id = "CT-12"
+domain = "controls"
+title = "DC motor: no-load speed and mechanical time constant"
+reference = "ω = V/K_e, τ_m = J·R/(K_t·K_e)"
+text = '''
+V_a = 12 V
+K_e = 0.05[V·s/rad]
+K_t = 0.05[N·m/A]
+R_a = 2 Ω
+J = 2e-5[kg·m²]
+n_0 = V_a/K_e == rpm
+τ_m = J·R_a/(K_t·K_e) == ms
+'''
+expect = [
+  { name = "n_0", value = 2291.831181, unit = "rpm" },
+  { name = "τ_m", value = 16, unit = "ms" },
+]
+
+[[sheet]]
+id = "ST-16"
+domain = "statics"
+title = "Pushing a block up a 25° incline: impending motion"
+reference = "P = m·g·(sin θ + μ·cos θ)"
+text = '''
+g = 9.80665 m/s²
+m = 20 kg
+θ = 25°
+μ_s = 0.3
+P = m·g·(sin(θ) + μ_s·cos(θ)) == N
+'''
+expect = [
+  { name = "P", value = 136.2164471, unit = "N" },
+]
+
+[[sheet]]
+id = "ST-17"
+domain = "statics"
+title = "Weight hung from two cables (solve block)"
+reference = "ΣF_x = 0, ΣF_y = 0"
+text = '''
+W = 500 N
+solve T_1, T_2:
+  T_1·cos(30°) = T_2·cos(45°)
+  T_1·sin(30°) + T_2·sin(45°) = W
+T_1 == N
+T_2 == N
+'''
+expect = [
+  { line = 5, value = 366.0254038, unit = "N" },
+  { line = 6, value = 448.2877361, unit = "N" },
+]
+
+[[sheet]]
+id = "ST-18"
+domain = "statics"
+title = "Overhanging beam: a reaction pulls down (solve block)"
+reference = "ΣF = 0, ΣM_A = 0"
+text = '''
+P = 10 kN
+solve R_A, R_B:
+  R_A + R_B = P
+  R_B·4 m = P·6 m
+R_A == kN
+R_B == kN
+'''
+expect = [
+  { line = 5, value = -5, unit = "kN" },
+  { line = 6, value = 15, unit = "kN" },
+]
+
+[[sheet]]
+id = "ST-19"
+domain = "statics"
+title = "Triangular distributed load: resultant and its position"
+reference = "F = w·L/2 at 2L/3 from the zero end"
+text = '''
+w_max = 6 kN/m
+L = 3 m
+F = w_max·L/2 == kN
+x_F = 2·L/3 == m
+'''
+expect = [
+  { name = "F", value = 9, unit = "kN" },
+  { name = "x_F", value = 2, unit = "m" },
+]
+
+[[sheet]]
+id = "ST-20"
+domain = "statics"
+title = "Block and tackle with four supporting ropes"
+reference = "F = W/(n·η)"
+text = '''
+W = 2 kN
+n_r = 4
+η = 0.9
+F = W/(n_r·η) == N
+'''
+expect = [
+  { name = "F", value = 555.5555556, unit = "N" },
+]
+
+[[sheet]]
+id = "ST-21"
+domain = "statics"
+title = "Roof truss: rafter and tie forces under an apex load"
+reference = "F_r = (P/2)/sin θ, F_t = (P/2)/tan θ"
+text = '''
+P = 12 kN
+θ = atan(2 m/(3 m))
+F_r = P/2/sin(θ) == kN
+F_t = P/2/tan(θ) == kN
+'''
+expect = [
+  { name = "F_r", value = 10.81665383, unit = "kN" },
+  { name = "F_t", value = 9, unit = "kN" },
+]
+
+[[sheet]]
+id = "ST-22"
+domain = "statics"
+title = "Centroid of a T-section"
+reference = "ȳ = Σ Aᵢ·yᵢ / Σ Aᵢ"
+text = '''
+A_w = 20 mm·80 mm
+y_w = 40 mm
+A_f = 100 mm·20 mm
+y_f = 90 mm
+y_c = (A_w·y_w + A_f·y_f)/(A_w + A_f) == mm
+'''
+expect = [
+  { name = "y_c", value = 67.77777778, unit = "mm" },
+]
+
+[[sheet]]
+id = "ST-23"
+domain = "statics"
+title = "Pulling a crate with a rope at 20°"
+reference = "P = μ·m·g/(cos α + μ·sin α); θ_max = atan μ"
+text = '''
+g = 9.80665 m/s²
+m = 50 kg
+μ = 0.4
+α = 20°
+P = μ·m·g/(cos(α) + μ·sin(α)) == N
+θ_max = atan(μ) == deg
+'''
+expect = [
+  { name = "P", value = 182.1949619, unit = "N" },
+  { name = "θ_max", value = 21.80140949, unit = "deg" },
+]
+
+[[sheet]]
+id = "TH-16"
+domain = "thermodynamics"
+title = "Mass of air in a tank"
+reference = "m = p·V/(R·T)"
+text = '''
+p = 800 kPa
+V = 0.5 m³
+T = 25 °C
+R_air = 287[J/(kg·K)]
+m = p·V/(R_air·T) == kg
+'''
+expect = [
+  { name = "m", value = 4.674587365, unit = "kg" },
+]
+
+[[sheet]]
+id = "TH-17"
+domain = "thermodynamics"
+title = "Carnot efficiency between 600 °C and 30 °C"
+reference = "η = 1 − T_C/T_H"
+text = '''
+T_H = 600 °C
+T_C = 30 °C
+η = 1 − T_C/T_H
+'''
+expect = [
+  { name = "η", value = 0.6528087957, unit = "" },
+]
+
+[[sheet]]
+id = "TH-18"
+domain = "thermodynamics"
+title = "Feed-pump work in a Rankine cycle"
+reference = "w = v·Δp"
+text = '''
+v_f = 0.001 m³/kg
+p_1 = 10 kPa
+p_2 = 8 MPa
+w_p = v_f·(p_2 − p_1) == kJ/kg
+'''
+expect = [
+  { name = "w_p", value = 7.99, unit = "kJ/kg" },
+]
+
+[[sheet]]
+id = "TH-19"
+domain = "thermodynamics"
+title = "Isentropic compression of air: final temperature"
+reference = "T₂ = T₁·(p₂/p₁)^((k−1)/k)"
+text = '''
+T_1 = 300 K
+r_p = 10
+k = 1.4
+T_2 = T_1·r_p^((k − 1)/k) == K
+'''
+expect = [
+  { name = "T_2", value = 579.2093187, unit = "K" },
+]
+
+[[sheet]]
+id = "TH-20"
+domain = "thermodynamics"
+title = "Heating water to boiling and evaporating it"
+reference = "Q = m·c·ΔT + m·h_fg"
+text = '''
+m = 2 kg
+c = 4.186[kJ/(kg·K)]
+h_fg = 2257 kJ/kg
+Q = m·c·(100 °C − 20 °C) + m·h_fg == MJ
+'''
+expect = [
+  { name = "Q", value = 5.18376, unit = "MJ" },
+]
+
+[[sheet]]
+id = "TH-21"
+domain = "thermodynamics"
+title = "Diesel cycle efficiency"
+reference = "η = 1 − (r_c^k − 1)/(k·(r_c − 1)·r^(k−1))"
+text = '''
+r = 18
+r_c = 2
+k = 1.4
+η = 1 − (r_c^k − 1)/(k·(r_c − 1)·r^(k − 1))
+'''
+expect = [
+  { name = "η", value = 0.6315775314, unit = "" },
+]
+
+[[sheet]]
+id = "TH-22"
+domain = "thermodynamics"
+title = "Mixing two water streams"
+reference = "T = (ṁ₁·T₁ + ṁ₂·T₂)/(ṁ₁ + ṁ₂)"
+text = '''
+ṁ_1 = 2 kg/s
+ṁ_2 = 3 kg/s
+T_1 = 80 °C
+T_2 = 20 °C
+T_mix = T_2 + ṁ_1·(T_1 − T_2)/(ṁ_1 + ṁ_2) == °C
+'''
+expect = [
+  { name = "T_mix", value = 44, unit = "°C" },
+]
+
+[[sheet]]
+id = "TH-23"
+domain = "thermodynamics"
+title = "First law for a heated piston–cylinder"
+reference = "Q = m·c_v·ΔT + W"
+text = '''
+m = 0.5 kg
+c_v = 0.718[kJ/(kg·K)]
+W = 200 kPa·(0.3 m³ − 0.1 m³) == kJ
+Q = m·c_v·(500 K − 300 K) + W == kJ
+'''
+expect = [
+  { name = "W", value = 40, unit = "kJ" },
+  { name = "Q", value = 111.8, unit = "kJ" },
+]
+
+[[sheet]]
+id = "DY-18"
+domain = "dynamics"
+title = "Projectile: range and maximum height"
+reference = "R = v²·sin 2θ/g, H = v²·sin²θ/(2g)"
+text = '''
+g = 9.80665 m/s²
+v_0 = 25 m/s
+θ = 40°
+R = v_0²·sin(2·θ)/g == m
+H = v_0²·sin(θ)²/(2·g) == m
+'''
+expect = [
+  { name = "R", value = 62.76402703, unit = "m" },
+  { name = "H", value = 13.16631798, unit = "m" },
+]
+
+[[sheet]]
+id = "DY-19"
+domain = "dynamics"
+title = "Car on a curve: acceleration and least friction"
+reference = "a = v²/r, μ = a/g"
+text = '''
+g = 9.80665 m/s²
+v = 72 km/h
+r = 50 m
+a = v²/r == m/s²
+μ = a/g
+'''
+expect = [
+  { name = "a", value = 8, unit = "m/s²" },
+  { name = "μ", value = 0.8157729704, unit = "" },
+]
+
+[[sheet]]
+id = "DY-20"
+domain = "dynamics"
+title = "Braking distance from 100 km/h"
+reference = "d = v²/(2·μ·g)"
+text = '''
+g = 9.80665 m/s²
+v = 100 km/h
+μ = 0.7
+d = v²/(2·μ·g) == m
+'''
+expect = [
+  { name = "d", value = 56.2012904, unit = "m" },
+]
+
+[[sheet]]
+id = "DY-21"
+domain = "dynamics"
+title = "Energy stored in a flywheel"
+reference = "E = I·ω²/2, I = m·r²/2"
+text = '''
+m = 50 kg
+r = 0.3 m
+n = 3000 rpm
+I = m·r²/2 == kg·m²
+E = I·n²/2 == kJ
+'''
+expect = [
+  { name = "I", value = 2.25, unit = "kg·m²" },
+  { name = "E", value = 111.0330495, unit = "kJ" },
+]
+
+[[sheet]]
+id = "DY-22"
+domain = "dynamics"
+title = "Period of a simple pendulum"
+reference = "T = 2π·√(L/g)"
+text = '''
+g = 9.80665 m/s²
+L = 1.5 m
+T = 2·π·sqrt(L/g) == s
+'''
+expect = [
+  { name = "T", value = 2.457339491, unit = "s" },
+]
+
+[[sheet]]
+id = "DY-23"
+domain = "dynamics"
+title = "Average force kicking a ball"
+reference = "F = m·Δv/Δt"
+text = '''
+m = 0.45 kg
+Δv = 25 m/s
+Δt = 8 ms
+F = m·Δv/Δt == N
+'''
+expect = [
+  { name = "F", value = 1406.25, unit = "N" },
+]
+
+[[sheet]]
+id = "DY-24"
+domain = "dynamics"
+title = "Natural frequency of a spring–mass system in Hz"
+reference = "f = √(k/m)/(2π)"
+text = '''
+k = 20 kN/m
+m = 50 kg
+f_n = sqrt(k/m)/(2·π) == Hz
+'''
+expect = [
+  { name = "f_n", value = 3.183098862, unit = "Hz" },
+]
+
+[[sheet]]
+id = "DY-25"
+domain = "dynamics"
+title = "Power to drive up a 6 % grade"
+reference = "P = m·g·v·sin(atan(grade))"
+text = '''
+g = 9.80665 m/s²
+m = 1500 kg
+v = 90 km/h
+θ = atan(0.06)
+P = m·g·v·sin(θ) == kW
+'''
+expect = [
+  { name = "P", value = 22.02535248, unit = "kW" },
+]
+
+[[sheet]]
+id = "UC-16"
+domain = "units"
+title = "Tyre pressure: psi to kPa and bar"
+reference = "1 psi = 6.894757 kPa"
+text = '''
+150 psi == kPa
+150 psi == bar
+'''
+expect = [
+  { line = 1, value = 1034.213594, unit = "kPa" },
+  { line = 2, value = 10.34213594, unit = "bar" },
+]
+
+[[sheet]]
+id = "UC-17"
+domain = "units"
+title = "Engine power: mechanical horsepower to kW"
+reference = "1 hp = 550 ft·lbf/s"
+text = '''
+P = 250[hp_mech]
+P == kW
+'''
+expect = [
+  { line = 2, value = 186.4249679, unit = "kW" },
+]
+
+[[sheet]]
+id = "UC-18"
+domain = "units"
+title = "Fuel economy: miles per US gallon to litres per 100 km"
+reference = "L/100 km = 100 km/(mpg)"
+text = '''
+e = 30 mi/galUS
+V = 100 km/e == L
+'''
+expect = [
+  { name = "V", value = 7.840486111, unit = "L" },
+]
+
+[[sheet]]
+id = "UC-19"
+domain = "units"
+title = "Food energy: kilocalories to kilojoules; kWh to megajoules"
+reference = "1 kcal = 4.184 kJ"
+text = '''
+500 kcal_th == kJ
+2.5 kWh == MJ
+'''
+expect = [
+  { line = 1, value = 2092, unit = "kJ" },
+  { line = 2, value = 9, unit = "MJ" },
+]
+
+[[sheet]]
+id = "UC-20"
+domain = "units"
+title = "Kinematic viscosity of water in centistokes"
+reference = "ν = μ/ρ; 1 cSt = 1 mm²/s"
+text = '''
+μ = 1.002 cP
+ρ = 998 kg/m³
+ν = μ/ρ == cSt
+'''
+expect = [
+  { name = "ν", value = 1.004008016, unit = "cSt" },
+]
+
+[[sheet]]
+id = "UC-21"
+domain = "units"
+title = "Body temperature and a hot day"
+reference = "°C = (°F − 32)·5/9"
+text = '''
+98.6 °F == °C
+40 °C == °F
+'''
+expect = [
+  { line = 1, value = 37, unit = "°C" },
+  { line = 2, value = 104, unit = "°F" },
+]
+
+[[sheet]]
+id = "UC-22"
+domain = "units"
+title = "Fan flow: cubic feet per minute"
+reference = "1 ft³ = 0.0283168 m³"
+text = '''
+Q = 500 ft³/min
+Q == m³/h
+Q == L/s
+'''
+expect = [
+  { line = 2, value = 849.5053978, unit = "m³/h" },
+  { line = 3, value = 235.9737216, unit = "L/s" },
+]
+
+[[sheet]]
+id = "HT-17"
+domain = "heat transfer"
+title = "Convection from a hot surface"
+reference = "q = h·A·(T_s − T∞)"
+text = '''
+h_c = 25[W/(m²·K)]
+A = 0.5 m²
+T_s = 120 °C
+T_inf = 25 °C
+q = h_c·A·(T_s − T_inf) == W
+'''
+expect = [
+  { name = "q", value = 1187.5, unit = "W" },
+]
+
+[[sheet]]
+id = "HT-18"
+domain = "heat transfer"
+title = "Radiation from a grey surface to its surroundings"
+reference = "q = ε·σ·A·(T_s⁴ − T_sur⁴)"
+text = '''
+σ_SB = 5.670374419e-8[W/(m²·K⁴)]
+ε = 0.8
+A = 2 m²
+T_s = 500 K
+T_sur = 300 K
+q = ε·σ_SB·A·(T_s⁴ − T_sur⁴) == W
+'''
+expect = [
+  { name = "q", value = 4935.493894, unit = "W" },
+]
+
+[[sheet]]
+id = "HT-19"
+domain = "heat transfer"
+title = "Conduction through pipe insulation"
+reference = "q = 2π·k·L·ΔT/ln(r₂/r₁)"
+text = '''
+k = 0.04[W/(m·K)]
+L = 10 m
+r_1 = 50 mm
+r_2 = 100 mm
+ΔT = 100 K
+q = 2·π·k·L·ΔT/ln(r_2/r_1) == W
+'''
+expect = [
+  { name = "q", value = 362.5888113, unit = "W" },
+]
+
+[[sheet]]
+id = "HT-20"
+domain = "heat transfer"
+title = "Log-mean temperature difference, counterflow"
+reference = "ΔT_lm = (ΔT₁ − ΔT₂)/ln(ΔT₁/ΔT₂)"
+text = '''
+T_h_in = 150 °C
+T_h_out = 90 °C
+T_c_in = 30 °C
+T_c_out = 70 °C
+ΔT_1 = T_h_in − T_c_out
+ΔT_2 = T_h_out − T_c_in
+ΔT_lm = (ΔT_1 − ΔT_2)/ln(ΔT_1/ΔT_2) == K
+'''
+expect = [
+  { name = "ΔT_lm", value = 69.52118994, unit = "K" },
+]
+
+[[sheet]]
+id = "HT-21"
+domain = "heat transfer"
+title = "Biot number of a steel sphere"
+reference = "Bi = h·(r/3)/k"
+text = '''
+h_c = 30[W/(m²·K)]
+r = 15 mm
+k = 45[W/(m·K)]
+Bi = h_c·(r/3)/k
+'''
+expect = [
+  { name = "Bi", value = 0.003333333333, unit = "" },
+]
+
+[[sheet]]
+id = "HT-22"
+domain = "heat transfer"
+title = "Turbulent flow in a tube (Dittus–Boelter)"
+reference = "Nu = 0.023·Re^0.8·Pr^0.4, h = Nu·k/D"
+text = '''
+Re = 50000
+Pr = 5
+k = 0.6[W/(m·K)]
+D = 25 mm
+Nu = 0.023·Re^0.8·Pr^0.4
+h_c = Nu·k/D == W/(m²·K)
+'''
+expect = [
+  { name = "Nu", value = 251.473277, unit = "" },
+  { name = "h_c", value = 6035.358648, unit = "W/(m²·K)" },
+]
+
+[[sheet]]
+id = "HT-23"
+domain = "heat transfer"
+title = "Junction temperature of a chip on a heat sink"
+reference = "T_j = T_a + P·(R_jc + R_cs + R_sa)"
+text = '''
+P = 15 W
+R_jc = 0.5 K/W
+R_cs = 0.2 K/W
+R_sa = 2.5 K/W
+T_a = 40 °C
+T_j = T_a + P·(R_jc + R_cs + R_sa) == °C
+'''
+expect = [
+  { name = "T_j", value = 88, unit = "°C" },
+]
+
+[[sheet]]
+id = "FL-18"
+domain = "fluids"
+title = "Continuity through a reducer"
+reference = "A₁·v₁ = A₂·v₂"
+text = '''
+d_1 = 100 mm
+d_2 = 50 mm
+v_1 = 2 m/s
+Q = π·d_1²/4·v_1 == L/s
+v_2 = v_1·(d_1/d_2)² == m/s
+'''
+expect = [
+  { name = "Q", value = 15.70796327, unit = "L/s" },
+  { name = "v_2", value = 8, unit = "m/s" },
+]
+
+[[sheet]]
+id = "FL-19"
+domain = "fluids"
+title = "Pipe flow: Reynolds number and Blasius head loss"
+reference = "Re = v·D/ν, f = 0.316/Re^¼, h_f = f·(L/D)·v²/(2g)"
+text = '''
+g = 9.80665 m/s²
+ν = 1e-6 m²/s
+v = 1.5 m/s
+D = 50 mm
+L = 100 m
+Re = v·D/ν
+f = 0.316/Re^0.25
+h_f = f·(L/D)·v²/(2·g) == m
+'''
+expect = [
+  { name = "Re", value = 75000, unit = "" },
+  { name = "h_f", value = 4.38110447, unit = "m" },
+]
+
+[[sheet]]
+id = "FL-20"
+domain = "fluids"
+title = "Pressure 30 m below the sea surface"
+reference = "p = p_atm + ρ·g·h"
+text = '''
+g = 9.80665 m/s²
+ρ = 1025 kg/m³
+h = 30 m
+p_g = ρ·g·h == kPa
+p_abs = 101.325 kPa + p_g == kPa
+'''
+expect = [
+  { name = "p_g", value = 301.5544875, unit = "kPa" },
+  { name = "p_abs", value = 402.8794875, unit = "kPa" },
+]
+
+[[sheet]]
+id = "FL-21"
+domain = "fluids"
+title = "Force of a water jet on a flat plate"
+reference = "F = ρ·A·v²"
+text = '''
+ρ = 1000 kg/m³
+d = 30 mm
+v = 20 m/s
+F = ρ·π·d²/4·v² == N
+'''
+expect = [
+  { name = "F", value = 282.7433388, unit = "N" },
+]
+
+[[sheet]]
+id = "FL-22"
+domain = "fluids"
+title = "Pump shaft power"
+reference = "P = ρ·g·Q·H/η"
+text = '''
+g = 9.80665 m/s²
+ρ = 1000 kg/m³
+Q = 50 L/s
+H = 30 m
+η = 0.75
+P = ρ·g·Q·H/η == kW
+'''
+expect = [
+  { name = "P", value = 19.6133, unit = "kW" },
+]
+
+[[sheet]]
+id = "FL-23"
+domain = "fluids"
+title = "Capillary rise of water in a thin tube"
+reference = "h = 2σ·cos θ/(ρ·g·r)"
+text = '''
+g = 9.80665 m/s²
+σ = 0.0728 N/m
+θ = 0°
+ρ = 1000 kg/m³
+r = 0.5 mm
+h = 2·σ·cos(θ)/(ρ·g·r) == mm
+'''
+expect = [
+  { name = "h", value = 29.69413612, unit = "mm" },
+]
+
+[[sheet]]
+id = "FL-24"
+domain = "fluids"
+title = "Pitot tube: air speed from the dynamic pressure"
+reference = "v = √(2Δp/ρ)"
+text = '''
+Δp = 500 Pa
+ρ = 1.2 kg/m³
+v = sqrt(2·Δp/ρ) == m/s
+v == km/h
+'''
+expect = [
+  { name = "v", value = 28.86751346, unit = "m/s" },
+  { line = 4, value = 103.9230485, unit = "km/h" },
+]
+
+[[sheet]]
+id = "MM-18"
+domain = "mechanics of materials"
+title = "Steel rod in tension: stress and elongation"
+reference = "σ = F/A, δ = F·L/(A·E)"
+text = '''
+F = 50 kN
+d = 20 mm
+L = 2 m
+E = 200 GPa
+A = π·d²/4
+σ = F/A == MPa
+δ = F·L/(A·E) == mm
+'''
+expect = [
+  { name = "σ", value = 159.1549431, unit = "MPa" },
+  { name = "δ", value = 1.591549431, unit = "mm" },
+]
+
+[[sheet]]
+id = "MM-19"
+domain = "mechanics of materials"
+title = "Thermal stress in a restrained bar"
+reference = "σ = E·α·ΔT"
+text = '''
+E = 200 GPa
+α = 12e-6[1/K]
+ΔT = 50 K
+σ = E·α·ΔT == MPa
+'''
+expect = [
+  { name = "σ", value = 120, unit = "MPa" },
+]
+
+[[sheet]]
+id = "MM-20"
+domain = "mechanics of materials"
+title = "Solid shaft in torsion: stress and angle of twist"
+reference = "τ = 16T/(πd³), θ = T·L/(G·J)"
+text = '''
+T = 1.5 kN·m
+d = 50 mm
+L = 1 m
+G = 80 GPa
+J = π·d⁴/32
+τ = 16·T/(π·d³) == MPa
+θ = T·L/(G·J) == deg
+'''
+expect = [
+  { name = "τ", value = 61.11549815, unit = "MPa" },
+  { name = "θ", value = 1.750830053, unit = "deg" },
+]
+
+[[sheet]]
+id = "MM-21"
+domain = "mechanics of materials"
+title = "Bending stress and section modulus"
+reference = "σ = M·c/I, S = I/c"
+text = '''
+M = 40 kN·m
+I = 8000 cm⁴
+c = 150 mm
+σ = M·c/I == MPa
+S = I/c == cm³
+'''
+expect = [
+  { name = "σ", value = 75, unit = "MPa" },
+  { name = "S", value = 533.3333333, unit = "cm³" },
+]
+
+[[sheet]]
+id = "MM-22"
+domain = "mechanics of materials"
+title = "Euler buckling load of a pinned column"
+reference = "P_cr = π²·E·I/L²"
+text = '''
+E = 200 GPa
+I = 200 cm⁴
+L = 3 m
+P_cr = π²·E·I/L² == kN
+'''
+expect = [
+  { name = "P_cr", value = 438.6490845, unit = "kN" },
+]
+
+[[sheet]]
+id = "MM-23"
+domain = "mechanics of materials"
+title = "Thin-walled cylinder: hoop and axial stress"
+reference = "σ_h = p·r/t, σ_a = p·r/(2t)"
+text = '''
+p = 2 MPa
+r = 500 mm
+t = 10 mm
+σ_h = p·r/t == MPa
+σ_a = p·r/(2·t) == MPa
+'''
+expect = [
+  { name = "σ_h", value = 100, unit = "MPa" },
+  { name = "σ_a", value = 50, unit = "MPa" },
+]
+
+[[sheet]]
+id = "MM-24"
+domain = "mechanics of materials"
+title = "Principal stresses and their angle (Mohr's circle)"
+reference = "σ₁,₂ = (σx + σy)/2 ± √(((σx − σy)/2)² + τ²)"
+text = '''
+σ_x = 80 MPa
+σ_y = −20 MPa
+τ_xy = 30 MPa
+R_m = sqrt(((σ_x − σ_y)/2)² + τ_xy²)
+σ_1 = (σ_x + σ_y)/2 + R_m == MPa
+σ_2 = (σ_x + σ_y)/2 − R_m == MPa
+θ_p = atan(2·τ_xy/(σ_x − σ_y))/2 == deg
+'''
+expect = [
+  { name = "σ_1", value = 88.30951895, unit = "MPa" },
+  { name = "σ_2", value = -28.30951895, unit = "MPa" },
+  { name = "θ_p", value = 15.48187827, unit = "deg" },
+]
+
+[[sheet]]
+id = "EL-18"
+domain = "circuits"
+title = "Loaded voltage divider"
+reference = "V_out = V·(R₂∥R_L)/(R₁ + R₂∥R_L)"
+text = '''
+V_s = 24 V
+R_1 = 1 kΩ
+R_2 = 2 kΩ
+R_L = 2 kΩ
+R_p = 1/(1/R_2 + 1/R_L)
+V_out = V_s·R_p/(R_1 + R_p) == V
+'''
+expect = [
+  { name = "V_out", value = 12, unit = "V" },
+]
+
+[[sheet]]
+id = "EL-19"
+domain = "circuits"
+title = "Thévenin equivalent and load current"
+reference = "V_th = V·R₂/(R₁ + R₂), R_th = R₁∥R₂"
+text = '''
+V_s = 10 V
+R_1 = 4 kΩ
+R_2 = 6 kΩ
+R_L = 3.6 kΩ
+V_th = V_s·R_2/(R_1 + R_2) == V
+R_th = R_1·R_2/(R_1 + R_2) == kΩ
+I_L = V_th/(R_th + R_L) == mA
+'''
+expect = [
+  { name = "V_th", value = 6, unit = "V" },
+  { name = "R_th", value = 2.4, unit = "kΩ" },
+  { name = "I_L", value = 1, unit = "mA" },
+]
+
+[[sheet]]
+id = "EL-20"
+domain = "circuits"
+title = "Two-mesh circuit (solve block)"
+reference = "Kirchhoff's voltage law around each mesh"
+text = '''
+V_1 = 10 V
+V_2 = 5 V
+R_1 = 2 Ω
+R_2 = 4 Ω
+R_3 = 6 Ω
+solve I_1, I_2:
+  (R_1 + R_3)·I_1 − R_3·I_2 = V_1
+  −R_3·I_1 + (R_2 + R_3)·I_2 = −V_2
+I_1 == A
+I_2 == A
+'''
+expect = [
+  { line = 9, value = 1.590909091, unit = "A" },
+  { line = 10, value = 0.4545454545, unit = "A" },
+]
+
+[[sheet]]
+id = "EL-21"
+domain = "circuits"
+title = "Three-phase power"
+reference = "P = √3·V_L·I_L·cos φ"
+text = '''
+V_L = 400 V
+I_L = 20 A
+pf = 0.85
+P = sqrt(3)·V_L·I_L·pf == kW
+'''
+expect = [
+  { name = "P", value = 11.77794549, unit = "kW" },
+]
+
+[[sheet]]
+id = "EL-22"
+domain = "circuits"
+title = "Capacitor on the mains: reactance and current"
+reference = "X_C = 1/(2π·f·C), I = V/X_C"
+text = '''
+C = 10 µF
+f = 50 Hz
+V = 230 V
+X_C = 1/(2·π·f·C) == Ω
+I = V/X_C == A
+'''
+expect = [
+  { name = "X_C", value = 318.3098862, unit = "Ω" },
+  { name = "I", value = 0.7225663103, unit = "A" },
+]
+
+[[sheet]]
+id = "EL-23"
+domain = "circuits"
+title = "RC charging: time to reach 90 %"
+reference = "t = R·C·ln 10"
+text = '''
+R = 47 kΩ
+C = 22 µF
+τ = R·C == s
+t_90 = τ·ln(10) == s
+'''
+expect = [
+  { name = "τ", value = 1.034, unit = "s" },
+  { name = "t_90", value = 2.380872986, unit = "s" },
+]
+
+[[sheet]]
+id = "EL-24"
+domain = "circuits"
+title = "Heat in a cable and the energy over a shift"
+reference = "P = I²·R, E = P·t"
+text = '''
+I = 15 A
+R = 0.2 Ω
+P = I²·R == W
+E = P·8 h == kWh
+'''
+expect = [
+  { name = "P", value = 45, unit = "W" },
+  { name = "E", value = 0.36, unit = "kWh" },
+]
