@@ -4,20 +4,17 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 18 — more engineering reference worksheets (next, not started)
+## Now: stage 19 — steps for quadratics and for isolating a variable (next, not started)
 
-39 worked problems are checked against independent reference values; 200 is the 1.0 target
-(BLUEPRINT §3, `tests/conformance/cases/reference-worksheets.toml`):
-
-- [ ] 1. 30 more problems, first in the areas with the fewest now (unit conversions 1,
-      dynamics 4, thermodynamics 4)
-- [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`), not MathForge
-- [ ] 3. Fix what the new problems find in the engine
-- [ ] 4. Tests, docs, commit
+- [ ] 1. Quadratics: `x² − 5x + 6 = 0` solved on its line, both roots, with the formula steps
+      (or factoring when the roots are whole numbers), each step checked like the linear ones
+- [ ] 2. Isolating a variable in a formula: `σ = F/A`, solve for A, with units
+- [ ] 3. Help, docs, tests, commit
 
 ## Next stages
 
-- [ ] 19. Steps for quadratics and for isolating a variable in a formula (`σ = F/A`, solve for A)
+- [ ] 20. 60 more reference worksheet problems (131 to go for 1.0), the areas with the
+      fewest first (heat transfer, circuits, units)
 
 ## Later (bigger pieces)
 
@@ -74,3 +71,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       above put in, sum, constant factor, product, quotient, power, chain, sin/cos/tan/exp/ln/√),
       tidied, then the value at x; every step checked against the engine's derivative.
       Engine size budget raised to 500 KB (engine 481 KB)
+- [x] 18. Reference worksheets: 30 more problems (69 problems, 91 results; dynamics, thermodynamics,
+      unit conversions first), each value from plain SI arithmetic. Two engine bugs found and fixed:
+      `r = 50 m` after a mass `m` was read as 50·m (a space after the number now means the unit;
+      `3L` is still 3·L; SPEC-001 §5.1a), and `287 J/(kg·K)` split off its bracketed denominator

@@ -100,6 +100,33 @@ expect = [
   { line = 8, value = 3.333333333, unit = "kN" },
 ]
 
+[[sheet]]
+id = "ST-07"
+domain = "statics"
+title = "Cantilever, uniform load: tip deflection"
+reference = "δ = w·L⁴/(8·E·I)"
+text = '''
+w = 2 kN/m
+L = 3 m
+E = 70 GPa
+I = 4e6 mm^4
+δ = w·L⁴/(8·E·I) == mm
+'''
+expect = [{ name = "δ", value = 72.32142857, unit = "mm" }]
+
+[[sheet]]
+id = "ST-08"
+domain = "statics"
+title = "Rope around a post (capstan equation), angle in degrees"
+reference = "T₂ = T₁·e^(μ·β), β in radians"
+text = '''
+T₁ = 500 N
+μ = 0.3
+β = 180°
+T₂ = T₁·e^(μ·β) == N
+'''
+expect = [{ name = "T₂", value = 1283.166198, unit = "N" }]
+
 # ---------------------------------------------------------------- mechanics of materials
 
 [[sheet]]
@@ -208,6 +235,49 @@ k = G·d⁴/(8·D³·n) == N/mm
 '''
 expect = [{ name = "k", value = 9.643554687, unit = "N/mm" }]
 
+[[sheet]]
+id = "MM-08"
+domain = "mechanics of materials"
+title = "Bolt in double shear"
+reference = "τ = F/(2·π·d²/4)"
+text = '''
+F = 40 kN
+d = 20 mm
+A = π·d²/4
+τ = F/(2·A) == MPa
+'''
+expect = [{ name = "τ", value = 63.66197724, unit = "MPa" }]
+
+[[sheet]]
+id = "MM-09"
+domain = "mechanics of materials"
+title = "Hollow shaft in torsion"
+reference = "J = π·(D⁴ − d⁴)/32, τ = T·(D/2)/J"
+text = '''
+D = 60 mm
+d = 40 mm
+T = 3 kN·m
+J = π·(D⁴ − d⁴)/32 == cm^4
+τ = T·(D/2)/J == MPa
+'''
+expect = [
+  { name = "J", value = 102.1017612, unit = "cm⁴" },
+  { name = "τ", value = 88.1473531, unit = "MPa" },
+]
+
+[[sheet]]
+id = "MM-10"
+domain = "mechanics of materials"
+title = "Lateral strain from Poisson's ratio"
+reference = "ε_lat = −ν·σ/E"
+text = '''
+σ = 100 MPa
+E = 200 GPa
+ν = 0.3
+ε_lat = −ν·σ/E ==
+'''
+expect = [{ name = "ε_lat", value = -0.00015, unit = "" }]
+
 # ---------------------------------------------------------------- thermodynamics
 
 [[sheet]]
@@ -266,6 +336,82 @@ expect = [
   { name = "Q", value = 502.32, unit = "kJ" },
   { name = "P", value = 0.8372, unit = "kW" },
 ]
+
+[[sheet]]
+id = "TH-05"
+domain = "thermodynamics"
+title = "Density of air from the ideal gas law"
+reference = "ρ = p/(R·T)"
+text = '''
+p = 101.325 kPa
+R = 287 J/(kg·K)
+T = 293.15 K
+ρ = p/(R·T) == kg/m³
+'''
+expect = [{ name = "ρ", value = 1.204328093, unit = "kg/m³" }]
+
+[[sheet]]
+id = "TH-06"
+domain = "thermodynamics"
+title = "Isothermal compression work"
+reference = "W = p₁·V₁·ln(V₁/V₂)"
+text = '''
+p₁ = 100 kPa
+V₁ = 0.1 m³
+V₂ = 0.02 m³
+W = p₁·V₁·ln(V₁/V₂) == kJ
+'''
+expect = [{ name = "W", value = 16.09437912, unit = "kJ" }]
+
+[[sheet]]
+id = "TH-07"
+domain = "thermodynamics"
+title = "Otto cycle efficiency"
+reference = "η = 1 − r^(1 − γ)"
+text = '''
+r = 9
+γ = 1.4
+η = 1 − r^(1 − γ) ==
+'''
+expect = [{ name = "η", value = 0.5847563535, unit = "" }]
+
+[[sheet]]
+id = "TH-08"
+domain = "thermodynamics"
+title = "Thermal expansion of a rail"
+reference = "ΔL = α·L·ΔT"
+text = '''
+α = 12e-6[1/K]
+L = 30 m
+ΔT = 40 K
+ΔL = α·L·ΔT == mm
+'''
+expect = [{ name = "ΔL", value = 14.4, unit = "mm" }]
+
+[[sheet]]
+id = "TH-09"
+domain = "thermodynamics"
+title = "Ideal heat pump COP from Celsius temperatures"
+reference = "COP = T_h/(T_h − T_c), T_h in kelvin (313.15 K)"
+text = '''
+T_h = 40 °C
+T_c = 0 °C
+COP = T_h/(T_h − T_c) ==
+'''
+expect = [{ name = "COP", value = 7.82875, unit = "" }]
+
+[[sheet]]
+id = "TH-10"
+domain = "thermodynamics"
+title = "Heating an air stream"
+reference = "Q = ṁ·c_p·ΔT"
+text = '''
+ṁ = 0.5 kg/s
+c_p = 1.005 kJ/(kg·K)
+ΔT = 30 K
+Q = ṁ·c_p·ΔT == kW
+'''
+expect = [{ name = "Q", value = 15.075, unit = "kW" }]
 
 # ---------------------------------------------------------------- fluids
 
@@ -371,6 +517,33 @@ f ==
 '''
 expect = [{ line = 5, value = 0.02217453594, unit = "" }]
 
+[[sheet]]
+id = "FL-08"
+domain = "fluids"
+title = "Buoyancy in seawater"
+reference = "F_B = ρ·g·V"
+text = '''
+ρ = 1025 kg/m³
+g = 9.80665 m/s²
+V = 0.2 m³
+F_B = ρ·g·V == N
+'''
+expect = [{ name = "F_B", value = 2010.36325, unit = "N" }]
+
+[[sheet]]
+id = "FL-09"
+domain = "fluids"
+title = "Flow out of an orifice under a head (Torricelli)"
+reference = "Q = C_d·(π·d²/4)·√(2·g·h)"
+text = '''
+C_d = 0.62
+d = 25 mm
+h = 3 m
+g = 9.80665 m/s²
+Q = C_d·π·d²/4·√(2·g·h) == L/s
+'''
+expect = [{ name = "Q", value = 2.334519743, unit = "L/s" }]
+
 # ---------------------------------------------------------------- heat transfer
 
 [[sheet]]
@@ -442,6 +615,21 @@ text = '''
 ΔT_lm = (ΔT₁ − ΔT₂)/ln(ΔT₁/ΔT₂) == K
 '''
 expect = [{ name = "ΔT_lm", value = 36.40956907, unit = "K" }]
+
+[[sheet]]
+id = "HT-06"
+domain = "heat transfer"
+title = "Conduction through a pipe wall"
+reference = "q = 2π·k·L·ΔT/ln(r₂/r₁)"
+text = '''
+k = 50 W/(m·K)
+L = 1 m
+r₁ = 50 mm
+r₂ = 60 mm
+ΔT = 10 K
+q = 2π·k·L·ΔT/ln(r₂/r₁) == kW
+'''
+expect = [{ name = "q", value = 17.23105435, unit = "kW" }]
 
 # ---------------------------------------------------------------- circuits
 
@@ -516,6 +704,37 @@ X_C = 1/(2π·f·C) == Ω
 '''
 expect = [{ name = "X_C", value = 31.83098862, unit = "Ω" }]
 
+[[sheet]]
+id = "EL-06"
+domain = "circuits"
+title = "Voltage divider"
+reference = "V_out = V_in·R₂/(R₁ + R₂)"
+text = '''
+V_in = 12 V
+R₁ = 10 kΩ
+R₂ = 4.7 kΩ
+V_out = V_in·R₂/(R₁ + R₂) == V
+'''
+expect = [{ name = "V_out", value = 3.836734694, unit = "V" }]
+
+[[sheet]]
+id = "EL-07"
+domain = "circuits"
+title = "Resistors in parallel; energy in a capacitor"
+reference = "R = 1/(1/R₁ + 1/R₂), E = C·V²/2"
+text = '''
+R₁ = 220 Ω
+R₂ = 330 Ω
+R = 1/(1/R₁ + 1/R₂) == Ω
+C = 470 µF
+U = 25 V
+E = C·U²/2 == J
+'''
+expect = [
+  { name = "R", value = 132, unit = "Ω" },
+  { name = "E", value = 0.146875, unit = "J" },
+]
+
 # ---------------------------------------------------------------- dynamics
 
 [[sheet]]
@@ -571,6 +790,116 @@ W = integral(k·x, x, 0, 0.1 m) == J
 '''
 expect = [{ name = "W", value = 10, unit = "J" }]
 
+[[sheet]]
+id = "DY-05"
+domain = "dynamics"
+title = "Free fall from 20 m: time and impact speed"
+reference = "t = √(2h/g), v = √(2·g·h)"
+text = '''
+h = 20 m
+g = 9.80665 m/s²
+t = √(2·h/g) == s
+v = √(2·g·h) == m/s
+'''
+expect = [
+  { name = "t", value = 2.019619977, unit = "s" },
+  { name = "v", value = 19.80570625, unit = "m/s" },
+]
+
+[[sheet]]
+id = "DY-06"
+domain = "dynamics"
+title = "Car in a bend: centripetal force"
+reference = "F = m·v²/r"
+text = '''
+m = 1500 kg
+v = 20 m/s
+r = 50 m
+F = m·v²/r == kN
+'''
+expect = [{ name = "F", value = 12, unit = "kN" }]
+
+[[sheet]]
+id = "DY-07"
+domain = "dynamics"
+title = "Period of a simple pendulum"
+reference = "T = 2π·√(L/g)"
+text = '''
+L = 1 m
+g = 9.80665 m/s²
+T = 2π·√(L/g) == s
+'''
+expect = [{ name = "T", value = 2.006409293, unit = "s" }]
+
+[[sheet]]
+id = "DY-08"
+domain = "dynamics"
+title = "Flywheel (solid disc) at 3000 rpm: kinetic energy"
+reference = "I = m·r²/2, E = I·ω²/2 with ω = 3000·2π/60 rad/s"
+text = '''
+m = 100 kg
+r = 0.5 m
+ω = 3000 rpm
+I = m·r²/2 == kg·m²
+E = I·ω²/2 == kJ
+'''
+expect = [
+  { name = "I", value = 12.5, unit = "kg·m²" },
+  { name = "E", value = 616.8502751, unit = "kJ" },
+]
+
+[[sheet]]
+id = "DY-09"
+domain = "dynamics"
+title = "Braking distance from 100 km/h"
+reference = "s = v²/(2·a)"
+text = '''
+v = 100 km/h
+a = 7 m/s²
+s = v²/(2·a) == m
+'''
+expect = [{ name = "s", value = 55.11463845, unit = "m" }]
+
+[[sheet]]
+id = "DY-10"
+domain = "dynamics"
+title = "Power to lift a load"
+reference = "P = m·g·h/t"
+text = '''
+m = 500 kg
+g = 9.80665 m/s²
+h = 12 m
+t = 20 s
+P = m·g·h/t == kW
+'''
+expect = [{ name = "P", value = 2.941995, unit = "kW" }]
+
+[[sheet]]
+id = "DY-11"
+domain = "dynamics"
+title = "Average force on a ball hit back (impulse)"
+reference = "F = m·(v₁ − v₂)/Δt"
+text = '''
+m = 0.15 kg
+v₁ = 30 m/s
+v₂ = −20 m/s
+Δt = 5 ms
+F = m·(v₁ − v₂)/Δt == N
+'''
+expect = [{ name = "F", value = 1500, unit = "N" }]
+
+[[sheet]]
+id = "DY-12"
+domain = "dynamics"
+title = "Motor torque from power and speed"
+reference = "T = P/ω, ω = 1450·2π/60 rad/s"
+text = '''
+P = 15 kW
+n = 1450 rpm
+T = P/n == N·m
+'''
+expect = [{ name = "T", value = 98.78582675, unit = "N·m" }]
+
 # ---------------------------------------------------------------- unit conversions
 
 [[sheet]]
@@ -587,4 +916,88 @@ expect = [
   { line = 1, value = 82.73708752, unit = "kPa" },
   { line = 2, value = 96.56064, unit = "km/h" },
   { line = 3, value = 745.6998716, unit = "W" },
+]
+
+[[sheet]]
+id = "UC-02"
+domain = "units"
+title = "Temperatures: Fahrenheit and Celsius"
+reference = "°C = (°F − 32)·5/9; °F = °C·9/5 + 32"
+text = '''
+100 °F == °C
+20 °C == °F
+'''
+expect = [
+  { line = 1, value = 37.77777778, unit = "°C" },
+  { line = 2, value = 68, unit = "°F" },
+]
+
+[[sheet]]
+id = "UC-03"
+domain = "units"
+title = "Energy: foot-pound-force and kilowatt-hour"
+reference = "ft·lbf = 0.3048 m × 4.4482216152605 N; kWh = 3.6 MJ"
+text = '''
+1 ft·lbf == J
+1 kWh == MJ
+'''
+expect = [
+  { line = 1, value = 1.355817948, unit = "J" },
+  { line = 2, value = 3.6, unit = "MJ" },
+]
+
+[[sheet]]
+id = "UC-04"
+domain = "units"
+title = "US gallon; second moment of area in in⁴"
+reference = "US gallon = 231 in³; in = 25.4 mm"
+text = '''
+1 galUS == L
+1 in^4 == mm^4
+'''
+expect = [
+  { line = 1, value = 3.785411784, unit = "L" },
+  { line = 2, value = 416231.4256, unit = "mm⁴" },
+]
+
+[[sheet]]
+id = "UC-05"
+domain = "units"
+title = "US force and stress units"
+reference = "lbf = 0.45359237 kg × 9.80665 m/s²; kip = 1000 lbf; ksi = kip/in²"
+text = '''
+1 lbf == N
+1 kip == kN
+1 ksi == MPa
+'''
+expect = [
+  { line = 1, value = 4.448221615, unit = "N" },
+  { line = 2, value = 4.448221615, unit = "kN" },
+  { line = 3, value = 6.894757293, unit = "MPa" },
+]
+
+[[sheet]]
+id = "UC-06"
+domain = "units"
+title = "Density of water in pounds per cubic foot"
+reference = "lb = 0.45359237 kg; ft = 0.3048 m"
+text = '''
+62.4 lb/ft³ == kg/m³
+'''
+expect = [{ line = 1, value = 999.5521145, unit = "kg/m³" }]
+
+[[sheet]]
+id = "UC-07"
+domain = "units"
+title = "Pressure units"
+reference = "atm = 101325 Pa; bar = 10⁵ Pa; mmHg = 133.322387415 Pa"
+text = '''
+1 atm == kPa
+1 bar == psi
+1 mmHg == Pa
+'''
+expect = [
+  { line = 1, value = 101.325, unit = "kPa" },
+  { line = 2, value = 14.50377377, unit = "psi" },
+  { line = 3, value = 133.3223874, unit = "Pa" },
 ]

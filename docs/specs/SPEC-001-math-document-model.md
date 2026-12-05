@@ -310,6 +310,18 @@ In the math tree, units are `unit` templates and matrices are `mat` templates, s
 
 The editor converts each form into its template as it is typed; the playground currently implements the unit form only.
 
+**A unit without brackets.** After a number, a run of unit symbols is read as its unit (`12 kN`, `9.81 m/s²`, `287 J/(kg·K)`; a bracketed denominator belongs to the unit). Against names defined earlier in the sheet:
+
+| Written | Reading | Why |
+|---------|---------|-----|
+| `r = 50 m` after `m = 1500 kg` | 50 metres | A space between number and symbol is how quantities are written (SI Brochure §5.4.3, NIST SP 811 §7.2) |
+| `A = 3L` after `L = 4 m` | 3·L | Written against the number, a defined name is a factor |
+| `9.81 m/s²` after a mass `m` | the unit | In a compound the unit wins… |
+| `5 m/s²` after a distance `s`, `30 K/R` after a resistance `R` | `E-UNDEFINED`, with how to write the unit (`5[m/s²]`) | …unless its last symbol is a name: either reading is plausible, so the user decides |
+| `25 m/s·t` after a time `t` | 25 m/s · t | A name multiplied on at the end is a factor |
+
+Brackets (`2[m]`) always mean a unit. The planned editor chip ("meter or variable m?", BLUEPRINT §2.2) will offer the other reading; until then these rules decide.
+
 **Empty slots in linear text.** `□` (U+25A1) is an empty slot, the linear form of a placeholder (§4.2): `(□)/(□)` is a fraction with both slots empty. It is an atomic operand, so a line with empty slots still parses and renders. Evaluating it gives `E-PARSE-EMPTY-SLOT` (“fill in the empty box”), the same code as an empty Row in the tree. Editors insert templates as text with slots and move between slots with Tab.
 
 ### 5.2 Locale independence

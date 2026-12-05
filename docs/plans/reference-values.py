@@ -80,5 +80,62 @@ r['colebrook'] = f
 r['psi_kPa'] = 12*6894.757293168361/1e3
 r['mph_kmh'] = 60*1609.344/1e3
 r['hp_W'] = 745.69987158227022
+lb, ft, inch = 0.45359237, 0.3048, 0.0254
+lbf = lb*g
+psi = lbf/inch**2
+# stage 18: conversions (NIST SP 811 exact definitions)
+r['F_C'] = (100-32)*5/9
+r['C_F'] = 20*9/5+32
+r['K_C'] = 300-273.15
+r['ftlbf_J'] = lbf*ft
+r['kWh_MJ'] = 3.6e6/1e6
+r['gal_L'] = 231*inch**3*1e3
+r['lbf_N'] = lbf
+r['kip_kN'] = 1000*lbf/1e3
+r['in4_mm4'] = (25.4)**4
+r['ksi_MPa'] = 1000*psi/1e6
+r['pcf_kgm3'] = 62.4*lb/ft**3
+r['atm_kPa'] = 101.325
+r['bar_psi'] = 1e5/psi
+r['mmHg_Pa'] = 133.322387415
+# dynamics
+r['fall_t'] = math.sqrt(2*20/g)
+r['fall_v'] = math.sqrt(2*g*20)
+r['centr_F'] = 1500*20**2/50/1e3
+r['pend_T'] = 2*pi*math.sqrt(1/g)
+I = 0.5*100*0.5**2
+w = 3000*2*pi/60
+r['fly_I'] = I
+r['fly_E'] = 0.5*I*w**2/1e3
+r['brake_s'] = (100/3.6)**2/(2*7)
+r['lift_P'] = 500*g*12/20/1e3
+r['impulse_F'] = 0.15*(30-(-20))/5e-3
+r['motor_T'] = 15e3/(1450*2*pi/60)
+# thermodynamics
+r['air_rho'] = 101325/(287*293.15)
+r['iso_W'] = 100e3*0.1*math.log(0.1/0.02)/1e3
+r['otto'] = 1 - 9**(1-1.4)
+r['expan'] = 12e-6*30*40*1e3
+r['cop'] = 313.15/(313.15-273.15)
+r['air_heat'] = 0.5*1.005*30
+# mechanics of materials
+r['bolt_tau'] = 40e3/(2*pi*0.020**2/4)/1e6
+D, d = 0.060, 0.040
+J = pi*(D**4-d**4)/32
+r['hollow_J'] = J*1e12/1e4      # cm^4
+r['hollow_tau'] = 3e3*(D/2)/J/1e6
+r['lat_strain'] = -0.3*100e6/200e9
+# statics
+r['cant_udl'] = 2e3*3**4/(8*70e9*4e6*1e-12)*1e3
+r['capstan'] = 500*math.exp(0.3*pi)
+# fluids
+r['buoy'] = 1025*g*0.2
+r['orifice'] = 0.62*pi*0.025**2/4*math.sqrt(2*g*3)*1e3
+# heat transfer
+r['pipe_q'] = 2*pi*50*1*10/math.log(0.06/0.05)/1e3   # kW
+# circuits
+r['divider'] = 12*4.7e3/(10e3+4.7e3)
+r['parallel'] = 1/(1/220+1/330)
+r['cap_E'] = 0.5*470e-6*25**2
 for k, v in r.items():
     print(f"{k} = {v:.10g}")

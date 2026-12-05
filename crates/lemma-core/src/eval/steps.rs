@@ -274,7 +274,11 @@ impl Linear<'_> {
             &mut Vec::new(),
         )
         .ok()?;
-        from_shown(&shown, negative)
+        // A float is shown rounded even without `≈` (only rounded exact values get it), so it
+        // is checked to display precision.
+        let mut l = from_shown(&shown, negative)?;
+        l.rounded |= !mag.value.is_exact();
+        Some(l)
     }
 }
 
@@ -313,11 +317,18 @@ fn from_shown(shown: &str, negative: bool) -> Option<Lit> {
             (n.to_string(), u.to_string())
         }
     };
+    // `30°`: degrees are written against the number.
+    let (num, degree) = match num.strip_suffix('°') {
+        Some(n) => (n.to_string(), true),
+        None => (num, false),
+    };
     if !num.chars().all(|c| c.is_ascii_digit() || ".e-".contains(c)) || num.is_empty() {
         return None;
     }
     let n = Expr::Num(num);
-    let e = if unit.is_empty() {
+    let e = if degree {
+        Expr::Degree(Box::new(n))
+    } else if unit.is_empty() {
         n
     } else {
         Expr::WithUnit(Box::new(n), unit.clone())
@@ -478,7 +489,11 @@ impl Linear<'_> {
         let x = (Expr::Ident(self.var.to_string()), false);
         if !is_one(&self.a) {
             let value = match &self.shown {
-                Some(shown) => from_shown(shown, false)?,
+                Some(shown) => {
+                    let mut l = from_shown(shown, false)?;
+                    l.rounded |= !self.x.value.is_exact();
+                    l
+                }
                 None => self.lit(&self.x)?,
             };
             if is_one(&self.a.negated()) {
@@ -746,4 +761,18 @@ mod tests {
         assert_eq!(eng[0].result.display.as_deref(), Some("x = 2"));
         assert!(!eng[0].result.steps.is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_angle_unknown_keeps_its_steps() {
+    let s = Settings::from_pairs(&[("mode".into(), "student".into())]).unwrap();
+    let r = crate::evaluate_sheet("2θ + 10° = 70° == °", &s);
+    assert_eq!(r[0].result.display.as_deref(), Some("θ = 30°"));
+    let last = r[0]
+        .result
+        .steps
+        .last()
+        .map(|s| crate::pretty::plain(&s.pretty));
+    assert_eq!(last.as_deref(), Some("θ = 30 °"));
 }

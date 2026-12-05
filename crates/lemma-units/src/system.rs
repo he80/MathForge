@@ -293,8 +293,10 @@ fn render(
     }
     let approx = if dec.rounded { "≈ " } else { "" };
     let num = notation(&dec);
-    Ok(if label.is_empty() {
-        format!("{approx}{num}")
+    // A plane angle in degrees is written against the number (`30°`, ISO 80000-3); `20 °C`
+    // keeps its space.
+    Ok(if label.is_empty() || label == "°" {
+        format!("{approx}{num}{label}")
     } else {
         format!("{approx}{num} {label}")
     })

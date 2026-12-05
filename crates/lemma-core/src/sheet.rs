@@ -226,19 +226,24 @@ fn is_superscript(c: char) -> bool {
     "⁰¹²³⁴⁵⁶⁷⁸⁹⁻".contains(c)
 }
 
-/// Whether `cand` should be read as a unit: it resolves in the unit database (or is an
-/// ambiguous variant like `gal`, so the user gets the helpful error), and a name defined earlier
-/// in the sheet does not make it ambiguous. A lone symbol that is a name is the name (`2 m` with
-/// a mass `m` is 2·m); in a compound the unit wins (`9.81 m/s²` with a mass `m`), unless its
-/// last symbol is a name (`5 m/s²` with a distance `s`, or `30 K/R` with a resistance `R`, could
-/// mean either: an explicit error, not a guess).
-fn accept_unit(cand: &str, defined: &HashSet<String>, settings: &Settings) -> bool {
+/// Whether `cand` after a number is read as its unit: it resolves in the unit database (or is an
+/// ambiguous variant like `gal`, so the user gets the helpful error), and no name defined earlier
+/// in the sheet makes it ambiguous. `spaced`: a space separates it from the number.
+/// - A lone symbol with a space is the unit even if a name `m` is defined (`r = 50 m` after
+///   `m = 1500 kg`): that is how quantities are written (SI, NIST SP 811 §7.2). Written against
+///   the number (`3L`), a defined name is a factor: `3·L`.
+/// - In a compound the unit wins (`9.81 m/s²` with a mass `m`), unless its last symbol is a name:
+///   `5 m/s²` with a distance `s`, or `30 K/R` with a resistance `R`, could mean either, so it is
+///   an explicit error, not a guess. A name multiplied on at the end (`25 m/s·t`) is a factor.
+fn accept_unit(cand: &str, defined: &HashSet<String>, settings: &Settings, spaced: bool) -> bool {
     let symbols: Vec<&str> = cand
         .split(['/', '·', '*', '^'])
+        .map(|p| p.trim_matches(['(', ')']))
         .map(|p| p.trim_end_matches(|c: char| is_superscript(c) || c.is_ascii_digit() || c == '-'))
         .filter(|p| !p.is_empty())
         .collect();
-    let ambiguous = symbols.last().is_some_and(|p| defined.contains(*p))
+    let lone = symbols.len() == 1;
+    let ambiguous = ((!spaced || !lone) && symbols.last().is_some_and(|p| defined.contains(*p)))
         || symbols.iter().any(|p| is_builtin_fn(p));
     if cand.is_empty() || ambiguous {
         return false;
@@ -301,10 +306,31 @@ fn scan_quantities(
         while j < cs.len() && cs[j] == ' ' {
             j += 1;
         }
+        let spaced = j > i;
         if j < cs.len() && is_unit_start(cs[j]) {
             let ustart = j;
             while j < cs.len() {
                 let u = cs[j];
+                // `J/(kg·K)`: a bracketed denominator of unit symbols is part of the unit.
+                if u == '(' && j > ustart && cs[j - 1] == '/' {
+                    let close = cs[j..].iter().position(|&c| c == ')').map(|k| j + k);
+                    let inner_ok = close.is_some_and(|k| {
+                        k > j + 1
+                            && cs[j + 1..k].iter().all(|&c| {
+                                is_ident_char(c)
+                                    || is_superscript(c)
+                                    || c.is_ascii_digit()
+                                    || matches!(c, '°' | '·' | '^' | '-')
+                            })
+                    });
+                    match close {
+                        Some(k) if inner_ok => {
+                            j = k + 1;
+                            continue;
+                        }
+                        _ => break,
+                    }
+                }
                 let after_caret = j > ustart && cs[j - 1] == '^';
                 let ok = is_ident_char(u)
                     || is_superscript(u)
@@ -324,13 +350,15 @@ fn scan_quantities(
             }
             // `25 m/s·t` with `t` defined: the unit is `m/s`, times t. Only a trailing product
             // is dropped; `5 m/s²` with a name `s` stays unread (an explicit error, not a guess).
-            while !accept_unit(&cand, defined, settings) {
-                match cand.rfind('·') {
-                    Some(k) => cand.truncate(k),
+            while !accept_unit(&cand, defined, settings, spaced) {
+                // Only a product after the last bracket is dropped, never part of `/(kg·K)`.
+                let from = cand.rfind(')').map_or(0, |k| k + 1);
+                match cand[from..].rfind('·') {
+                    Some(k) => cand.truncate(from + k),
                     None => break,
                 }
             }
-            if accept_unit(&cand, defined, settings) {
+            if accept_unit(&cand, defined, settings, spaced) {
                 out.push('[');
                 out.push_str(&cand);
                 out.push(']');
@@ -713,9 +741,15 @@ mod tests {
 
     #[test]
     fn defined_names_are_not_units() {
-        // `m` is defined as a mass, so `2 m` is 2·m, not two metres.
-        let out = shown("m = 3 kg\nw = 2 m\nd = 2 m/s");
-        assert_eq!(out[1].as_deref(), Some("6 kg"));
+        // `m` is defined as a mass. With a space, `2 m` is still two metres (how quantities are
+        // written); against the number, `2m` is 2·m.
+        let out = shown("m = 3 kg\nw = 2 m\nw2 = 2m\nd = 2 m/s");
+        assert_eq!(out[1].as_deref(), Some("2 m"));
+        assert_eq!(out[2].as_deref(), Some("6 kg"));
+        // The reference-worksheet case: a radius after a mass.
+        let out = shown("m = 1500 kg\nr = 50 m\nv = 20 m/s\nF = m·v²/r ==");
+        assert_eq!(out[3].as_deref(), Some("12 kN"));
+        assert_eq!(shown("L = 4 m\nA = 3L ==")[1].as_deref(), Some("12 m"));
         // In a compound the unit wins: a mass `m` and `9.81 m/s²` in one sheet.
         assert_eq!(run("m = 3 kg\nd = 2 m/s")[1].rewritten, "d := 2[m/s]=");
         assert_eq!(
@@ -794,9 +828,10 @@ mod tests {
 
     #[test]
     fn unit_spans_and_dimensions() {
-        let out = run("g = 9.81 m/s²\nm = 3 kg\nw = 2 m");
+        let out = run("g = 9.81 m/s²\nm = 3 kg\nw = 2 m\nw = 2m");
         assert_eq!(out[0].unit_spans, vec![(9, 13)]);
-        assert_eq!(out[2].unit_spans, Vec::<(usize, usize)>::new()); // `m` is a name here
+        assert_eq!(out[2].unit_spans, vec![(6, 7)]); // spaced: the unit
+        assert_eq!(out[3].unit_spans, Vec::<(usize, usize)>::new()); // `m` is a name here
         let force = lemma_units::Dim::from_ints([1, 1, -2, 0, 0, 0, 0, 0]);
         assert_eq!(run("12 kN ==")[0].result.dim, Some(force));
     }
@@ -1051,6 +1086,14 @@ mod tests {
         // But a name inside a quotient is not guessed around.
         let out = run("s = 40 m\n5 m/s² ==");
         assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
+    }
+
+    #[test]
+    fn a_bracketed_unit_denominator() {
+        // `J/(kg·K)` is one unit, not J divided by an undefined `kg`.
+        let out = shown("R = 287 J/(kg·K)\nT = 300 K\np = 100 kPa\nρ = p/(R·T) ==");
+        assert_eq!(out[0].as_deref(), Some("287 J/(kg·K)"));
+        assert_eq!(out[3].as_deref(), Some("≈ 1.161 kg/m³"));
     }
 
     #[test]
