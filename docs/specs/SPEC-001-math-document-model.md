@@ -520,6 +520,8 @@ Severity: **E** error (region not evaluated), **W** warning (evaluated, flagged)
 | `E-DOMAIN` | E | Math domain error (e.g. `ln(−1)` in real-only mode, division by zero) |
 | `E-SOLVE-NO-CONVERGE` | E | Solver failed; reports best residual |
 | `E-SOLVE-COUNT` | E | A solve block has fewer equations than unknowns |
+| `E-SOLVE-DEPENDENT` | E | Linear equations of a solve block are not independent: infinitely many solutions (§8) |
+| `E-SOLVE-INCONSISTENT` | E | Linear equations of a solve block contradict each other: no solution (§8) |
 | `E-DIM-LIMITS` | E | The two limits of an integral or a root search have different dimensions |
 | `W-INTEGRAL-ACCURACY` | W | A numeric integral's error estimate is large (the integrand jumps or is singular) |
 | `E-TIMEOUT` | E | Evaluation exceeded its budget (retry available) |
@@ -538,6 +540,7 @@ Severity: **E** error (region not evaluated), **W** warning (evaluated, flagged)
 | `I-ANGLE-RAD-ASSUMED` | I | Trig of a dimensionless argument |
 | `I-AFFINE-AS-DELTA` | I | °C inside a compound unit read as Δ |
 | `I-UNIT-VARIANT` | I | Ambiguous-name unit resolved to its default variant (e.g. `gal` → US gallon) |
+| `I-SOLVE-OTHER-ROOT` | I | A one-equation solve block's quadratic has another real solution; the message gives a guess that leads to it |
 | `I-COMPLEX-RESULT` | I | Real-looking input produced a complex result |
 | `E-INK-UNCONFIRMED` | E | Handwritten region below the recognition-confidence gate, or top-2 candidates disagree; waits for a one-tap confirmation before evaluating |
 | `E-PLOT-DIM-MISMATCH` | E | A plot's traces show more than two dimensions (the first goes on the left axis, the second on the right axis) |
@@ -668,6 +671,7 @@ A `solve` region is a container:
    - from `unknowns[].guess` if non-empty;
    - otherwise from the latest preceding definition of the same name (Mathcad-compatible);
    - otherwise `1` in the inferred dimension's coherent SI unit, with `W-SOLVE-DEFAULT-GUESS`.
+   - Two or more equations, all linear in the unknowns and independent, have one solution whatever the guess, so they get no `W-SOLVE-DEFAULT-GUESS`. (One equation keeps it, case 49.)
 4. **Dimension inference:**
    - Unknowns without a dimensional guess get dimension variables; constraints are unified (§6.6) and solved over ℚ.
    - Inconsistent → `E-DIM-SOLVE-INCONSISTENT`.
@@ -679,6 +683,8 @@ A `solve` region is a container:
    - a single scalar unknown with a bracket → Brent;
    - otherwise → Newton with line search, falling back to Levenberg–Marquardt.
    - Unknowns are **nondimensionalized** by their guess magnitude (or unit scale) before solving.
+   - **Linear equations, as many as unknowns,** are read as `Σ aⱼ·xⱼ + c = 0` (each evaluated at 0 and at 1 of each unknown's dimension, and checked to be linear at two more points). If they are not independent, the block is `E-SOLVE-DEPENDENT` (infinitely many solutions: `x + y = 3`, `2x + 2y = 6`) or `E-SOLVE-INCONSISTENT` (none: `x + y = 3`, `x + y = 4`), and no value is given.
+   - **One equation whose unknown appears more than once,** linear or quadratic: a quadratic with two real roots still gives the root its guess leads to, with `I-SOLVE-OTHER-ROOT` naming the other and a guess for it (`solve x ≈ 3:`).
 6. **Acceptance:** every constraint must satisfy `|lhs − rhs| ≤ tolRel · max(|lhs|, |rhs|, s)` in SI, where `s` is that constraint's characteristic scale (the largest term magnitude). The residuals are available in the result tooltip.
 7. **Inequality constraints** (`<`, `≤`, …) are v1.x (they need an optimizer). In v0 they produce `E-PARSE-UNSUPPORTED`.
 

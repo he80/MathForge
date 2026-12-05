@@ -21,6 +21,7 @@ use crate::numeric;
 mod calculus;
 mod isolate;
 mod steps;
+mod system;
 
 /// Solver mode (SPEC-001 §7.8). Modes never change values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2334,14 +2335,34 @@ fn run(
                         }
                     }
                 }
+                // Linear equations, as many as unknowns: an error if they are not independent
+                // (no arbitrary answer), and steps for two.
+                let names: Vec<String> = unknowns.iter().map(|u| u.0.clone()).collect();
+                let mut before = env.clone();
+                for n in &names {
+                    before.vars.remove(n);
+                }
+                let eqs: Option<Vec<(Expr, Expr)>> = constraints.iter().map(as_equation).collect();
+                let linear = eqs
+                    .as_ref()
+                    .and_then(|e| system::System::read(settings, &names, e, &before));
+                if let Some(Err(e)) = linear.as_ref().map(system::System::independent) {
+                    for n in &names {
+                        env.vars.insert(n.clone(), Binding::Errored);
+                    }
+                    record(&mut results[i], &e, settings.mode);
+                    continue;
+                }
                 // Defines each unknown at this position (SPEC-001 §8.2); shows `x = …, y = …`.
-                let solved =
-                    cx.solve_block(unknowns, constraints, &env).and_then(|v| {
-                        match promoted(settings, &cx.diags) {
-                            Some(err) => Err(err),
-                            None => Ok(v),
-                        }
-                    });
+                let solved = cx.solve_block(unknowns, constraints, &env);
+                // Independent linear equations have one solution, whatever the guess.
+                if linear.is_some() {
+                    cx.diags.retain(|x| x.code != "W-SOLVE-DEFAULT-GUESS");
+                }
+                let solved = solved.and_then(|v| match promoted(settings, &cx.diags) {
+                    Some(err) => Err(err),
+                    None => Ok(v),
+                });
                 let mut errors = Vec::new();
                 match solved {
                     Ok(values) => {
@@ -2367,7 +2388,30 @@ fn run(
                             {
                                 results[i].steps =
                                     isolate::steps_to(settings, var, (l, r), &env, &shown, (q, t));
+                                // The unknown more than once: a linear or quadratic equation.
+                                if results[i].steps.is_empty() {
+                                    if let Some((s, other)) =
+                                        steps::in_block(settings, var, (l, r), &before, t)
+                                    {
+                                        results[i].steps = s;
+                                        if let Some(o) = other {
+                                            let guess = o.split_once([' ']).map_or("", |p| p.1);
+                                            let guess = guess.trim_start_matches(['=', '≈']).trim();
+                                            cx.diags.push(d(
+                                                "I-SOLVE-OTHER-ROOT",
+                                                format!(
+                                                    "{o} also solves this equation; to get it, give a guess near it: `solve {var} ≈ {guess}:`"
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                }
                             }
+                        }
+                        let all: Option<Vec<String>> =
+                            names.iter().map(|n| shown.get(n).cloned()).collect();
+                        if let (Some(sys), Some(all), false) = (&linear, all, settings.exam) {
+                            results[i].steps = sys.steps(&all).unwrap_or_default();
                         }
                     }
                     Err(e) => {

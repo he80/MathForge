@@ -182,7 +182,7 @@ pub(super) fn solve_linear(
         shown: unit.is_some().then(|| shown.clone()),
         knowns: knowns(var),
     };
-    let steps = lin
+    let mut steps: Vec<DerivStep> = lin
         .steps(lhs, rhs)
         .filter(|steps| verify(settings, (lhs, rhs), var, dim, env, steps))
         .map(|steps| {
@@ -198,12 +198,56 @@ pub(super) fn solve_linear(
                 .collect()
         })
         .unwrap_or_default();
+    // `x = 1/2` once, not again as its value.
+    steps.dedup_by(|b, a| crate::pretty::plain(&a.pretty) == crate::pretty::plain(&b.pretty));
     Outcome::Solved {
         var: var.clone(),
         value: x,
         sentence,
         steps,
     }
+}
+
+/// The steps of a one-equation `solve` block whose unknown appears more than once, when the
+/// equation is linear or quadratic: they end at the block's answer (`answer`, as shown). For a
+/// quadratic, also the other solution, as `x = 3`. `env` must not define the unknown.
+pub(super) fn in_block(
+    settings: &Settings,
+    var: &str,
+    (lhs, rhs): (&Expr, &Expr),
+    env: &Env,
+    answer: &str,
+) -> Option<(Vec<DerivStep>, Option<String>)> {
+    let Outcome::Solved {
+        sentence: all,
+        mut steps,
+        ..
+    } = solve_linear(settings, lhs, rhs, None, env)
+    else {
+        return None;
+    };
+    let mine = sentence(var, answer);
+    let solutions: Vec<&str> = all.split(" or ").collect();
+    if !solutions.contains(&mine.as_str()) || steps.is_empty() {
+        return None;
+    }
+    let other = solutions
+        .iter()
+        .find(|s| **s != mine)
+        .map(|s| s.to_string());
+    if other.is_some() {
+        // The block keeps one value: the one its guess leads to.
+        steps.push(DerivStep {
+            why: "the solve block takes the solution its guess leads to".into(),
+            pretty: crate::pretty::equation(&eq(Expr::Ident(var.to_string()), literal_of(answer)?)),
+        });
+    }
+    Some((steps, other))
+}
+
+/// A shown value as an expression for a step.
+fn literal_of(shown: &str) -> Option<Expr> {
+    from_shown(shown, false).map(|l| l.expr)
 }
 
 /// A step before it is checked.
@@ -234,10 +278,10 @@ struct Linear<'a> {
 
 /// A number with its unit as written in a step: the expression, the text, and whether it is
 /// rounded.
-struct Lit {
-    expr: Expr,
-    text: String,
-    rounded: bool,
+pub(super) struct Lit {
+    pub(super) expr: Expr,
+    pub(super) text: String,
+    pub(super) rounded: bool,
 }
 
 fn is_one(q: &Quantity) -> bool {
@@ -253,7 +297,7 @@ impl Linear<'_> {
 
 /// A quantity as a literal, in the unit the engine would show it in. Exact fractions stay
 /// fractions (`2/3`); other values are shown as the engine shows results.
-fn lit(settings: &Settings, q: &Quantity) -> Option<Lit> {
+pub(super) fn lit(settings: &Settings, q: &Quantity) -> Option<Lit> {
     let negative = q.value.is_negative();
     let mag = Quantity {
         value: q.value.abs(),
@@ -349,71 +393,73 @@ fn from_shown(shown: &str, negative: bool) -> Option<Lit> {
     })
 }
 
-impl Linear<'_> {
-    /// `a·x`: `x`, `−x`, `2x`, `200 MPa·A`.
-    fn term(&self, a: &Quantity) -> Option<Lit> {
-        let x = Expr::Ident(self.var.to_string());
-        if is_one(a) {
+/// `a·x`: `x`, `−x`, `2x`, `200 MPa·A`.
+pub(super) fn term(settings: &Settings, var: &str, a: &Quantity) -> Option<Lit> {
+    let x = Expr::Ident(var.to_string());
+    if is_one(a) {
+        return Some(Lit {
+            expr: x,
+            text: var.to_string(),
+            rounded: false,
+        });
+    }
+    if is_one(&a.negated()) {
+        return Some(Lit {
+            expr: Expr::Neg(Box::new(x)),
+            text: format!("−{var}"),
+            rounded: false,
+        });
+    }
+    let negative = a.value.is_negative();
+    let sign = if negative { "−" } else { "" };
+    let with_sign = |e: Expr| if negative { Expr::Neg(Box::new(e)) } else { e };
+    // A fraction is written over its denominator: `x/3`, `2x/3`, not `1/3·x`.
+    if a.dim.compatible(&Dim::DIMENSIONLESS) {
+        if let Some(r) = a.value.abs().as_exact().filter(|r| !r.is_integer()) {
+            let (n, den) = (r.numer().to_i64()?, r.denom().to_i64()?);
+            let top = if n == 1 {
+                x
+            } else {
+                Expr::Mul(Box::new(Expr::Num(n.to_string())), Box::new(x))
+            };
+            let n = if n == 1 { String::new() } else { n.to_string() };
             return Some(Lit {
-                expr: x,
-                text: self.var.to_string(),
+                expr: with_sign(Expr::Div(
+                    Box::new(top),
+                    Box::new(Expr::Num(den.to_string())),
+                )),
+                text: format!("{sign}{n}{var}/{den}"),
                 rounded: false,
             });
         }
-        if is_one(&a.negated()) {
-            return Some(Lit {
-                expr: Expr::Neg(Box::new(x)),
-                text: format!("−{}", self.var),
-                rounded: false,
-            });
-        }
-        let negative = a.value.is_negative();
-        let sign = if negative { "−" } else { "" };
-        let with_sign = |e: Expr| if negative { Expr::Neg(Box::new(e)) } else { e };
-        // A fraction is written over its denominator: `x/3`, `2x/3`, not `1/3·x`.
-        if a.dim.compatible(&Dim::DIMENSIONLESS) {
-            if let Some(r) = a.value.abs().as_exact().filter(|r| !r.is_integer()) {
-                let (n, den) = (r.numer().to_i64()?, r.denom().to_i64()?);
-                let top = if n == 1 {
-                    x
-                } else {
-                    Expr::Mul(Box::new(Expr::Num(n.to_string())), Box::new(x))
-                };
-                let n = if n == 1 { String::new() } else { n.to_string() };
-                return Some(Lit {
-                    expr: with_sign(Expr::Div(
-                        Box::new(top),
-                        Box::new(Expr::Num(den.to_string())),
-                    )),
-                    text: format!("{sign}{n}{}/{den}", self.var),
-                    rounded: false,
-                });
-            }
-        }
-        let k = self.lit(&Quantity {
+    }
+    let k = lit(
+        settings,
+        &Quantity {
             value: a.value.abs(),
             ..a.clone()
-        })?;
-        let product = Expr::Mul(Box::new(k.expr), Box::new(x));
-        let dot = if a.dim.compatible(&Dim::DIMENSIONLESS) && !k.text.contains('/') {
-            ""
+        },
+    )?;
+    let product = Expr::Mul(Box::new(k.expr), Box::new(x));
+    let dot = if a.dim.compatible(&Dim::DIMENSIONLESS) && !k.text.contains('/') {
+        ""
+    } else {
+        "·"
+    };
+    Some(Lit {
+        expr: if negative {
+            Expr::Neg(Box::new(product))
         } else {
-            "·"
-        };
-        Some(Lit {
-            expr: if negative {
-                Expr::Neg(Box::new(product))
-            } else {
-                product
-            },
-            text: format!(
-                "{}{}{dot}{}",
-                if negative { "−" } else { "" },
-                k.text,
-                self.var
-            ),
-            rounded: k.rounded,
-        })
+            product
+        },
+        text: format!("{}{}{dot}{}", if negative { "−" } else { "" }, k.text, var),
+        rounded: k.rounded,
+    })
+}
+
+impl Linear<'_> {
+    fn term(&self, a: &Quantity) -> Option<Lit> {
+        term(self.settings, self.var, a)
     }
 
     /// One side `a·x + b`, leaving out a zero term.
@@ -546,7 +592,7 @@ impl Linear<'_> {
 }
 
 /// `x = 2`, or `x ≈ 0.667` for a rounded value.
-fn sentence(var: &str, shown: &str) -> String {
+pub(super) fn sentence(var: &str, shown: &str) -> String {
     match shown.strip_prefix("≈ ") {
         Some(v) => format!("{var} ≈ {v}"),
         None => format!("{var} = {shown}"),

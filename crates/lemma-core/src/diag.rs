@@ -175,6 +175,18 @@ pub const CATALOG: &[(&str, &str)] = &[
         "A solve block needs at least as many equations as unknowns.",
     ),
     (
+        "E-SOLVE-DEPENDENT",
+        "`2x + 2y = 6` is `x + y = 3` twice, so it adds nothing. Add an equation that says something new.",
+    ),
+    (
+        "E-SOLVE-INCONSISTENT",
+        "The unknowns appear in the same proportions but the numbers differ, as in `x + y = 3` and `x + y = 4`. Check the equations.",
+    ),
+    (
+        "I-SOLVE-OTHER-ROOT",
+        "The equation has two solutions and a solve block keeps one: the one its guess leads to. Give a guess near the other (`solve x ≈ 3:`) to get that one.",
+    ),
+    (
         "E-STEP-ALONE",
         "A step (`=`, `≈`, `⇔`) continues the line above it, so there must be one.",
     ),

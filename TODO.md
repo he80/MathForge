@@ -4,15 +4,18 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 22 — more equations with steps
+## Now: stage 23 — more engineering reference worksheets
 
-- [ ] 1. A quadratic inside a solve block (the unknown appears more than once), with its steps
-- [ ] 2. 2×2 linear systems: solved with steps (substitution or elimination), units too
-- [ ] 3. Tests, docs, commit
+- [ ] 1. 71 more problems to reach 200, controls among them (BLUEPRINT §3.2)
+- [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`)
+- [ ] 3. Fix what the new problems find in the engine (the engine is 0.3 KB under its 540 KB
+      budget: make room before adding code)
+- [ ] 4. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 23. More engineering reference worksheets: 71 more to reach 200, controls among them
+- [ ] 24. Make room in the engine budget (find what links in code it does not need)
+- [ ] 25. Steps for three linear equations, and for logarithms and exponentials when rearranging
 
 ## Later (bigger pieces)
 
@@ -82,3 +85,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       `docs/plans/reference-values.py`). Fixed what they found: `F_1²` was one name; `25 K/R_tot`
       and `325 V/sqrt(2)` were refused (a name that is not a unit now divides); `100 mm·10 mm` and
       `50 N·m·0.95` read the number into the unit, the second silently giving 0 N·m
+- [x] 22. Steps in solve blocks: a quadratic (both roots, then the one the guess leads to, and a
+      note with a guess for the other) and two linear equations (eliminate, solve, put back).
+      Linear equations that are not independent were given an arbitrary answer; now
+      `E-SOLVE-DEPENDENT` or `E-SOLVE-INCONSISTENT`. No default-guess warning for them

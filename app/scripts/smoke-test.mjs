@@ -1351,6 +1351,49 @@ try {
       subs.defined === "σ_y = 250 MPa" && subs.force === "= 50 kN" && subs.subscripts >= 2,
     "subscript template σ_y; materials and mechanics symbols in Templates; F.max = σ.y · 2 cm² = 50 kN",
   );
+  // 31. Solve blocks with steps: two linear equations by elimination, and a quadratic whose
+  // other root is named in a note.
+  const blockSteps = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const n = original.split('\\n').length;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const line = (k) => box.querySelector('[data-line="' + k + '"]');
+    const why = async (k) => {
+      line(k)?.querySelector('.steps-btn')?.click();
+      await wait(200);
+      const w = [...(line(k)?.querySelectorAll('.steps-why') ?? [])].map(w => w.textContent);
+      line(k)?.querySelector('.steps-btn')?.click();
+      return w;
+    };
+    area.focus();
+    set(original + '\\nsolve x, y:\\n  2x + 3y = 12\\n  x − y = 1\\nsolve s:\\n  s² − 5s + 6 = 0');
+    area.blur();
+    await wait(500);
+    const out = {
+      system: line(n)?.querySelector('.res .value')?.textContent ?? null,
+      systemWhy: await why(n),
+      quad: line(n + 3)?.querySelector('.res .value')?.textContent ?? null,
+      quadWhy: await why(n + 3),
+      note: line(n + 3)?.textContent.includes('I-SOLVE-OTHER-ROOT') ?? false,
+    };
+    area.focus();
+    set(original);
+    area.blur();
+    await wait(300);
+    return out;
+  }`);
+  console.log("solve block steps:", JSON.stringify(blockSteps));
+  check(
+    /x = 3, y = 2/.test(blockSteps.system ?? "") && blockSteps.systemWhy[0]?.startsWith("multiply the second equation by 2") &&
+      /s = 2/.test(blockSteps.quad ?? "") && blockSteps.quadWhy[0] === "factor",
+    "solve x, y: 2x + 3y = 12, x − y = 1 has elimination steps; solve s: a quadratic is factored",
+  );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

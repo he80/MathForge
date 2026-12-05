@@ -333,8 +333,8 @@ mod tests {
                 ("work out the value".into(), "A = 2 × 10⁻⁴ m²".into()),
             ]
         );
-        // Two unknowns: no steps.
-        let r = sheet("solve x, y:\n  x + y = 3\n  x − y = 1");
-        assert!(r[0].result.steps.is_empty());
+        // Twice in the equation: the steps for a linear equation (eval/steps.rs).
+        let r = sheet("solve z:\n  2z + 3 = z + 5");
+        assert_eq!(steps(&r[0]).last().unwrap().1, "z = 2");
     }
 }
