@@ -266,7 +266,11 @@ fn accept_unit(cand: &str, defined: &HashSet<String>, settings: &Settings, space
         .filter(|p| !p.is_empty())
         .collect();
     let lone = symbols.len() == 1;
-    let ambiguous = ((!spaced || !lone) && symbols.last().is_some_and(|p| defined.contains(*p)))
+    // A defined name is in doubt only where it is also a unit (`R`, rankine); `R_tot` is not.
+    let ambiguous = ((!spaced || !lone)
+        && symbols
+            .last()
+            .is_some_and(|p| defined.contains(*p) && is_unit_symbol(p, settings)))
         || symbols.iter().any(|p| is_builtin_fn(p));
     if cand.is_empty() || ambiguous {
         return false;
@@ -275,6 +279,11 @@ fn accept_unit(cand: &str, defined: &HashSet<String>, settings: &Settings, space
         Ok(_) => true,
         Err(d) => d.code == "E-UNIT-AMBIG",
     }
+}
+
+/// `sym` on its own is a unit (`R` is rankine, `R_tot` is not).
+fn is_unit_symbol(sym: &str, settings: &Settings) -> bool {
+    db().parse(sym, &settings.units, &mut Vec::new()).is_ok()
 }
 
 /// Puts brackets around units that directly follow a number: `9.81 m/s²` → `9.81[m/s²]`.
@@ -362,6 +371,12 @@ fn scan_quantities(
                     || (u.is_ascii_digit()
                         && j > ustart
                         && matches!(cs[j - 1], '^' | '-' | '0'..='9'));
+                // A number never starts a unit symbol: `100 mm·10 mm`, `50 N·m·0.95` are
+                // products with numbers, not the "units" `mm·10` and `N·m·0`.
+                let ok = ok
+                    && !(u.is_ascii_digit()
+                        && j > ustart
+                        && matches!(cs[j - 1], '·' | '/' | '*' | '('));
                 if !ok {
                     break;
                 }
@@ -374,12 +389,24 @@ fn scan_quantities(
             // `25 m/s·t` with `t` defined: the unit is `m/s`, times t. Only a trailing product
             // is dropped; `5 m/s²` with a name `s` stays unread (an explicit error, not a guess).
             while !accept_unit(&cand, defined, settings, spaced) {
-                // Only a product after the last bracket is dropped, never part of `/(kg·K)`.
+                // Only the last symbol after the last bracket is dropped, never part of
+                // `/(kg·K)`. A quotient by a name that is not a unit is a division
+                // (`25 K/R_tot`, `325 V/sqrt(2)`); by a name that is also a unit (`30 K/R`
+                // with a resistance `R`) it stays an explicit error.
                 let from = cand.rfind(')').map_or(0, |k| k + 1);
-                match cand[from..].rfind('·') {
-                    Some(k) => cand.truncate(from + k),
-                    None => break,
+                let Some(k) = cand[from..].rfind(['·', '/']).map(|k| from + k) else {
+                    break;
+                };
+                let last = cand[k..]
+                    .trim_start_matches(['·', '/'])
+                    .trim_end_matches(|c: char| is_superscript(c) || c.is_ascii_digit());
+                if cand[k..].starts_with('/')
+                    && defined.contains(last)
+                    && is_unit_symbol(last, settings)
+                {
+                    break;
                 }
+                cand.truncate(k);
             }
             if accept_unit(&cand, defined, settings, spaced) {
                 out.push('[');
@@ -790,14 +817,33 @@ mod tests {
             shown("m = 50 kg\ng = 9.81 m/s²\nm·g ==")[2].as_deref(),
             Some("490.5 N")
         );
-        // …unless its last symbol is a name: `30 K/R` could be (30 K)/R or kelvin per rankine.
-        let out = run("R = 2 m\nq = 30 K/R");
+        // …unless its last symbol is a name that is also a unit: `30 kN/g` with a gravity `g`
+        // could be (30 kN)/g or kilonewtons per gram.
+        let out = run("g = 9.81 m/s²\nm = 30 kN/g");
         assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
         assert!(
-            out[1].result.messages[0].contains("[K]"),
+            out[1].result.messages[0].contains("[kN]"),
             "the message says how to write the unit: {:?}",
             out[1].result.messages
         );
+        // A name that is not a unit, or a function, divides (`R` is not a unit; rankine is °R).
+        let out = shown(
+            "R = 2 m\nq = 30 K/R ==\nR_tot = 0.5[K/W]\nP = 25 K/R_tot ==\nτ = 5 ms\nk = 10 ms/τ ==\nV_r = 325 V/sqrt(2) ==",
+        );
+        assert_eq!(out[1].as_deref(), Some("15 K/m"));
+        assert_eq!(out[3].as_deref(), Some("50 W"));
+        assert_eq!(out[5].as_deref(), Some("2"));
+        assert_eq!(out[6].as_deref(), Some("229.8 V"));
+    }
+
+    #[test]
+    fn a_number_after_a_unit_is_a_factor() {
+        // Not the "units" `mm·10` or `N·m·0`, which made 50 N·m·0.95 equal to 0.
+        let out = shown("A = 100 mm·10 mm ==\nT = 50 N·m·0.95 ==\nx_1 = 3 m\ny = x_1² ==");
+        assert_eq!(out[0].as_deref(), Some("0.001 m²"));
+        assert_eq!(out[1].as_deref(), Some("47.5 N·m"));
+        // A power after a subscript is a power, not part of the name.
+        assert_eq!(out[3].as_deref(), Some("9 m²"));
     }
 
     #[test]

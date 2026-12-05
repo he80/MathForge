@@ -4,19 +4,15 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 21 — more engineering reference worksheets (next, not started)
+## Now: stage 22 — more equations with steps
 
-69 worked problems are checked against independent reference values; 200 is the 1.0 target
-(BLUEPRINT §3, `tests/conformance/cases/reference-worksheets.toml`):
-
-- [ ] 1. 60 more problems, the areas with the fewest first (heat transfer 6, circuits 7, units 7)
-- [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`)
-- [ ] 3. Fix what the new problems find in the engine
-- [ ] 4. Tests, docs, commit
+- [ ] 1. A quadratic inside a solve block (the unknown appears more than once), with its steps
+- [ ] 2. 2×2 linear systems: solved with steps (substitution or elimination), units too
+- [ ] 3. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 22. Steps for a quadratic inside a solve block, and for 2×2 linear systems
+- [ ] 23. More engineering reference worksheets: 71 more to reach 200, controls among them
 
 ## Later (bigger pieces)
 
@@ -82,3 +78,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       a formula (`σ = F/A` ⇒ `A = F/σ`) or shows the steps to its number. Engine budget 540 KB
 - [x] 20. Templates: a subscript box (`σ_y`), a subscript with a power (`r_o²`), and materials and
       mechanics symbols with what each means. SMath's dot writes a subscript: `σ.y` is `σ_y`
+- [x] 21. 60 more engineering reference worksheets (129 problems, 178 results, all checked against
+      `docs/plans/reference-values.py`). Fixed what they found: `F_1²` was one name; `25 K/R_tot`
+      and `325 V/sqrt(2)` were refused (a name that is not a unit now divides); `100 mm·10 mm` and
+      `50 N·m·0.95` read the number into the unit, the second silently giving 0 N·m

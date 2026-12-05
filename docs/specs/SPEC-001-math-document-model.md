@@ -317,8 +317,11 @@ The editor converts each form into its template as it is typed; the playground c
 | `r = 50 m` after `m = 1500 kg` | 50 metres | A space between number and symbol is how quantities are written (SI Brochure §5.4.3, NIST SP 811 §7.2) |
 | `A = 3L` after `L = 4 m` | 3·L | Written against the number, a defined name is a factor |
 | `9.81 m/s²` after a mass `m` | the unit | In a compound the unit wins… |
-| `5 m/s²` after a distance `s`, `30 K/R` after a resistance `R` | `E-UNDEFINED`, with how to write the unit (`5[m/s²]`) | …unless its last symbol is a name: either reading is plausible, so the user decides |
+| `5 m/s²` after a distance `s`, `30 kN/g` after a gravity `g` | `E-UNDEFINED`, with how to write the unit (`5[m/s²]`) | …unless its last symbol is a defined name that is also a unit: either reading is plausible, so the user decides |
 | `25 m/s·t` after a time `t` | 25 m/s · t | A name multiplied on at the end is a factor |
+| `25 K/R_tot`, `10 ms/τ`, `30 K/R` (`R` is not a unit; rankine is `°R`), `325 V/sqrt(2)` | (25 K)/R_tot, … | A name that is not a unit, or a function, divides |
+| `100 mm·10 mm`, `50 N·m·0.95` | 100 mm · 10 mm, 50 N·m · 0.95 | A number never starts a unit symbol: it is a factor |
+| `F_1²` | (F_1)² | A superscript after a subscript is a power, not part of the name |
 
 Brackets (`2[m]`) always mean a unit. The planned editor chip ("meter or variable m?", BLUEPRINT §2.2) will offer the other reading; until then these rules decide.
 
