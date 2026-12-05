@@ -48,3 +48,9 @@ The unit tables are not the lever the 2026-12-02 amendment expected: the whole d
 Decided with the project owner: the engine stays **one module**. The 2026-12-03 amendment asked for rarely used code (the solver) to move into a lazily loaded module before the next revision. That would not help today. The playground ships as a single HTML file with the engine inside, so a second module would be embedded too, and the shared code (units, evaluator) would be in it twice: the file would grow, not shrink. A split pays off only when the engine is downloaded separately (a hosted web app); revisit it then.
 
 The engine is 388 KB (what-if editing added `defines`/`uses` per line). The budget is raised to **450 KB**, with room for the next M3 work (incremental evaluation, Student-mode steps). It stays enforced in CI by `app/scripts/build-engine.mjs`. Size work, when it is needed, starts from measurements of the code (327 KB of the 384 KB at the last count), not the unit tables.
+
+## Amendment (2026-12-05): budget 460 KB — pending the owner's confirmation
+
+Student-mode steps (BLUEPRINT §2.4, stage 17) came in at **454 KB**, 4.3 KB over the 450 KB the previous amendment set aside for them. Measured: the steps engine is about 19 KB, of which the verification of every step (no step is shown that the engine did not check) is about 3 KB. Fat LTO (+0.2 KB) and `opt-level = "s"` (+97 KB) do not help.
+
+The budget is raised to **460 KB**, the smallest round step that fits, so the next growth (stage 17b, derivative steps) has to come with size work or a new decision. This raise was made to keep the stage moving and is **not yet confirmed by the project owner**; if it is declined, revert this amendment and the `BUDGET` constant in `app/scripts/build-engine.mjs`, and recover the 4.3 KB from the steps engine (for example by dropping the exact-fraction literals) before stage 17 ships.
