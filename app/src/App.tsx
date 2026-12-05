@@ -1275,7 +1275,7 @@ export function App() {
               <li><b>File ▾ Save</b> (<kbd>Ctrl+S</kbd>) writes a <code>.lemma</code> file you can keep, copy and share. In Edge or Chrome, Save writes back to the same file.</li>
               <li><b>Open</b> (<kbd>Ctrl+O</kbd>), or drop a <code>.lemma</code> file onto the page.</li>
               <li>The page is also kept in this browser between visits, but files are the safe copy.</li>
-              <li>The command line reads the same files: <code>lemma eval page.lemma</code>, <code>lemma check page.lemma</code>.</li>
+              <li>The command line reads the same files: <code>lemma eval page.lemma</code>, <code>lemma check page.lemma</code>, and <code>lemma export page.lemma --to pdf</code> writes a PDF without a browser.</li>
               <li><b>Print / Save as PDF</b> (<kbd>Ctrl+P</kbd>) prints the page as a clean document; choose <i>Save as PDF</i> as the printer for a PDF file.</li>
             </ul>
           </aside>

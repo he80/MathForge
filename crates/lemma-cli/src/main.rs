@@ -64,7 +64,7 @@ enum Command {
         #[arg(long)]
         csv: bool,
     },
-    /// Export to LaTeX, Markdown, HTML or Word (PDF planned)
+    /// Export to PDF, Word, LaTeX, Markdown or HTML
     Export {
         file: PathBuf,
         #[arg(long = "to", value_enum)]
@@ -162,7 +162,7 @@ fn check_file(path: &std::path::Path) -> ExitCode {
     }
 }
 
-/// `lemma export file.lemma --to tex|md|html [-o out]`: writes the page as a document.
+/// `lemma export file.lemma --to pdf|docx|tex|md|html [-o out]`: writes the page as a document.
 fn export_file(
     path: &std::path::Path,
     format: ExportFormat,
@@ -174,15 +174,7 @@ fn export_file(
         ExportFormat::Md => "md",
         ExportFormat::Html => "html",
         ExportFormat::Docx => "docx",
-        ExportFormat::Pdf => {
-            eprintln!(
-                "lemma export: PDF is not available from the command line yet (it comes with the \
-                 built-in typesetter, BLUEPRINT §1.4). For a PDF now: `--to html` and print the \
-                 page, `--to docx` and save it as PDF from Word, use `--to tex` with pdflatex, or \
-                 File ▸ Print / Save as PDF in the app."
-            );
-            return ExitCode::from(2);
-        }
+        ExportFormat::Pdf => "pdf",
     };
     let extra: Vec<(String, String)> = match profile.unwrap_or("as-shown") {
         "as-shown" => vec![],
@@ -207,7 +199,8 @@ fn export_file(
         ExportFormat::Tex => lemma_export::latex::write(&doc, &name, engine).into_bytes(),
         ExportFormat::Md => lemma_export::markdown::write(&doc, engine).into_bytes(),
         ExportFormat::Docx => lemma_export::docx::write(&doc, &name, engine),
-        _ => lemma_export::html::write(&doc, engine).into_bytes(),
+        ExportFormat::Pdf => lemma_export::pdf::write(&doc, engine),
+        ExportFormat::Html => lemma_export::html::write(&doc, engine).into_bytes(),
     };
     // `beam.lemma` and `beam.lemma.md` both export to `beam.md`, never over the notebook.
     let out = output.map_or_else(
@@ -237,8 +230,8 @@ fn export_file(
         return ExitCode::from(2);
     }
     if out.as_os_str() == "-" {
-        if matches!(format, ExportFormat::Docx) {
-            eprintln!("lemma export: a .docx file is binary; give a file name with -o");
+        if matches!(format, ExportFormat::Docx | ExportFormat::Pdf) {
+            eprintln!("lemma export: a .{ext} file is binary; give a file name with -o");
             return ExitCode::from(2);
         }
         use std::io::Write as _;

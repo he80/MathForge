@@ -206,13 +206,50 @@ fn exports_latex_markdown_and_html() {
 }
 
 #[test]
-fn pdf_export_explains_what_to_do_instead() {
-    let out = Command::new(env!("CARGO_BIN_EXE_lemma"))
-        .args(["export", &fixture(), "--to", "pdf"])
-        .output()
-        .expect("run lemma");
-    assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Print / Save as PDF"));
+fn exports_a_pdf_without_a_browser() {
+    let dir = std::env::temp_dir().join(format!("lemma-pdf-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (a, b) = (dir.join("a.pdf"), dir.join("b.pdf"));
+    for out in [&a, &b] {
+        let (code, _) = lemma(&[
+            "export",
+            &fixture(),
+            "--to",
+            "pdf",
+            "-o",
+            &out.to_string_lossy(),
+        ]);
+        assert_eq!(code, 0);
+    }
+    let pdf = std::fs::read(&a).expect("written");
+    assert!(pdf.starts_with(b"%PDF-"), "a PDF file");
+    assert!(
+        pdf.ends_with(
+            b"%%EOF
+"
+        ) || pdf.ends_with(b"%%EOF"),
+        "complete"
+    );
+    assert_eq!(
+        pdf,
+        std::fs::read(&b).expect("written"),
+        "the same notebook gives the same bytes"
+    );
+    let text = String::from_utf8_lossy(&pdf);
+    assert!(text.contains("/FontFile2"), "fonts are embedded");
+    assert!(
+        text.contains("/Type /Page") || text.contains("/Type/Page"),
+        "has pages"
+    );
+    // The text can be copied: each font maps its glyphs back to characters (δ is U+03B4).
+    assert!(
+        text.contains("<03B4>") || text.contains("<03b4>"),
+        "δ is in a ToUnicode map"
+    );
+    // To standard output it is refused: it is binary.
+    let (code, _) = lemma(&["export", &fixture(), "--to", "pdf", "-o", "-"]);
+    assert_eq!(code, 2);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn plot_region(id: &str, y: i64, trace: &str, range: &str) -> Region {

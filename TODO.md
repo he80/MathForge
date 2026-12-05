@@ -4,18 +4,20 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 16 — PDF export from the CLI (next, not started)
+## Now: stage 17 — rule-based step-by-step derivations (next, not started)
 
-Today a PDF comes from the browser's print dialog. The command line should write one itself:
+Student mode shows the substitution line and checks your own steps; it cannot yet show the steps
+itself. From the design (BLUEPRINT §2.4, `lemma-steps`):
 
-- [ ] 1. `lemma export --to pdf` from the same document model as the other exports, with no browser and no paid library (FOSS only)
-- [ ] 2. Math laid out as in the print view: fractions, powers, roots, results lined up
-- [ ] 3. Plots in the PDF
-- [ ] 4. Tests (the PDF opens and has the text), docs, commit
+- [ ] 1. A `lemma-steps` crate: rules that turn one expression into the next, each step verified
+- [ ] 2. Linear equations in one unknown: `2x + 3 = 7` → `2x = 4` → `x = 2`, with the rule named
+- [ ] 3. "Show steps" under a result in Student mode (Engineer mode: on demand); no step shown that
+      was not verified
+- [ ] 4. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 17. Rule-based step-by-step derivations (`lemma-steps`): linear equations, derivatives
+- [ ] 17b. Steps for derivatives (sum, product, chain rule)
 - [ ] 18. More engineering reference worksheets (39 now, 200 is the 1.0 target)
 
 ## Later (bigger pieces)
@@ -60,3 +62,7 @@ Today a PDF comes from the browser's print dialog. The command line should write
       withheld; `I-ANGLE-RAD-ASSUMED` and `I-UNIT-VARIANT` → warnings), short coded messages;
       Student mode says what to do. The code in a message opens its explanation in Help.
       SPEC-001 cases 61–68 test both modes
+- [x] 16. PDF from the command line: `lemma export page.lemma --to pdf` (and MCP) writes A4 pages
+      with the math laid out, plots as vectors and STIX Two fonts embedded; no browser or TeX
+      ([ADR-0003](docs/adr/0003-pdf-writer.md)). Also fixed: MCP `export` could overwrite a
+      `.lemma.md` notebook with `format: "md"`

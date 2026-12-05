@@ -249,7 +249,11 @@ fn redundant(line: &SheetLine) -> bool {
 
 fn plain(message: &str) -> &str {
     match message.split_once(": ") {
-        Some((code, rest)) if code.len() > 2 && matches!(&code[..2], "E-" | "W-" | "I-") => rest,
+        Some((code, rest))
+            if code.len() > 2 && matches!(code.get(..2), Some("E-" | "W-" | "I-")) =>
+        {
+            rest
+        }
         _ => message,
     }
 }

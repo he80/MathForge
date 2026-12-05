@@ -1,6 +1,6 @@
 [package]
 name = "lemma-export"
-description = "Export IR and LaTeX/Markdown/HTML writers for MathForge (PDF and DOCX planned)"
+description = "Export IR and LaTeX, Markdown, HTML, Word and PDF writers for MathForge"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,11 @@ publish.workspace = true
 lemma-core.workspace = true
 lemma-format.workspace = true
 lemma-plot.workspace = true
+flate2.workspace = true
+pdf-writer.workspace = true
 serde_json.workspace = true
+subsetter.workspace = true
+ttf-parser.workspace = true
 zip.workspace = true
 
 [lints]

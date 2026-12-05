@@ -134,8 +134,79 @@ fn axis_name(spec: &Spec, plot: &Plot, right: bool) -> String {
     }
 }
 
-/// The chart as standalone SVG (the app's look, without the hover readout).
-pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
+/// Where a text's anchor point is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
+/// Text style in a plot: tick labels (small sans) or axis names (italic serif).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextKind {
+    Tick,
+    Axis,
+}
+
+/// One thing drawn in a plot, in plot coordinates (y down), colors as `#rrggbb`.
+pub(crate) enum Shape {
+    Rect {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        fill: &'static str,
+        stroke: &'static str,
+    },
+    Line {
+        a: [f64; 2],
+        b: [f64; 2],
+        stroke: &'static str,
+        width: f64,
+        dash: &'static str,
+        opacity: f64,
+    },
+    /// Polylines (one per segment of a curve).
+    Path {
+        segments: Vec<Vec<[f64; 2]>>,
+        stroke: &'static str,
+        width: f64,
+        dash: &'static str,
+    },
+    Circle {
+        c: [f64; 2],
+        r: f64,
+        fill: &'static str,
+    },
+    Text {
+        at: [f64; 2],
+        anchor: Anchor,
+        kind: TextKind,
+        color: Option<&'static str>,
+        text: String,
+    },
+    /// Shapes until [`Shape::Unclip`] are clipped to the plot area.
+    Clip {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
+    Unclip,
+}
+
+/// A plot as shapes: the SVG of the HTML export and the PDF draw the same thing.
+pub(crate) struct Drawing {
+    pub w: f64,
+    pub h: f64,
+    /// What the plot shows, for screen readers.
+    pub label: String,
+    pub shapes: Vec<Shape>,
+}
+
+/// Lays out a computed plot.
+pub(crate) fn draw(plot: &Plot, spec: &Spec) -> Drawing {
     let (w, h) = (640.0, 280.0);
     let (ml, mr, mt, mb) = (
         58.0,
@@ -147,139 +218,128 @@ pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
     let (x, y) = (&plot.x, &plot.y);
     let sx = |v: f64| ml + frac(x, v) * pw;
     let sy = |a: &Axis, v: f64| mt + ph - frac(a, v) * ph;
-    let mut out = format!(
-        "<svg class=\"plot\" viewBox=\"0 0 {w} {h}\" role=\"img\" aria-label=\"{}\" xmlns=\"http://www.w3.org/2000/svg\">",
-        esc(&format!(
-            "Plot of {} for {} from {} to {}",
-            spec.traces.join(", "),
-            spec.var,
-            spec.from,
-            spec.to
-        ))
-    );
-    let id = format!("c{:x}", (x.min.to_bits() ^ y.max.to_bits()) & 0xffff_ffff);
-    out.push_str(&format!(
-        "<defs><clipPath id=\"{id}\"><rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\"/></clipPath></defs>\
-         <rect x=\"{ml}\" y=\"{mt}\" width=\"{pw}\" height=\"{ph}\" fill=\"#fff\" stroke=\"#c8ced8\"/>"
-    ));
+    let mut s = Vec::new();
+    let line = |a: [f64; 2], b: [f64; 2], stroke: &'static str| Shape::Line {
+        a,
+        b,
+        stroke,
+        width: 1.0,
+        dash: "",
+        opacity: 1.0,
+    };
+    let tick = |at: [f64; 2], anchor: Anchor, text: String| Shape::Text {
+        at,
+        anchor,
+        kind: TextKind::Tick,
+        color: None,
+        text,
+    };
+    s.push(Shape::Rect {
+        x: ml,
+        y: mt,
+        w: pw,
+        h: ph,
+        fill: "#ffffff",
+        stroke: "#c8ced8",
+    });
     for t in &x.minor {
-        out.push_str(&format!(
-            "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#f0f2f5\"/>",
-            sx(*t),
-            mt + ph
-        ));
+        s.push(line([sx(*t), mt], [sx(*t), mt + ph], "#f0f2f5"));
     }
     for t in &y.minor {
-        out.push_str(&format!(
-            "<line x1=\"{ml}\" x2=\"{0}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#f0f2f5\"/>",
-            ml + pw,
-            sy(y, *t)
-        ));
+        s.push(line([ml, sy(y, *t)], [ml + pw, sy(y, *t)], "#f0f2f5"));
     }
     for t in &x.ticks {
-        out.push_str(&format!(
-            "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#e4e8ee\"/>\
-             <text x=\"{0:.1}\" y=\"{2}\" text-anchor=\"middle\" class=\"tick\">{3}</text>",
-            sx(*t),
-            mt + ph,
-            mt + ph + 15.0,
-            num(*t)
-        ));
+        s.push(line([sx(*t), mt], [sx(*t), mt + ph], "#e4e8ee"));
+        s.push(tick([sx(*t), mt + ph + 15.0], Anchor::Middle, num(*t)));
     }
     for t in &y.ticks {
-        out.push_str(&format!(
-            "<line x1=\"{ml}\" x2=\"{0}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#e4e8ee\"/>\
-             <text x=\"{2}\" y=\"{3:.1}\" text-anchor=\"end\" class=\"tick\">{4}</text>",
-            ml + pw,
-            sy(y, *t),
-            ml - 6.0,
-            sy(y, *t) + 4.0,
-            num(*t)
-        ));
+        s.push(line([ml, sy(y, *t)], [ml + pw, sy(y, *t)], "#e4e8ee"));
+        s.push(tick([ml - 6.0, sy(y, *t) + 4.0], Anchor::End, num(*t)));
     }
     // The right axis has its own tick labels; the grid stays the left axis's.
     if let Some(y2) = &plot.y2 {
         for t in &y2.ticks {
-            out.push_str(&format!(
-                "<line x1=\"{0}\" x2=\"{1}\" y1=\"{2:.1}\" y2=\"{2:.1}\" stroke=\"#8a94a6\"/>\
-                 <text x=\"{3}\" y=\"{4:.1}\" text-anchor=\"start\" class=\"tick\">{5}</text>",
-                ml + pw,
-                ml + pw + 4.0,
-                sy(y2, *t),
-                ml + pw + 6.0,
-                sy(y2, *t) + 4.0,
-                num(*t)
+            s.push(line(
+                [ml + pw, sy(y2, *t)],
+                [ml + pw + 4.0, sy(y2, *t)],
+                "#8a94a6",
+            ));
+            s.push(tick(
+                [ml + pw + 6.0, sy(y2, *t) + 4.0],
+                Anchor::Start,
+                num(*t),
             ));
         }
     }
+    let zero = |a: [f64; 2], b: [f64; 2]| Shape::Line {
+        a,
+        b,
+        stroke: "#4f5a6b",
+        width: 1.0,
+        dash: "",
+        opacity: 0.6,
+    };
     if !y.log && y.min < 0.0 && y.max > 0.0 {
-        out.push_str(&format!(
-            "<line x1=\"{ml}\" x2=\"{}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"#4f5a6b\" stroke-opacity=\".6\"/>",
-            ml + pw,
-            sy(y, 0.0)
-        ));
+        s.push(zero([ml, sy(y, 0.0)], [ml + pw, sy(y, 0.0)]));
     }
     if !x.log && x.min < 0.0 && x.max > 0.0 {
-        out.push_str(&format!(
-            "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"#4f5a6b\" stroke-opacity=\".6\"/>",
-            sx(0.0),
-            mt + ph
-        ));
+        s.push(zero([sx(0.0), mt], [sx(0.0), mt + ph]));
     }
-    out.push_str(&format!("<g clip-path=\"url(#{id})\">"));
+    s.push(Shape::Clip {
+        x: ml,
+        y: mt,
+        w: pw,
+        h: ph,
+    });
     for (i, t) in plot.traces.iter().enumerate() {
         let a = axis_of(plot, t.right);
-        let mut d = String::new();
-        for seg in &t.segments {
-            for (k, [px, py]) in thin(seg, 1500).iter().enumerate() {
-                d.push_str(&format!(
-                    "{}{:.1} {:.1}",
-                    if k == 0 { "M" } else { "L" },
-                    sx(*px),
-                    sy(a, clamp_y(a, *py))
-                ));
-            }
-        }
-        let dash = DASHES[i % DASHES.len()];
-        out.push_str(&format!(
-            "<path d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"2.2\" stroke-linejoin=\"round\"{}/>",
-            COLORS[i % COLORS.len()].0,
-            if dash.is_empty() {
-                String::new()
-            } else {
-                format!(" stroke-dasharray=\"{dash}\"")
-            }
-        ));
+        s.push(Shape::Path {
+            segments: t
+                .segments
+                .iter()
+                .map(|seg| {
+                    thin(seg, 1500)
+                        .iter()
+                        .map(|[px, py]| [sx(*px), sy(a, clamp_y(a, *py))])
+                        .collect()
+                })
+                .collect(),
+            stroke: COLORS[i % COLORS.len()].0,
+            width: 2.2,
+            dash: DASHES[i % DASHES.len()],
+        });
     }
+    let reference = |a: [f64; 2], b: [f64; 2]| Shape::Line {
+        a,
+        b,
+        stroke: REF_COLOR,
+        width: 1.4,
+        dash: "6 4",
+        opacity: 1.0,
+    };
     for r in &plot.ref_lines {
         let a = ref_axis(plot, r.axis);
         if r.axis == 'x' {
-            out.push_str(&format!(
-                "<line x1=\"{0:.1}\" x2=\"{0:.1}\" y1=\"{mt}\" y2=\"{1}\" stroke=\"{REF_COLOR}\" stroke-width=\"1.4\" stroke-dasharray=\"6 4\"/>",
-                sx(r.value),
-                mt + ph
-            ));
+            s.push(reference([sx(r.value), mt], [sx(r.value), mt + ph]));
         } else if r.value >= a.min && r.value <= a.max {
-            out.push_str(&format!(
-                "<line x1=\"{ml}\" x2=\"{0}\" y1=\"{1:.1}\" y2=\"{1:.1}\" stroke=\"{REF_COLOR}\" stroke-width=\"1.4\" stroke-dasharray=\"6 4\"/>",
-                ml + pw,
-                sy(a, r.value)
-            ));
+            s.push(reference([ml, sy(a, r.value)], [ml + pw, sy(a, r.value)]));
         }
     }
-    out.push_str("</g>");
+    s.push(Shape::Unclip);
     for r in &plot.ref_lines {
         let a = ref_axis(plot, r.axis);
-        let text = labelled(&r.label, r.value, &a.unit);
-        let (tx, ty, anchor) = if r.axis == 'x' {
-            (sx(r.value) + 4.0, mt + 12.0, "start")
+        let (at, anchor) = if r.axis == 'x' {
+            ([sx(r.value) + 4.0, mt + 12.0], Anchor::Start)
         } else {
-            (ml + pw - 4.0, sy(a, r.value) - 5.0, "end")
+            ([ml + pw - 4.0, sy(a, r.value) - 5.0], Anchor::End)
         };
-        out.push_str(&format!(
-            "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" class=\"tick\" style=\"fill:{REF_COLOR}\">{}</text>",
-            esc(&text)
-        ));
+        s.push(Shape::Text {
+            at,
+            anchor,
+            kind: TextKind::Tick,
+            color: Some(REF_COLOR),
+            text: labelled(&r.label, r.value, &a.unit),
+        });
     }
     for m in &plot.markers {
         for (i, (yv, t)) in m.ys.iter().zip(&plot.traces).enumerate() {
@@ -289,47 +349,182 @@ pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
             };
             let (cx, cy) = (sx(m.x), sy(a, yv));
             let right = cx > ml + pw * 0.7;
-            out.push_str(&format!(
-                "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"4\" fill=\"{0}\" stroke=\"#fff\" stroke-width=\"1.5\"/>\
-                 <text x=\"{1:.1}\" y=\"{2:.1}\" text-anchor=\"{3}\" class=\"tick\" style=\"fill:{0}\">{4}</text>",
-                COLORS[i % COLORS.len()].0,
-                if right { cx - 7.0 } else { cx + 7.0 },
-                cy - 7.0,
-                if right { "end" } else { "start" },
-                esc(&labelled(&m.label, yv, &a.unit))
-            ));
+            let color = COLORS[i % COLORS.len()].0;
+            s.push(Shape::Circle {
+                c: [cx, cy],
+                r: 4.0,
+                fill: color,
+            });
+            s.push(Shape::Text {
+                at: [if right { cx - 7.0 } else { cx + 7.0 }, cy - 7.0],
+                anchor: if right { Anchor::End } else { Anchor::Start },
+                kind: TextKind::Tick,
+                color: Some(color),
+                text: labelled(&m.label, yv, &a.unit),
+            });
         }
     }
-    out.push_str(&format!(
-        "<text x=\"{ml}\" y=\"{}\" class=\"axis\">{}</text>\
-         <text x=\"{}\" y=\"{}\" text-anchor=\"end\" class=\"axis\">{}</text>",
-        mt - 9.0,
-        esc(&with_unit(&axis_name(spec, plot, false), &y.unit)),
-        ml + pw,
-        h - 4.0,
-        esc(&with_unit(&spec.var, &x.unit))
+    let axis = |at: [f64; 2], anchor: Anchor, text: String| Shape::Text {
+        at,
+        anchor,
+        kind: TextKind::Axis,
+        color: None,
+        text,
+    };
+    s.push(axis(
+        [ml, mt - 9.0],
+        Anchor::Start,
+        with_unit(&axis_name(spec, plot, false), &y.unit),
+    ));
+    s.push(axis(
+        [ml + pw, h - 4.0],
+        Anchor::End,
+        with_unit(&spec.var, &x.unit),
     ));
     if let Some(y2) = &plot.y2 {
-        out.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" text-anchor=\"end\" class=\"axis\">{}</text>",
-            w - 4.0,
-            mt - 9.0,
-            esc(&with_unit(&axis_name(spec, plot, true), &y2.unit))
+        s.push(axis(
+            [w - 4.0, mt - 9.0],
+            Anchor::End,
+            with_unit(&axis_name(spec, plot, true), &y2.unit),
         ));
     }
     if plot.traces.len() > 1 {
         for (i, t) in plot.traces.iter().enumerate() {
             let (lx, ly) = (ml + 10.0 + i as f64 * 130.0, mt + 12.0);
-            out.push_str(&format!(
-                "<line x1=\"{lx}\" x2=\"{}\" y1=\"{ly}\" y2=\"{ly}\" stroke=\"{}\" stroke-width=\"2.2\"/>\
-                 <text x=\"{}\" y=\"{}\" class=\"tick\">{}</text>",
-                lx + 22.0,
-                COLORS[i % COLORS.len()].0,
-                lx + 27.0,
-                ly + 4.0,
-                esc(&legend_label(plot, t))
+            s.push(Shape::Line {
+                a: [lx, ly],
+                b: [lx + 22.0, ly],
+                stroke: COLORS[i % COLORS.len()].0,
+                width: 2.2,
+                dash: "",
+                opacity: 1.0,
+            });
+            s.push(tick(
+                [lx + 27.0, ly + 4.0],
+                Anchor::Start,
+                legend_label(plot, t),
             ));
         }
+    }
+    Drawing {
+        w,
+        h,
+        label: format!(
+            "Plot of {} for {} from {} to {}",
+            spec.traces.join(", "),
+            spec.var,
+            spec.from,
+            spec.to
+        ),
+        shapes: s,
+    }
+}
+
+/// The plot as SVG (HTML export).
+pub(crate) fn svg(plot: &Plot, spec: &Spec) -> String {
+    let d = draw(plot, spec);
+    let mut out = format!(
+        "<svg class=\"plot\" viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"{}\" xmlns=\"http://www.w3.org/2000/svg\">",
+        d.w,
+        d.h,
+        esc(&d.label)
+    );
+    let id = format!(
+        "c{:x}",
+        (plot.x.min.to_bits() ^ plot.y.max.to_bits()) & 0xffff_ffff
+    );
+    let stroke = |width: f64, dash: &str, opacity: f64| {
+        let mut a = String::new();
+        if width != 1.0 {
+            a.push_str(&format!(" stroke-width=\"{width}\""));
+        }
+        if !dash.is_empty() {
+            a.push_str(&format!(" stroke-dasharray=\"{dash}\""));
+        }
+        if opacity != 1.0 {
+            a.push_str(&format!(" stroke-opacity=\"{opacity}\""));
+        }
+        a
+    };
+    for shape in &d.shapes {
+        out.push_str(&match shape {
+            Shape::Rect {
+                x,
+                y,
+                w,
+                h,
+                fill,
+                stroke,
+            } => format!(
+                "<rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"{fill}\" stroke=\"{stroke}\"/>"
+            ),
+            Shape::Line {
+                a,
+                b,
+                stroke: color,
+                width,
+                dash,
+                opacity,
+            } => format!(
+                "<line x1=\"{:.1}\" x2=\"{:.1}\" y1=\"{:.1}\" y2=\"{:.1}\" stroke=\"{color}\"{}/>",
+                a[0],
+                b[0],
+                a[1],
+                b[1],
+                stroke(*width, dash, *opacity)
+            ),
+            Shape::Path {
+                segments,
+                stroke: color,
+                width,
+                dash,
+            } => {
+                let mut path = String::new();
+                for seg in segments {
+                    for (k, [px, py]) in seg.iter().enumerate() {
+                        path.push_str(&format!(
+                            "{}{px:.1} {py:.1}",
+                            if k == 0 { "M" } else { "L" }
+                        ));
+                    }
+                }
+                format!(
+                    "<path d=\"{path}\" fill=\"none\" stroke=\"{color}\" stroke-linejoin=\"round\"{}/>",
+                    stroke(*width, dash, 1.0)
+                )
+            }
+            Shape::Circle { c, r, fill } => format!(
+                "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{r}\" fill=\"{fill}\" stroke=\"#fff\" stroke-width=\"1.5\"/>",
+                c[0], c[1]
+            ),
+            Shape::Text {
+                at,
+                anchor,
+                kind,
+                color,
+                text,
+            } => format!(
+                "<text x=\"{:.1}\" y=\"{:.1}\"{} class=\"{}\"{}>{}</text>",
+                at[0],
+                at[1],
+                match anchor {
+                    Anchor::Start => "",
+                    Anchor::Middle => " text-anchor=\"middle\"",
+                    Anchor::End => " text-anchor=\"end\"",
+                },
+                match kind {
+                    TextKind::Tick => "tick",
+                    TextKind::Axis => "axis",
+                },
+                color.map(|c| format!(" style=\"fill:{c}\"")).unwrap_or_default(),
+                esc(text)
+            ),
+            Shape::Clip { x, y, w, h } => format!(
+                "<defs><clipPath id=\"{id}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/></clipPath></defs>\
+                 <g clip-path=\"url(#{id})\">"
+            ),
+            Shape::Unclip => "</g>".to_string(),
+        });
     }
     out.push_str("</svg>");
     out

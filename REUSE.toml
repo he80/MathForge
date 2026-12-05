@@ -11,3 +11,9 @@ SPDX-License-Identifier = "MIT OR Apache-2.0"
 path = ["docs/**", "*.md"]
 SPDX-FileCopyrightText = "2026 The MathForge Contributors"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# STIX Two fonts (embedded in PDF exports), unmodified from the STIX v2.13 release.
+[[annotations]]
+path = "crates/lemma-export/fonts/**"
+SPDX-FileCopyrightText = "2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts)"
+SPDX-License-Identifier = "OFL-1.1"

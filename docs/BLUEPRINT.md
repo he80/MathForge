@@ -27,7 +27,7 @@
 | D12 | MVP build order | Notebook + raw ink → **keyboard math → live units/solver → HWR conversion**. HWR needs the semantic math model as its target, so it lands after it; ML work starts in M0 | CPO |
 | D13 | License (**confirmed**) | First-party code `MIT OR Apache-2.0`. Everything free. No telemetry by default. GPL components only as optional, separately distributed plugins | CPO/ARCH |
 | D14 | Math layout location | **Rust core** (`lemma-layout`: OpenType `MATH` table + rustybuzz shaping). The UI draws positioned glyphs. Screen, PDF, DOCX fallbacks, CLI and MCP previews are identical | ARCH |
-| D15 | Export pipeline | One **Export IR** in core. Writers: **PDF** via embedded **Typst** (Apache-2.0), **DOCX** with native **OMML** equations, **LaTeX** with `siunitx`, plus Markdown/HTML. All headless and offline | ARCH |
+| D15 | Export pipeline | One **Export IR** in core. Writers: **PDF** (own writer on the Export IR, STIX Two fonts; Typst was the plan, see ADR-0003), **DOCX** with native **OMML** equations, **LaTeX** with `siunitx`, plus Markdown/HTML. All headless and offline | ARCH |
 | D16 | Solver modes | `student` / `engineer` notebook setting. Modes change **presentation and diagnostic strictness only — never values** | MATH/UX |
 | D17 | Step-by-step engine | Own rule-based `lemma-steps` (Rust) with **verification of every step**; SymPy `integral_steps` for integrals. Unverified steps are never shown | MATH |
 | D18 | Plotting | Own sampler + scene builder in core (adaptive, discontinuity-aware, unit-aware axes). UI renders the scene with Canvas2D for interaction; exporters render the same scene as SVG/PDF | MATH/UX |
@@ -298,7 +298,18 @@ notebook ─► Export IR (core)                          ┌─► PDF     (Typ
 
 Every profile can include or exclude ink, disabled regions and AI-drafted regions that haven't been accepted.
 
-**Status (2026-11-29).** `lemma-export` builds the Export IR from a `.lemma` file (pages → rows of regions in reading order → Markdown text or calculation lines with display trees and results) and writes **LaTeX** (`amsmath`; Greek and symbols mapped to macros so pdflatex works; side-by-side regions as minipages), **Markdown** (`$$\begin{aligned}…$$`) and **HTML** (self-contained, MathML, print-ready). Profile: as shown. The playground prints the same document view through the browser (*Print / Save as PDF*), which covers PDF until the embedded Typst writer lands; DOCX follows on the same IR.
+**Status (2026-11-29).** `lemma-export` builds the Export IR from a `.lemma` file (pages → rows of regions in reading order → Markdown text or calculation lines with display trees and results) and writes **LaTeX** (`amsmath`; Greek and symbols mapped to macros so pdflatex works; side-by-side regions as minipages), **Markdown** (`$$\begin{aligned}…$$`) and **HTML** (self-contained, MathML, print-ready). Profile: as shown. The playground prints the same document view through the browser (*Print / Save as PDF*); DOCX follows on the same IR.
+
+**Status (2026-12-05): PDF from the command line** ([ADR-0003](adr/0003-pdf-writer.md)).
+- `lemma export page.lemma --to pdf` (and the MCP `export` tool with `format: "pdf"`) writes A4 pages with no browser, TeX or Word:
+  - the title and settings line;
+  - Markdown text (headings, bold, italic, lists, quotes);
+  - calculation lines laid out as math (fractions, powers, subscripts, roots, brackets that grow, ∫ and Σ), with results, working, ✓ / ✗ checks and error messages;
+  - plots as vector drawings, from the same shapes as the HTML export's SVG;
+  - a footer with page numbers.
+- Boxes that sat side by side stay side by side when the row fits on a page. A box longer than a page flows on, one line at a time.
+- Fonts are STIX Two (OFL-1.1), embedded as subsets: a typical report is 30–60 KB, and its text can be selected and copied. The same notebook gives the same bytes.
+- **Not yet:** PDF/A, links, a table of contents. Limits of ∫ and Σ sit at the side.
 
 **Status (2026-12-03): DOCX.** `lemma export --to docx` (and the MCP `export` tool) writes Word documents from the same IR (`lemma-export/src/docx.rs`, no new dependencies).
 - **Calculations** are editable Word equations (OMML) built from the display trees: fractions, powers, roots, parentheses, subscripted names, `∫`/`Σ` as n-ary operators with limits, units and results upright.

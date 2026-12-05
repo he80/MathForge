@@ -16,7 +16,7 @@ Repository: <https://github.com/he80/MathForge>
 6. **What if:** **Inputs** (top right) lists every typed value such as `L = 2.5 m` with a field and a slider; **Alt+drag** a number in a calculation to change it live. Results that change flash, a pill counts them, and with the caret on a line the lines it depends on (blue) and that depend on it (orange) are marked. A result's ▾ menu has **Why this value?**.
 7. **Solve and integrate:** `root(w(x) = L/250, x, 0, L)` finds where an equation holds; a block `solve a ≈ 5 m/s², t:` with indented equations solves several at once (without a guess, an unknown's unit is inferred). `∫_0^L q(x) dx`, `Σ_{k=1}^{10} k²` and `d/dx(w(x))` work with units. See the *Solve & integrate* example, and **Math ▾ Functions ▾ Solve & calculus**.
 8. **AI assistants (MCP):** `lemma mcp --root <folder>` lets an MCP client such as Claude read notebooks, evaluate and solve with units, and add or change calculations (`--read-only` for reading only). Boxes an assistant writes show up in the page as **AI draft** until you press **Accept**.
-9. **Command line:** `lemma set page.lemma L="3 m"` changes an input and lists what changed; `lemma sweep page.lemma --param L=2m..4m:0.5m --out δ --csv` makes a parameter study; `lemma diff a.lemma b.lemma` compares definitions and results; `lemma convert page.lemma -o page.lemma.md` writes the text form (readable in git and by AI tools), and back. It can also write the page as a document: `lemma export page.lemma --to docx` (Word, with editable equations and charts), `--to tex` (LaTeX), `--to md` (Markdown with math) or `--to html` (a web page with MathML; print it for a PDF).
+9. **Command line:** `lemma set page.lemma L="3 m"` changes an input and lists what changed; `lemma sweep page.lemma --param L=2m..4m:0.5m --out δ --csv` makes a parameter study; `lemma diff a.lemma b.lemma` compares definitions and results; `lemma convert page.lemma -o page.lemma.md` writes the text form (readable in git and by AI tools), and back. It can also write the page as a document: `lemma export page.lemma --to pdf` (A4, with the math, plots and fonts embedded; no browser or TeX needed), `--to docx` (Word, with editable equations and charts), `--to tex` (LaTeX), `--to md` (Markdown with math) or `--to html` (a web page with MathML).
 10. After pulling new code, **double-click `Rebuild Playground.cmd`** to rebuild the file and open it. This needs Rust, Node.js and `wasm-bindgen` (see *Building*).
 
 The playground previews the calculation engine. It is not the notebook app yet: no handwriting, plots or geometry.
@@ -54,7 +54,7 @@ crates/
   lemma-layout/   math layout (OpenType MATH)              (stub)
   lemma-plot/     plot sampling + scenes                   (stub)
   lemma-steps/    Student-mode steps engine                (stub)
-  lemma-export/   PDF / DOCX / LaTeX export                (stub)
+  lemma-export/   PDF / DOCX / LaTeX / Markdown / HTML export
   lemma-text/     linear syntax + .lemma.md                (stub)
   lemma-mcp/      MCP server                               (stub)
   lemma-cli/      the `lemma` binary (`calc` works)        (in progress)
@@ -87,5 +87,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Everyone taking part is expected to foll
 ## License
 
 Code is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Documentation and specs are [CC BY 4.0](LICENSES/CC-BY-4.0.txt). Machine-learning data provenance is tracked in [DATA_LICENSES.md](DATA_LICENSES.md).
+
+The PDF export embeds the [STIX Two](https://github.com/stipub/stixfonts) fonts, © The STIX Fonts Project Authors, under the [SIL Open Font License 1.1](crates/lemma-export/fonts/OFL.txt). They are bundled unmodified in `crates/lemma-export/fonts/`.
 
 MathForge is engineering software provided **without warranty** (see the licenses). Always check results that matter.

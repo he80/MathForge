@@ -220,10 +220,10 @@ fn tool_list(read_only: bool) -> Vec<Value> {
         write(
             "export",
             "Export",
-            "Write the notebook as LaTeX, Markdown, HTML or Word (docx) next to it (or to `output` under an allowed folder). Overwriting an existing file needs `confirm: true`.",
+            "Write the notebook as PDF, Word (docx), LaTeX, Markdown or HTML next to it (`beam.lemma` → `beam.pdf`), or to `output` under an allowed folder. Overwriting an existing file needs `confirm: true`; the notebook itself is never overwritten.",
             json!({
                 "path": path,
-                "format": { "type": "string", "enum": ["tex", "md", "html", "docx"] },
+                "format": { "type": "string", "enum": ["pdf", "docx", "tex", "md", "html"] },
                 "output": { "type": "string" },
                 "confirm": { "type": "boolean" },
             }),
@@ -930,13 +930,34 @@ impl Server {
     fn export(&self, args: &Value) -> ToolResult {
         let (path, nb) = self.load(args)?;
         let format = arg(args, "format")?;
-        if !matches!(format, "tex" | "md" | "html" | "docx") {
-            return Err("format must be tex, md, html or docx".into());
+        if !matches!(format, "pdf" | "docx" | "tex" | "md" | "html") {
+            return Err("format must be pdf, docx, tex, md or html".into());
         }
         let out = match opt(args, "output") {
             Some(o) => self.resolve(o, false)?,
-            None => path.with_extension(format),
+            None => {
+                // `beam.lemma` and `beam.lemma.md` both export to `beam.md`.
+                let file = path
+                    .file_name()
+                    .and_then(|f| f.to_str())
+                    .unwrap_or("notebook");
+                let base = file
+                    .strip_suffix(".lemma.md")
+                    .or_else(|| file.strip_suffix(".lemma"))
+                    .unwrap_or(file);
+                path.with_file_name(format!("{base}.{format}"))
+            }
         };
+        let same = match (out.canonicalize(), path.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => out == path,
+        };
+        if same {
+            return Err(format!(
+                "`{}` is the notebook itself; give another `output`",
+                self.shown(&out)
+            ));
+        }
         if out.exists() && args.get("confirm").and_then(Value::as_bool) != Some(true) {
             return Err(format!(
                 "`{}` exists; pass `confirm: true` to overwrite it",
@@ -953,6 +974,7 @@ impl Server {
             "tex" => lemma_export::latex::write(&doc, &name, engine).into_bytes(),
             "md" => lemma_export::markdown::write(&doc, engine).into_bytes(),
             "docx" => lemma_export::docx::write(&doc, &name, engine),
+            "pdf" => lemma_export::pdf::write(&doc, engine),
             _ => lemma_export::html::write(&doc, engine).into_bytes(),
         };
         std::fs::write(&out, bytes).map_err(|e| format!("cannot write: {e}"))?;
@@ -1321,6 +1343,22 @@ mod tests {
                 json!({ "path": "calcs/beam.lemma", "format": "md" })
             )
             .contains("confirm")
+        );
+        let r = call(
+            &mut s,
+            "export",
+            json!({ "path": "calcs/beam.lemma", "format": "pdf" }),
+        );
+        assert_eq!(r["written"], "calcs/beam.pdf");
+        let pdf = std::fs::read(root.join("calcs/beam.pdf")).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        assert!(
+            call_err(
+                &mut s,
+                "export",
+                json!({ "path": "calcs/beam.lemma", "format": "html", "output": "calcs/beam.lemma", "confirm": true })
+            )
+            .contains("notebook itself")
         );
         assert!(
             call_err(
