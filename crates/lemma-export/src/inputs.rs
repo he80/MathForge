@@ -52,10 +52,7 @@ fn errors(boxes: &[BoxResult]) -> usize {
     boxes
         .iter()
         .flat_map(|b| &b.lines)
-        .filter(|(_, l)| {
-            l.as_ref()
-                .is_some_and(|l| l.result.diagnostics.iter().any(|c| c.starts_with("E-")))
-        })
+        .filter(|(_, l)| l.as_ref().is_some_and(|l| l.result.has_error()))
         .count()
 }
 

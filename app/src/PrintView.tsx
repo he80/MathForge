@@ -41,7 +41,7 @@ function MathBox({ text, results }: { text: string; results: LineResult[] }) {
             </div>
           );
         }
-        const errors = r?.diagnostics.some((c) => c.startsWith("E-")) ?? false;
+        const errors = r?.severities.includes("error") ?? false;
         const result = r ? resultText(r) : null;
         return (
           <div className={`p-line${r?.kind === "step" ? " p-step" : ""}`} key={i}>

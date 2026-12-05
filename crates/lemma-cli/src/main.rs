@@ -114,7 +114,7 @@ fn calc(expression: &str) -> ExitCode {
         eprintln!("{m}");
     }
     match &r.display {
-        Some(text) if !r.diagnostics.iter().any(|c| c.starts_with("E-")) => {
+        Some(text) if !r.has_error() => {
             println!("{text}");
             ExitCode::SUCCESS
         }

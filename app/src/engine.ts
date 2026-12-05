@@ -1,5 +1,5 @@
 // Loads the Rust engine (WebAssembly) and exposes typed calls.
-import init, { engine_version, evaluate_sheet_with, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
+import init, { diagnostic_catalog, engine_version, evaluate_sheet_with, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
 // In the single-file build this becomes a base64 data URL (vite.config.ts assetsInlineLimit).
 import wasmUrl from "./engine/pkg/lemma_wasm_bg.wasm?url";
 
@@ -16,12 +16,19 @@ export interface StepCheck {
   hint: string | null;
 }
 
+/** How serious a diagnostic is, in the notebook's mode (Engineer mode is stricter). */
+export type Severity = "error" | "warning" | "info";
+
 export interface LineResult {
   kind: LineKind;
   display: string | null;
   /** The result in the second unit system (Engineer mode's dual units), e.g. `7252 psi`. */
   secondary: string | null;
   diagnostics: string[];
+  /** The severity of each diagnostic, parallel to `diagnostics`. */
+  severities: Severity[];
+  /** Parallel to `diagnostics`: `"CODE: message"`, short in Engineer mode, with what to do in
+   *  Student mode. */
   messages: string[];
   units: string[];
   unitSpans: [number, number][];
@@ -73,6 +80,28 @@ export function loadEngine(): Promise<void> {
 /** `mode` may carry exam mode: `student+exam`. */
 export function evaluateSheet(text: string, units: UnitSystem | string, mode: Mode | `${Mode}+exam`, working: "auto" | "on" | "off" = "auto"): LineResult[] {
   return JSON.parse(evaluate_sheet_with(text, units, mode, working)) as LineResult[];
+}
+
+/** The worst severity of a line's diagnostics, or null if it has none. */
+export function worstSeverity(r: LineResult): Severity | null {
+  for (const s of ["error", "warning", "info"] as const) if (r.severities.includes(s)) return s;
+  return null;
+}
+
+/** A diagnostic code with what it means (the Help panel's list of messages). */
+export interface CatalogEntry {
+  code: string;
+  /** Severity in Student mode, and in Engineer mode. */
+  severity: Severity;
+  engineer: Severity;
+  text: string;
+}
+
+let catalog: CatalogEntry[] | undefined;
+
+export function diagnosticCatalog(): CatalogEntry[] {
+  catalog ??= JSON.parse(diagnostic_catalog()) as CatalogEntry[];
+  return catalog;
 }
 
 export function engineVersion(): string {

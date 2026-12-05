@@ -930,6 +930,21 @@ main.with-help.with-inputs {
   background: var(--info);
 }
 
+/* The diagnostic code: a link to its explanation in Help. */
+.note .code {
+  font: 600 11px var(--mono);
+  color: inherit;
+  opacity: 0.8;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+  flex-shrink: 0;
+}
+
+.note .code:hover {
+  opacity: 1;
+}
+
 /* Text boxes (Markdown) */
 .md-view {
   padding: 4px 14px 10px;
@@ -1046,6 +1061,42 @@ main.with-help.with-inputs {
 .help ul {
   padding-left: 18px;
   margin: 0;
+}
+
+.help-lead {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+
+.help-codes {
+  margin-bottom: 18px;
+}
+
+.help-codes tr {
+  scroll-margin: 40px;
+  transition: background 0.4s;
+}
+
+.help-codes tr.found {
+  background: var(--accent-soft);
+}
+
+.help-codes code.error {
+  color: var(--error);
+}
+
+.help-codes code.warning {
+  color: var(--warn);
+}
+
+.help-codes code.info {
+  color: var(--info);
+}
+
+.help-codes .strict {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
 }
 
 .help li {

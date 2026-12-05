@@ -735,7 +735,7 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Where it shows:** the playground shows it as `≈ 31.26 mm (1.231 in)`, with a *2nd units* menu in Engineer mode; it is saved with the notebook. The exports, `lemma eval` (and `--json`), and MCP results (`also`) show it too.
 - **US display units** follow the size, as engineers write them: in → ft, lbf → kip, psi → ksi, in·lbf → ft·lbf → kip·ft, in²/in³/in⁴ for section properties, choosing the largest unit in which the value is at least 1.
 - **Defaults:** a notebook without a `mode` setting is in Student mode in the exports too, as in the app.
-- **Not yet:** the I → W severity changes of Engineer mode, terse coded messages, and "Show steps".
+- **Not yet:** "Show steps". (Engineer-mode severities and short coded messages: see the status block below.)
 
 **Status (2026-12-04): the substitution line.**
 - **What it is:** for a formula, the engine replaces each name by its shown result (as shown: `8.33×10⁶ mm⁴`, `20 °C`; powers of a quantity in parentheses, `(2.5 m)³`) and evaluates that expression again. The line is kept only when it gives the shown result: to the digits shown when rounded, exactly otherwise. So the step is one a student can check by hand, and unverified working is never displayed. When `1/3` shows as 0.3333, `3·a` gets no working line.
@@ -772,6 +772,13 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Setting `examMode`** (`true`/`false`, saved in the notebook). It turns off the substitution lines, unit chains and "check my work", whatever `showWorking`, `checkWork` or an export profile say: an exam exported as a calc report still has no working. Steps (`=`, `⇔`) show nothing, and the formula they continue keeps its result hidden. Other results show as usual, so numeric evaluation and units stay available.
 - **Where:** the playground's **Exam** button (with a banner while it is on; the print view and exports say "exam" in their header), `lemma eval` / `export` / `check`, and MCP, which all read the notebook's setting.
 - **Not yet:** locking it. A student can turn Exam off again; sealing the setting with a teacher's password is part of the teacher tools (G8–G10). Symbolic features have nothing to turn off yet.
+
+**Status (2026-12-05): Engineer-mode severities and messages.**
+- **Severity comes from the engine, per mode** (SPEC-001 §7.8). Each result carries `severities`, parallel to its diagnostic codes. Engineer mode turns `W-AFFINE-SCALE`, `W-ANGLE-HZ`, `W-AMBIGUOUS-SLASH`, `W-UNIT-DEPRECATED` and `W-SOLVE-DEFAULT-GUESS` into errors (value withheld, dependents get `E-UPSTREAM`), and `I-ANGLE-RAD-ASSUMED` and `I-UNIT-VARIANT` into warnings. The code itself never changes, so it always leads to the same explanation. The playground, print view, CLI (exit codes, `--json`), exports and MCP read the severity instead of the code prefix.
+- **Messages:** Engineer mode gets the short coded message (`I-ANGLE-RAD-ASSUMED: argument of `sin` has no angle unit; radians assumed`). Student mode adds what it means and what to do, from a catalog in `lemma-core` (`diag::CATALOG`, one entry per code; a test fails if a code raised anywhere has none).
+- **Help:** in the playground the code in a message is a link; it opens Help at the **Messages** table, which lists every code with its explanation and, where it differs, its Engineer-mode severity. The table comes from the engine (`diagnostic_catalog()` in wasm), so there is one source.
+- **Tests:** SPEC-001 cases 61–68 run the same lines in both modes (same values, stricter severities; an error withholds the value).
+- **Cost:** the catalog text adds about 12 KB to the engine (433 KB of the 450 KB budget).
 
 #### Steps engine (`lemma-steps`, Rust)
 

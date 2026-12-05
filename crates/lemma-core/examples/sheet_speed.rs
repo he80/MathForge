@@ -19,10 +19,7 @@ fn main() {
         let t = std::time::Instant::now();
         let out = lemma_core::evaluate_sheet(&edited, &settings);
         times.push(t.elapsed().as_secs_f64() * 1000.0);
-        assert!(
-            out.iter()
-                .all(|l| l.result.diagnostics.iter().all(|c| !c.starts_with("E-")))
-        );
+        assert!(out.iter().all(|l| !l.result.has_error()));
     }
     times.sort_by(f64::total_cmp);
     println!(

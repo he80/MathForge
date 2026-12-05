@@ -546,10 +546,11 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
                 if kind == LineKind::Constraint {
                     match constraint_expr(&bodies[k]) {
                         Ok(e) => m.pretty = Some(crate::pretty::equation(&e)),
-                        Err(e) => {
-                            m.result.diagnostics.push(e.code.to_string());
-                            m.result.messages.push(format!("{}: {}", e.code, e.message));
-                        }
+                        Err(e) => crate::eval::record(
+                            &mut m.result,
+                            &lemma_units::Diag::new(e.code, e.message),
+                            settings.mode,
+                        ),
                     }
                     k += 1;
                 }

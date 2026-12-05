@@ -5,6 +5,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import {
   computePlot,
+  diagnosticCatalog,
   engineVersion,
   evaluateSheet,
   loadEngine,
@@ -331,6 +332,24 @@ export function App() {
       (e: unknown) => setFailure(String(e)),
     );
   }, []);
+
+  // A diagnostic code in a result was clicked: open Help at its explanation.
+  const [helpCode, setHelpCode] = useState<string | null>(null);
+  useEffect(() => {
+    const open = (e: Event) => {
+      setHelp(true);
+      setHelpCode((e as CustomEvent<string>).detail);
+    };
+    window.addEventListener("mathforge-help", open);
+    return () => window.removeEventListener("mathforge-help", open);
+  }, []);
+  useEffect(() => {
+    if (!help || !helpCode) return;
+    const row = document.getElementById(`help-${helpCode}`);
+    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const t = setTimeout(() => setHelpCode(null), 2500);
+    return () => clearTimeout(t);
+  }, [help, helpCode]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam }));
@@ -1230,6 +1249,27 @@ export function App() {
               <li><code>gal</code>, <code>ton</code>, <code>BTU</code>, <code>hp</code>, <code>cal</code> need a choice: <code>galUS</code> / <code>galUK</code>, or set Units to US.</li>
               <li>Everything runs in this page; nothing is sent anywhere.</li>
             </ul>
+            <h2>Messages</h2>
+            <p className="help-lead">
+              A result can carry a message, marked ✕ (no value), ! (check it) or i (a note). Click its code to come here. In
+              Engineer mode messages are short, with the code; some warnings are errors (the value is withheld until the
+              line is written unambiguously) and some notes are warnings. In Student mode each message says what to do.
+            </p>
+            {ready && (
+              <table className="help-codes">
+                <tbody>
+                  {diagnosticCatalog().map((d) => (
+                    <tr key={d.code} id={`help-${d.code}`} className={helpCode === d.code ? "found" : undefined}>
+                      <td>
+                        <code className={`code ${d.severity}`}>{d.code}</code>
+                        {d.engineer !== d.severity && <div className="strict">Engineer: {d.engineer}</div>}
+                      </td>
+                      <td>{d.text}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             <h2>Files</h2>
             <ul>
               <li><b>File ▾ Save</b> (<kbd>Ctrl+S</kbd>) writes a <code>.lemma</code> file you can keep, copy and share. In Edge or Chrome, Save writes back to the same file.</li>

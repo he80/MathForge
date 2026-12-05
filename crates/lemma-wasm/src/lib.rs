@@ -63,15 +63,39 @@ fn json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-fn json_list(out: &mut String, items: &[String]) {
+fn json_list(out: &mut String, items: &[impl AsRef<str>]) {
     out.push('[');
     for (i, s) in items.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        json_str(out, s);
+        json_str(out, s.as_ref());
     }
     out.push(']');
+}
+
+/// Every diagnostic code with its explanation, for the Help panel:
+/// `[{"code": "E-DIM-ADD", "severity": "error", "engineer": "error", "text": "…"}, …]`.
+#[wasm_bindgen]
+pub fn diagnostic_catalog() -> String {
+    use lemma_core::{Mode, diag};
+    let mut out = String::from("[");
+    for (i, (code, text)) in diag::CATALOG.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"code\":");
+        json_str(&mut out, code);
+        out.push_str(",\"severity\":");
+        json_str(&mut out, diag::severity(code, Mode::Student).as_str());
+        out.push_str(",\"engineer\":");
+        json_str(&mut out, diag::severity(code, Mode::Engineer).as_str());
+        out.push_str(",\"text\":");
+        json_str(&mut out, text);
+        out.push('}');
+    }
+    out.push(']');
+    out
 }
 
 /// Display tree as JSON: `{"k": class, "s": text}`, `{"row": […]}`, `{"frac": [n, d]}`,
@@ -169,6 +193,9 @@ pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working:
         }
         out.push_str(",\"diagnostics\":");
         json_list(&mut out, &l.result.diagnostics);
+        out.push_str(",\"severities\":");
+        let severities: Vec<&str> = l.result.severities.iter().map(|s| s.as_str()).collect();
+        json_list(&mut out, &severities);
         out.push_str(",\"messages\":");
         json_list(&mut out, &l.result.messages);
         out.push_str(",\"units\":");

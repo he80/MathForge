@@ -6,7 +6,7 @@ pub use lemma_export::{BoxResult, evaluate};
 use serde_json::{Value, json};
 
 fn is_error(l: &SheetLine) -> bool {
-    l.result.diagnostics.iter().any(|c| c.starts_with("E-"))
+    l.result.has_error()
 }
 
 /// Number of lines with errors.
@@ -110,6 +110,7 @@ pub fn report_json(boxes: &[BoxResult]) -> Value {
                 "display": r.as_ref().and_then(|l| l.result.display.clone()),
                 "secondary": r.as_ref().and_then(|l| l.result.secondary.clone()),
                 "diagnostics": r.as_ref().map(|l| l.result.diagnostics.clone()).unwrap_or_default(),
+                "severities": r.as_ref().map(|l| l.result.severities.iter().map(|s| s.as_str()).collect::<Vec<_>>()).unwrap_or_default(),
                 "messages": r.as_ref().map(|l| l.result.messages.clone()).unwrap_or_default(),
                 "check": r.as_ref().and_then(|l| l.result.check.as_ref()).map(|c| json!({
                     "follows": c.follows,

@@ -291,7 +291,7 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                 }
                 _ => None,
             };
-            let has_error = r.result.diagnostics.iter().any(|c| c.starts_with("E-"));
+            let has_error = r.result.has_error();
             let error = has_error.then(|| {
                 r.result
                     .messages

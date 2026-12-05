@@ -28,13 +28,7 @@ pub enum Mode {
 }
 
 /// Diagnostics promoted to errors in Engineer mode (§7.8).
-pub const ENGINEER_PROMOTED: &[&str] = &[
-    "W-AFFINE-SCALE",
-    "W-ANGLE-HZ",
-    "W-AMBIGUOUS-SLASH",
-    "W-UNIT-DEPRECATED",
-    "W-SOLVE-DEFAULT-GUESS",
-];
+pub use crate::diag::ENGINEER_ERRORS as ENGINEER_PROMOTED;
 
 /// Notebook settings relevant to evaluation and display.
 #[derive(Clone, Debug)]
@@ -2092,11 +2086,16 @@ fn check_step(
     (unchecked, diags)
 }
 
-/// Adds a diagnostic to a region result once per code.
-fn record(r: &mut RegionResult, x: &Diag) {
+/// Adds a diagnostic to a region result once per code, with its severity in the mode. Engineer
+/// mode gets the short coded message; Student mode adds what it means and what to do.
+pub(crate) fn record(r: &mut RegionResult, x: &Diag, mode: Mode) {
     if !r.diagnostics.iter().any(|c| c == x.code) {
         r.diagnostics.push(x.code.to_string());
-        r.messages.push(x.to_string());
+        r.severities.push(crate::diag::severity(x.code, mode));
+        r.messages.push(match crate::diag::explain(x.code) {
+            Some(why) if mode == Mode::Student => format!("{x}. {why}"),
+            _ => x.to_string(),
+        });
     }
 }
 
@@ -2241,7 +2240,7 @@ fn run(
                 },
             );
             for x in &cx.diags {
-                record(&mut results[i], x);
+                record(&mut results[i], x, settings.mode);
             }
             global_values.insert(i, r);
         }
@@ -2290,7 +2289,11 @@ fn run(
         let mut defines: Option<&String> = None;
         let (value, show): (Option<Result<Value, Diag>>, bool) = match p {
             Err(e) => {
-                record(&mut results[i], &Diag::new(e.code, e.message.clone()));
+                record(
+                    &mut results[i],
+                    &Diag::new(e.code, e.message.clone()),
+                    settings.mode,
+                );
                 continue;
             }
             Ok(Region::Solve {
@@ -2334,7 +2337,7 @@ fn run(
                     }
                 }
                 for x in cx.diags.iter().chain(&errors) {
-                    record(&mut results[i], x);
+                    record(&mut results[i], x, settings.mode);
                 }
                 continue;
             }
@@ -2350,6 +2353,7 @@ fn run(
                             "E-STEP-ALONE",
                             "a line starting with ⇔ continues an equation above it, and there is none",
                         ),
+                        settings.mode,
                     );
                     continue;
                 };
@@ -2371,6 +2375,7 @@ fn run(
                             "E-STEP-ALONE",
                             "a line starting with `=` continues the calculation above it, and there is none",
                         ),
+                        settings.mode,
                     );
                     continue;
                 };
@@ -2383,7 +2388,7 @@ fn run(
                     let (check, diags) = check_step(&prev, expr, &env, settings, &typed);
                     results[i].check = Some(check);
                     for x in &diags {
-                        record(&mut results[i], x);
+                        record(&mut results[i], x, settings.mode);
                     }
                     continue;
                 }
@@ -2478,7 +2483,7 @@ fn run(
             }
         }
         for x in cx.diags.iter().chain(&errors) {
-            record(&mut results[i], x);
+            record(&mut results[i], x, settings.mode);
         }
         if head {
             let r = &mut results[i];
@@ -2489,6 +2494,7 @@ fn run(
             // Algebra (`(x + 1)²` with x not defined): x is a variable, not a mistake.
             if r.diagnostics.iter().all(|c| c == "E-UNDEFINED") {
                 r.diagnostics.clear();
+                r.severities.clear();
                 r.messages.clear();
             }
         }
@@ -2518,6 +2524,24 @@ mod tests {
         let engineer = run(&["2·20[°C]="], None, &[("mode", "engineer")]);
         assert_eq!(engineer[0].display, None);
         assert_eq!(engineer[0].diagnostics, ["W-AFFINE-SCALE"]);
+    }
+
+    #[test]
+    fn severities_and_messages_follow_the_mode() {
+        use crate::Severity;
+        let student = run(&["sin(1)=", "2·20[°C]="], None, &[("mode", "student")]);
+        let engineer = run(&["sin(1)=", "2·20[°C]="], None, &[("mode", "engineer")]);
+        // The same value; a note in Student mode, a warning in Engineer mode.
+        assert_eq!(student[0].display, engineer[0].display);
+        assert_eq!(student[0].severities, [Severity::Info]);
+        assert_eq!(engineer[0].severities, [Severity::Warning]);
+        assert_eq!(student[1].severity(), Some(Severity::Warning));
+        assert!(engineer[1].has_error() && !student[1].has_error());
+        // Engineer mode: the short coded message. Student mode adds what to do.
+        let short = "I-ANGLE-RAD-ASSUMED: argument of `sin` has no angle unit; radians assumed";
+        assert_eq!(engineer[0].messages, [short]);
+        assert!(student[0].messages[0].starts_with(short));
+        assert!(student[0].messages[0].contains("Write `30°` or `0.5 rad`"));
     }
 
     #[test]

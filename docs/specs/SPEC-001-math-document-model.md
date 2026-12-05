@@ -841,7 +841,7 @@ Point    : zigzag-varint dx | zigzag-varint dy | [u16 pressure 0..4095] | [i8 ti
 
 ## 11. Conformance tests (first set)
 
-These run in CI against the reference core. Linear notation is used for readability: `:=` is `≔`, `[u]` is a `unit` template, `a/b` is a `frac`, `^` is a `sup`, `_x` is a literal `sub`, and `⟦…⟧` marks a solve block. Defaults: unit system `SI`, `sigFigs` 4, `exactDigits` 10, mode `student` (standard severities; Engineer-mode promotion per §7.8 is tested separately).
+These run in CI against the reference core. Linear notation is used for readability: `:=` is `≔`, `[u]` is a `unit` template, `a/b` is a `frac`, `^` is a `sup`, `_x` is a literal `sub`, and `⟦…⟧` marks a solve block. Defaults: unit system `SI`, `sigFigs` 4, `exactDigits` 10, mode `student` (standard severities). Cases 61–68 check the §7.8 severities in both modes: the value is the same, the severity is stricter in Engineer mode, and an error withholds the value.
 
 | # | Input (regions in order) | Expected |
 |---|--------------------------|----------|
@@ -906,6 +906,14 @@ These run in CI against the reference core. Linear notation is used for readabil
 | 58 | `x:=0.5` · `0<x<1=` | `true` |
 | 59 | `x:=5[m]=` | defines `x` and shows `5 m` |
 | 60 | `p:=3+` | `E-PARSE-TRAILING-OP`; tree saved and reloaded unchanged |
+| 61 | `sin(1)=` | `0.8415` + `I-ANGLE-RAD-ASSUMED` (info) |
+| 62 | Engineer: `sin(1)=` | `0.8415` + `I-ANGLE-RAD-ASSUMED` (**warning**) |
+| 63 | US notebook: `1[gal]=` result unit `L` | `3.785411784 L` + `I-UNIT-VARIANT` (info) |
+| 64 | Engineer, US notebook: `1[gal]=` result unit `L` | `3.785411784 L` + `I-UNIT-VARIANT` (**warning**) |
+| 65 | `1[kg/m s]=` result unit `kg/(m·s)` | `1 kg/(m·s)` + `W-AMBIGUOUS-SLASH` (warning) |
+| 66 | Engineer: `1[kg/m s]=` | no value; `W-AMBIGUOUS-SLASH` (**error**) |
+| 67 | Engineer: `T:=20[°C]` · `k:=2T` · `k=` | `W-AFFINE-SCALE` (**error**) on `k:=2T`; `E-UPSTREAM` on `k=` |
+| 68 | Engineer: `1[J/(kg·°C)]=` result unit `J/(kg·K)` | `1 J/(kg·K)` + `I-AFFINE-AS-DELTA` (stays info) |
 
 **Editor and format invariants (property tests, not table rows):**
 

@@ -8,8 +8,9 @@
 #   _x      literal subscript (g_n); in ∫ Σ the _lo ^hi are bounds
 #   ⟦unknowns; constraints⟧   solve block; `x ← 1` gives a guess
 #
-# Defaults: unit system SI, sigFigs 4, exactDigits 10, mode student (standard severities;
-# Engineer-mode promotion is tested in lemma-core).
+# Defaults: unit system SI, sigFigs 4, exactDigits 10, mode student (standard severities).
+# A diagnostic may give its `severity` in the case's mode; `error` also means no value is shown.
+# Cases 061–068 run in both modes: the same values, stricter severities in Engineer mode (§7.8).
 # `at` = index of the region whose result is checked (default: last).
 # Cases are required by default. Cases needing features not built yet are marked
 # `status = "expected-fail"`; remove the marker in the change that makes them pass.
@@ -418,3 +419,71 @@ title = "incomplete input is a parse error, not a crash"
 regions = ["p:=3+"]
 diagnostics = [{ code = "E-PARSE-TRAILING-OP" }]
 note = "tree must save and reload unchanged"
+
+[[case]]
+id = "061"
+title = "angle without a unit: a note in Student mode"
+regions = ["sin(1)="]
+expect = "0.8415"
+diagnostics = [{ code = "I-ANGLE-RAD-ASSUMED", severity = "info" }]
+
+[[case]]
+id = "062"
+title = "angle without a unit: a warning in Engineer mode, same value"
+regions = ["sin(1)="]
+settings = { mode = "engineer" }
+expect = "0.8415"
+diagnostics = [{ code = "I-ANGLE-RAD-ASSUMED", severity = "warning" }]
+
+[[case]]
+id = "063"
+title = "regional unit variant: a note in Student mode"
+regions = ["1[gal]="]
+settings = { unitSystem = "US" }
+result_unit = "L"
+expect = "3.785411784 L"
+diagnostics = [{ code = "I-UNIT-VARIANT", severity = "info" }]
+
+[[case]]
+id = "064"
+title = "regional unit variant: a warning in Engineer mode, same value"
+regions = ["1[gal]="]
+settings = { unitSystem = "US", mode = "engineer", secondaryUnitSystem = "none" }
+result_unit = "L"
+expect = "3.785411784 L"
+diagnostics = [{ code = "I-UNIT-VARIANT", severity = "warning" }]
+
+[[case]]
+id = "065"
+title = "ambiguous slash: a warning in Student mode"
+regions = ["1[kg/m s]="]
+result_unit = "kg/(m·s)"
+expect = "1 kg/(m·s)"
+diagnostics = [{ code = "W-AMBIGUOUS-SLASH", severity = "warning" }]
+
+[[case]]
+id = "066"
+title = "ambiguous slash: an error in Engineer mode, value withheld"
+regions = ["1[kg/m s]="]
+settings = { mode = "engineer" }
+result_unit = "kg/(m·s)"
+diagnostics = [{ code = "W-AMBIGUOUS-SLASH", severity = "error" }]
+
+[[case]]
+id = "067"
+title = "a withheld value makes its dependents upstream errors"
+regions = ["T:=20[°C]", "k:=2T", "k="]
+settings = { mode = "engineer" }
+diagnostics = [
+    { code = "W-AFFINE-SCALE", at = 1, severity = "error" },
+    { code = "E-UPSTREAM", severity = "error" },
+]
+
+[[case]]
+id = "068"
+title = "a note stays a note in Engineer mode unless §7.8 lists it"
+regions = ["1[J/(kg·°C)]="]
+settings = { mode = "engineer", secondaryUnitSystem = "none" }
+result_unit = "J/(kg·K)"
+expect = "1 J/(kg·K)"
+diagnostics = [{ code = "I-AFFINE-AS-DELTA", severity = "info" }]

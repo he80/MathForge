@@ -34,6 +34,9 @@ pub struct ExpectedDiagnostic {
     pub code: String,
     /// Region index (default: the last region).
     pub at: Option<usize>,
+    /// Expected severity in the case's mode: `error` (the value is then withheld), `warning` or
+    /// `info` (SPEC-001 §7.8).
+    pub severity: Option<String>,
 }
 
 /// One conformance case.
@@ -148,11 +151,23 @@ fn compare(case: &Case, results: &[RegionResult]) -> Outcome {
     }
     for d in &case.diagnostics {
         let r = &results[d.at.unwrap_or(last)];
-        if !r.diagnostics.contains(&d.code) {
+        let Some(k) = r.diagnostics.iter().position(|c| *c == d.code) else {
             return Outcome::Fail(format!(
                 "missing diagnostic {} (got {:?})",
                 d.code, r.diagnostics
             ));
+        };
+        if let Some(want) = &d.severity {
+            let got = r.severities[k].as_str();
+            if got != want {
+                return Outcome::Fail(format!("{} is {got}, expected {want}", d.code));
+            }
+            if want == "error" && r.display.is_some() {
+                return Outcome::Fail(format!(
+                    "{} is an error, but the value {:?} is shown",
+                    d.code, r.display
+                ));
+            }
         }
     }
     Outcome::Pass

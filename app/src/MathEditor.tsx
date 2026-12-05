@@ -1,7 +1,7 @@
 // One calculation box: a transparent textarea (native editing, selection, undo, paste) with a
 // colored copy and inline results drawn exactly on top of it.
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { LineResult } from "./engine";
+import { worstSeverity, type LineResult } from "./engine";
 import { highlight, stripResultUnit } from "./highlight";
 import type { PrettyNode } from "./engine";
 import { MathView } from "./MathView";
@@ -57,11 +57,11 @@ function plain(message: string): string {
   return i > 0 && /^[EWI]-/.test(message) ? message.slice(i + 2) : message;
 }
 
-function severity(r: LineResult): "error" | "warning" | "info" | null {
-  if (r.diagnostics.some((c) => c.startsWith("E-"))) return "error";
-  if (r.diagnostics.some((c) => c.startsWith("W-"))) return "warning";
-  if (r.diagnostics.some((c) => c.startsWith("I-"))) return "info";
-  return null;
+const severity = worstSeverity;
+
+/** Opens Help at the explanation of a diagnostic code (App listens). */
+export function showHelpFor(code: string) {
+  window.dispatchEvent(new CustomEvent("mathforge-help", { detail: code }));
 }
 
 /** Approximate width of a display tree in characters (a fraction is as wide as its wider part). */
@@ -109,6 +109,8 @@ function Result(props: {
   if (editing && onlyHoles(r)) return null;
   const sev = severity(r);
   const note = r.messages.map(plain).join(" · ");
+  // The code of the most serious diagnostic, as a link to its explanation in Help.
+  const code = sev ? r.diagnostics[r.severities.indexOf(sev)] : undefined;
   // A solve block's result is already a sentence: `x = 1.414, y = 2 m`.
   const value =
     r.display === null ? null : r.kind === "solve" || r.display.startsWith("≈") ? r.display : `= ${r.display}`;
@@ -189,6 +191,21 @@ function Result(props: {
       {sev && (
         <span className={`note ${sev}`} title={r.messages.join("\n")}>
           <span className="badge">{sev === "error" ? "✕" : sev === "warning" ? "!" : "i"}</span>
+          {code && (
+            <a
+              className="code"
+              href={`#help-${code}`}
+              title="What this means (Help)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                showHelpFor(code);
+              }}
+            >
+              {code}
+            </a>
+          )}
           {note.length > 90 ? `${note.slice(0, 88)}…` : note}
         </span>
       )}
@@ -198,7 +215,7 @@ function Result(props: {
 
 /** `w(x) = …`: a function of one variable that can be plotted → [name, variable]. */
 export function plottable(line: string, r: LineResult | undefined): [string, string] | null {
-  if (!r || r.kind !== "define" || r.diagnostics.some((c) => c.startsWith("E-"))) return null;
+  if (!r || r.kind !== "define" || r.severities.includes("error")) return null;
   const m = /^\s*(\p{L}[\p{L}\p{N}_′₀-₉]*)\s*\(\s*(\p{L}[\p{L}\p{N}_₀-₉]*)\s*\)\s*(?::=|≔|=(?!=))/u.exec(line);
   return m ? [m[1]!, m[2]!] : null;
 }

@@ -287,14 +287,19 @@ fn line_json(source: &str, r: Option<&SheetLine>) -> Value {
         }
         if !l.result.diagnostics.is_empty() {
             o.insert("diagnostics".into(), json!(l.result.diagnostics));
+            o.insert("severities".into(), json!(severities(l)));
             o.insert("messages".into(), json!(l.result.messages));
         }
     }
     Value::Object(o)
 }
 
+fn severities(l: &SheetLine) -> Vec<&'static str> {
+    l.result.severities.iter().map(|s| s.as_str()).collect()
+}
+
 fn has_error(l: &SheetLine) -> bool {
-    l.result.diagnostics.iter().any(|c| c.starts_with("E-"))
+    l.result.has_error()
 }
 
 use lemma_format::{estimated_height as height_lu, lu, new_id as ulid, width as width_lu};
@@ -595,6 +600,7 @@ impl Server {
             "quantity": l.result.dim.map(|d| d.describe()),
             "value": l.result.display,
             "diagnostics": l.result.diagnostics,
+            "severities": severities(l),
             "messages": l.result.messages,
         }))
     }
@@ -646,6 +652,7 @@ impl Server {
             "solved": header.result.display.is_some() && !has_error(header),
             "solution": solution,
             "diagnostics": header.result.diagnostics,
+            "severities": severities(header),
             "messages": header.result.messages,
             "equation_errors": equation_errors,
         }))
@@ -965,6 +972,7 @@ fn convert_units(args: &Value) -> ToolResult {
     Ok(json!({
         "result": l.result.display,
         "diagnostics": l.result.diagnostics,
+        "severities": severities(l),
         "messages": l.result.messages,
     }))
 }

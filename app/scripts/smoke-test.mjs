@@ -1094,6 +1094,63 @@ try {
     "exam mode: no working, no ✓ / ✗, the continued formula's result hidden, a banner; plain results stay",
   );
   check(examMode.reopened && !examMode.after, "exam mode is saved in the file, and can be turned off");
+  // 26. Messages: a note in Student mode with what to do, a short warning in Engineer mode
+  // (§7.8), and the code is a link to its explanation in Help.
+  const messages = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const modeButton = (label) => [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === label);
+    const read = () => {
+      const note = box.querySelector('[data-line="5"] .note');
+      return note && { cls: note.className, code: note.querySelector('a.code')?.textContent ?? null, title: note.title };
+    };
+    area.focus();
+    set(original + '\\nsin(1) ==');
+    area.blur();
+    await wait(500);
+    const student = read();
+    modeButton('Engineer').click();
+    await wait(500);
+    const engineer = read();
+    const value = box.querySelector('[data-line="5"] .res .value')?.textContent ?? null;
+    const helpOpen = !!document.querySelector('aside.help');
+    box.querySelector('[data-line="5"] .note a.code').click();
+    await wait(400);
+    const row = document.getElementById('help-I-ANGLE-RAD-ASSUMED');
+    const help = {
+      open: !!document.querySelector('aside.help'),
+      found: row?.classList.contains('found') ?? false,
+      strict: row?.querySelector('.strict')?.textContent ?? null,
+      codes: document.querySelectorAll('.help-codes tr').length,
+    };
+    if (!helpOpen) [...document.querySelectorAll('button')].find(b => b.textContent === 'Hide help')?.click();
+    modeButton('Student').click();
+    area.focus();
+    set(original);
+    area.blur();
+    await wait(300);
+    return { student, engineer, value, help };
+  }`);
+  console.log("messages:", JSON.stringify(messages));
+  check(
+    /\binfo\b/.test(messages.student?.cls ?? "") && /Write `30°` or `0\.5 rad`/.test(messages.student?.title ?? ""),
+    "Student mode: sin(1) gets a note that says what to do",
+  );
+  check(
+    /\bwarning\b/.test(messages.engineer?.cls ?? "") && messages.engineer?.code === "I-ANGLE-RAD-ASSUMED" &&
+      !/Write `30°`/.test(messages.engineer?.title ?? "") && messages.value === "= 0.8415",
+    "Engineer mode: the same value, a short coded warning",
+  );
+  check(
+    messages.help.open && messages.help.found && messages.help.strict === "Engineer: warning" && messages.help.codes > 40,
+    "the code opens Help at its explanation; Help lists every code",
+  );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

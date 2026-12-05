@@ -4,18 +4,17 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 15 — Engineer mode: stricter severities and short messages (next, not started)
+## Now: stage 16 — PDF export from the CLI (next, not started)
 
-Engineer mode already turns some warnings into errors. Still to do from the design (BLUEPRINT §2.4):
+Today a PDF comes from the browser's print dialog. The command line should write one itself:
 
-- [ ] 1. Info notes that become warnings in Engineer mode (`I-ANGLE-RAD-ASSUMED`, `I-UNIT-VARIANT`)
-- [ ] 2. Short coded messages in Engineer mode (`W-AFFINE-SCALE: 2·20 °C`), full explanations in Student mode
-- [ ] 3. Playground: the code is a link to its explanation in Help
-- [ ] 4. Tests (conformance cases for both modes), docs, commit
+- [ ] 1. `lemma export --to pdf` from the same document model as the other exports, with no browser and no paid library (FOSS only)
+- [ ] 2. Math laid out as in the print view: fractions, powers, roots, results lined up
+- [ ] 3. Plots in the PDF
+- [ ] 4. Tests (the PDF opens and has the text), docs, commit
 
 ## Next stages
 
-- [ ] 16. PDF export from the CLI (`lemma export --to pdf`), not only through the browser
 - [ ] 17. Rule-based step-by-step derivations (`lemma-steps`): linear equations, derivatives
 - [ ] 18. More engineering reference worksheets (39 now, 200 is the 1.0 target)
 
@@ -57,3 +56,7 @@ Engineer mode already turns some warnings into errors. Still to do from the desi
       compound units (`km/h` → `m/s`), powers (`(1 cm / 10 mm)²`)
 - [x] 14. Exam mode: the teacher's **Exam** switch turns working, unit chains and ✓ / ✗ checks off,
       wins over export profiles, and is saved in the file (locking it comes with the teacher tools)
+- [x] 15. Engineer mode: stricter severities from the engine (some warnings → errors, value
+      withheld; `I-ANGLE-RAD-ASSUMED` and `I-UNIT-VARIANT` → warnings), short coded messages;
+      Student mode says what to do. The code in a message opens its explanation in Help.
+      SPEC-001 cases 61–68 test both modes
