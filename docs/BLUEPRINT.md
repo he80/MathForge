@@ -594,6 +594,8 @@ There's no new data model: a recognized ink group *is* a math region (`origin.ty
 - Units render upright and in a distinct color, so they are visibly not variables.
 - Ambiguity: if a variable `m` is defined and the user types `2 m`, a chip asks "meter or variable m?" The choice is remembered per document. **Until the chip exists (2026-12-05):** a space after the number means the unit and no space means the name (`50 m` is metres, `3L` is 3·L); a compound ending in a defined name (`30 K/R`) is an explicit error. See SPEC-001 §5.1a.
 
+**Status (2026-12-05): subscripts and engineering symbols (stage 20).** *Math ▾ Templates* has a subscript template (`□_□`) and a subscript with a power (`□_□^(□)`), and two sections of symbols, *Materials* (σ, τ, ε, γ, E, G, ν, σ_y, σ_u, σ_allow, ρ, α, K_IC, k, c_p, n) and *Mechanics* (F, P, V, M, T, w, A, I, J, S, δ, θ, k_s, μ, ω, ω_n, ζ, η, Δ). Each is drawn as textbook math and its tooltip says what it usually means and its usual unit. As in SMath Studio, a dot inside a name writes a subscript: `σ.y` is `σ_y` (SPEC-001 §5.5). Empty subscript boxes are empty slots.
+
 **Discoverability.** A collapsible **symbol palette** (Greek, operators, relations, calculus, matrices, units by dimension) shows the keyboard shortcut on hover, so mouse users learn to type. An optional on-screen keypad serves touch devices.
 
 **Clipboard.** Copy as LaTeX, MathML, Unicode plain text (`F = m·a`) or image. Paste parses LaTeX, MathML, AsciiMath and Word equations.

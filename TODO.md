@@ -4,18 +4,19 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 20 — engineering symbols and subscripts in the templates (next, not started)
+## Now: stage 21 — more engineering reference worksheets (next, not started)
 
-- [ ] 1. Material and mechanical engineering symbols in *Math ▾ Templates* (σ, τ, ε, E, ν, μ, δ,
-      Δ, ω, ρ, η, …, with what each usually means)
-- [ ] 2. A subscript template (`x_□`) and a power with a subscript (`x_□^□`)
-- [ ] 3. SMath-style subscripts: `σ.y` typed as σ_y
-- [ ] 4. Help, docs, tests, commit
+69 worked problems are checked against independent reference values; 200 is the 1.0 target
+(BLUEPRINT §3, `tests/conformance/cases/reference-worksheets.toml`):
+
+- [ ] 1. 60 more problems, the areas with the fewest first (heat transfer 6, circuits 7, units 7)
+- [ ] 2. Reference values from plain SI arithmetic (`docs/plans/reference-values.py`)
+- [ ] 3. Fix what the new problems find in the engine
+- [ ] 4. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 21. 60 more reference worksheet problems (131 to go for 1.0), the areas with the
-      fewest first (heat transfer, circuits, units)
+- [ ] 22. Steps for a quadratic inside a solve block, and for 2×2 linear systems
 
 ## Later (bigger pieces)
 
@@ -79,3 +80,5 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 - [x] 19. Quadratics solved on their line (`x² − 5x + 6 = 0` ⇒ `x = 2 or x = 3`), factored when the
       roots are rational, otherwise the quadratic formula; a one-equation `solve A:` block rearranges
       a formula (`σ = F/A` ⇒ `A = F/σ`) or shows the steps to its number. Engine budget 540 KB
+- [x] 20. Templates: a subscript box (`σ_y`), a subscript with a power (`r_o²`), and materials and
+      mechanics symbols with what each means. SMath's dot writes a subscript: `σ.y` is `σ_y`

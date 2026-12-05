@@ -1240,6 +1240,7 @@ export function App() {
                 <tr><td><code>2x + 3 = 7</code><br /><code>⇔ 2x = 4</code></td><td>solving an equation step by step: each <code>⇔</code> line (or <code>&lt;=&gt;</code>) must have the same solutions as the line above; a step that loses or adds a solution is marked ✗ with a hint</td></tr>
                 <tr><td><code>3 N</code>, <code>287 J/(kg·K)</code></td><td>a unit after a number and a space; it stays a unit even if you defined a name <code>m</code> (<code>r = 50 m</code> is metres). Written against the number, <code>3L</code> is 3·L. <code>2[m]</code> is always the unit</td></tr>
                 <tr><td><code>x²</code>, <code>x₁</code></td><td>powers, subscripts</td></tr>
+                <tr><td><code>σ_y</code> or <code>σ.y</code></td><td>a name with a subscript (σ<sub>y</sub>); the dot is how SMath writes it. <b>Math ▾ Templates</b> has a subscript box, a subscript with a power, and common materials and mechanics symbols</td></tr>
                 <tr><td><b>Math ▾ Templates</b></td><td>fraction, power, root… with boxes <code>□</code> to fill; <kbd>Tab</kbd> goes to the next box, and after the last one leaves the template</td></tr>
                 <tr><td><code>f(x) = x² + 1</code></td><td>your own function</td></tr>
                 <tr><td><code># note</code></td><td>a note line</td></tr>

@@ -66,6 +66,19 @@ const template = (label: string, insert: string, preview: PrettyNode, title: str
   template: true,
 });
 
+const id = (s: string): PrettyNode => ({ k: "id", s });
+
+// An engineering symbol: inserts the name (`σ_y`), drawn as textbook math (σ with subscript y).
+const sym = (name: string, meaning: string): Item => {
+  const [base = name, sub] = name.split("_");
+  return {
+    label: name,
+    insert: name,
+    title: sub ? `${meaning}\n${name} (or type ${base}.${sub})` : `${meaning}\n${name}`,
+    preview: sub ? { sub: [id(base), id(sub)] } : id(name),
+  };
+};
+
 const TEMPLATES: Menu = {
   label: "Templates",
   hint: "Fill the boxes □ — Tab goes to the next box. Select text first to put it in the first box.",
@@ -84,6 +97,58 @@ const TEMPLATES: Menu = {
           { row: [H, { k: "op", s: "×" }, { sup: [num("10"), H] }] },
           "Scientific notation",
         ),
+        template("subscript", "□_□", { sub: [H, H] }, "A name with a subscript: σ_y (or type σ.y)"),
+        template(
+          "subscript and power",
+          "□_□^(□)",
+          { sup: [{ sub: [H, H] }, H] },
+          "A name with a subscript, to a power: r_o² (or type r.o^2)",
+        ),
+      ],
+    },
+    {
+      label: "Materials",
+      items: [
+        sym("σ", "Normal stress (MPa)"),
+        sym("τ", "Shear stress (MPa)"),
+        sym("ε", "Normal strain"),
+        sym("γ", "Shear strain (rad)"),
+        sym("E", "Young's modulus, elastic modulus (GPa)"),
+        sym("G", "Shear modulus (GPa)"),
+        sym("ν", "Poisson's ratio"),
+        sym("σ_y", "Yield strength (MPa)"),
+        sym("σ_u", "Ultimate tensile strength (MPa)"),
+        sym("σ_allow", "Allowable stress (MPa)"),
+        sym("ρ", "Density (kg/m³)"),
+        sym("α", "Coefficient of thermal expansion (1/K)"),
+        sym("K_IC", "Fracture toughness (MPa·√m)"),
+        sym("k", "Thermal conductivity (W/(m·K))"),
+        sym("c_p", "Specific heat capacity (J/(kg·K))"),
+        sym("n", "Factor of safety"),
+      ],
+    },
+    {
+      label: "Mechanics",
+      items: [
+        sym("F", "Force (kN)"),
+        sym("P", "Axial load, or power (kN, kW)"),
+        sym("V", "Shear force (kN)"),
+        sym("M", "Bending moment (kN·m)"),
+        sym("T", "Torque (N·m)"),
+        sym("w", "Distributed load (kN/m)"),
+        sym("A", "Cross-section area (mm²)"),
+        sym("I", "Second moment of area (mm⁴)"),
+        sym("J", "Polar moment of area (mm⁴)"),
+        sym("S", "Elastic section modulus (mm³)"),
+        sym("δ", "Deflection, elongation (mm)"),
+        sym("θ", "Angle, slope, angle of twist (rad or °)"),
+        sym("k_s", "Spring stiffness (N/mm)"),
+        sym("μ", "Coefficient of friction"),
+        sym("ω", "Angular velocity (rad/s)"),
+        sym("ω_n", "Natural frequency (rad/s)"),
+        sym("ζ", "Damping ratio"),
+        sym("η", "Efficiency"),
+        sym("Δ", "Change in a quantity: ΔT, ΔL"),
       ],
     },
   ],
@@ -184,7 +249,7 @@ export const SHELVES: Shelf[] = [
             label: "Typed form",
             items: [
               { label: "x^n", insert: "^", title: "Power, e.g. L^3" },
-              { label: "x_name", insert: "_", title: "Named subscript, e.g. F_net" },
+              { label: "x_name", insert: "_", title: "Named subscript, e.g. F_net (or type F.net, as in SMath)" },
             ],
           },
         ],

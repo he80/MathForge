@@ -138,6 +138,29 @@ fn is_identifier(s: &str) -> bool {
     cs.next().is_some_and(is_ident_start) && cs.all(is_ident_char) && !is_builtin_fn(s)
 }
 
+/// SMath Studio writes a subscript with a dot: `σ.y` is `σ_y`, `F.max` is `F_max`. A dot
+/// inside a name (one that starts with a letter, before a letter or digit) becomes `_`; decimal
+/// points (`2.5`, `1.5e3`) stay. One character for one, so positions in the line do not move.
+fn dot_subscripts(line: &str) -> String {
+    let cs: Vec<char> = line.chars().collect();
+    let mut name = false;
+    let mut out = String::with_capacity(line.len());
+    for (i, &c) in cs.iter().enumerate() {
+        if c == '.' && name && cs.get(i + 1).is_some_and(|n| is_ident_char(*n)) {
+            out.push('_');
+            continue;
+        }
+        let after_number = i > 0 && (cs[i - 1].is_ascii_digit() || cs[i - 1] == '.');
+        name = if name {
+            is_ident_char(c)
+        } else {
+            is_ident_start(c) && !after_number
+        };
+        out.push(c);
+    }
+    out
+}
+
 /// `name` or `name(a, b)`.
 fn is_lhs(s: &str) -> bool {
     match s.split_once('(') {
@@ -488,7 +511,18 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
     let mut units: Vec<Option<String>> = Vec::new();
     let mut region_line: Vec<usize> = Vec::new();
 
-    let raw_lines: Vec<&str> = text.lines().collect();
+    let dotted: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let t = l.trim_start();
+            if t.starts_with('#') || t.starts_with("//") {
+                l.to_string()
+            } else {
+                dot_subscripts(l)
+            }
+        })
+        .collect();
+    let raw_lines: Vec<&str> = dotted.iter().map(String::as_str).collect();
     let mut idx = 0;
     while idx < raw_lines.len() {
         let raw = raw_lines[idx];
@@ -1086,6 +1120,31 @@ mod tests {
         // But a name inside a quotient is not guessed around.
         let out = run("s = 40 m\n5 m/s² ==");
         assert_eq!(out[1].result.diagnostics, ["E-UNDEFINED"]);
+    }
+
+    #[test]
+    fn a_dot_writes_a_subscript_as_in_smath() {
+        let out = shown(
+            "σ.y = 250 MPa
+A = 2 cm²
+F.max = σ_y·A ==
+x = 2.5
+y = 1.5e3·F.max ==",
+        );
+        assert_eq!(out[0].as_deref(), Some("250 MPa"));
+        assert_eq!(out[2].as_deref(), Some("50 kN"));
+        assert_eq!(out[3].as_deref(), Some("2.5"));
+        assert_eq!(out[4].as_deref(), Some("75 MN"));
+        assert_eq!(dot_subscripts("v.0 = 3.5 m/s. # ok"), "v_0 = 3.5 m/s. # ok");
+        // The subscript templates with empty boxes ask for them to be filled in.
+        for (i, l) in run("a = □_□
+b = σ_□
+c = □_□^(□)")
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(l.result.diagnostics, ["E-PARSE-EMPTY-SLOT"], "line {i}");
+        }
     }
 
     #[test]

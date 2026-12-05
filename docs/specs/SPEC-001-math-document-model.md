@@ -377,6 +377,8 @@ unitTerm := unitSym [sup] | fence(unitExpr) [sup] | frac(unitExpr, unitExpr) | "
    - `e` is Euler's number **unless** the user defines `e`; then the user's definition wins from that point on, with `W-SHADOW-BUILTIN`.
    - Bare `i` and `j` are ordinary identifiers. The imaginary unit is written as a number suffix (`1i`, `2j`) or as `ⅈ`.
 6. **Subscripts:** `x_net` (literal `sub`) is part of a name; `x₂` (`idx`) is element access. They are never confused, because they are different templates.
+   - **The SMath dot:** in linear text, a dot inside a name is a literal subscript, as SMath Studio writes it: `σ.y` is `σ_y` and `F.max` is `F_max`. A name starts with a letter that does not continue a number, so decimal points (`2.5`, `1.5e3`) are untouched; comment lines are left as written. The text keeps the dot; the name is `σ_y` everywhere (defining `σ.y` and using `σ_y` is the same name).
+   - **Empty subscript boxes:** `□_□`, `σ_□` and `□_y` (the subscript templates before they are filled in) are empty slots, `E-PARSE-EMPTY-SLOT`.
 
 ### 5.6 Region-level grammar
 

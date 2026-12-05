@@ -123,6 +123,12 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                 i += 1;
             }
             let mut name = collect(start, i);
+            // `σ_□`: the subscript template with its box still empty is an empty slot.
+            if cs.get(i) == Some(&'_') && cs.get(i + 1) == Some(&'□') {
+                out.push(Tok::Hole);
+                i += 2;
+                continue;
+            }
             if cs.get(i) == Some(&'_') {
                 let sub_start = i + 1;
                 let mut j = sub_start;
@@ -208,6 +214,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
                 ('%', _) => (Tok::Percent, 1),
                 ('°', _) => (Tok::Degree, 1),
                 ('√', _) => (Tok::Sqrt, 1),
+                // `□_□`, `□_y`: a name still to be filled in, with its subscript.
+                ('□', Some('_')) => {
+                    let n = cs[i + 2..]
+                        .iter()
+                        .take_while(|c| **c == '□' || c.is_alphanumeric())
+                        .count();
+                    (Tok::Hole, 2 + n)
+                }
                 ('□', _) => (Tok::Hole, 1),
                 _ => return Err(perr("E-PARSE", format!("unsupported character `{c}`"))),
             };

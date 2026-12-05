@@ -1289,6 +1289,68 @@ try {
       quadSteps.formula === "A = F/σ" && quadSteps.formulaSteps,
     "x² − 5x + 6 = 0 is factored (x = 2 or x = 3); solve A: σ = F/A gives A = F/σ with steps",
   );
+  // 30. Subscripts: the subscript template (Tab between its boxes), engineering symbols in
+  // Math ▾ Templates, and SMath's dot (`F.max`, `σ.y`).
+  const subBox = `document.querySelectorAll('.frame.math')[0]`;
+  const subOriginal = await run(`() => {
+    const ta = ${subBox}.querySelector('textarea');
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    return ta.value;
+  }`);
+  await send("Input.insertText", { text: "\n" });
+  const subMenu = await run(`async () => {
+    const wait = () => new Promise(r => setTimeout(r, 150));
+    [...document.querySelectorAll('.pmenu > button')].find(b => b.textContent.startsWith('Templates')).click();
+    await wait();
+    const pop = document.querySelector('.pmenu-pop');
+    const symbols = ['σ_y', 'K_IC', 'ν', 'M', 'J'].every(l => pop?.querySelector('button[aria-label="' + l + '"]'));
+    const drawn = !!pop?.querySelector('button[aria-label="σ_y"] .m-sub, button[aria-label="σ_y"] sub');
+    const both = !!pop?.querySelector('button[aria-label="subscript and power"]');
+    pop.querySelector('button[aria-label="subscript"]').click();
+    await wait();
+    const ta = ${subBox}.querySelector('textarea');
+    return { symbols, drawn, both, selected: ta.value.slice(ta.selectionStart, ta.selectionEnd) };
+  }`);
+  await send("Input.insertText", { text: "σ" });
+  for (const type of ["keyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  }
+  await send("Input.insertText", { text: "y" });
+  await run(`() => {
+    const ta = ${subBox}.querySelector('textarea');
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }`);
+  await send("Input.insertText", { text: " = 250 MPa\nF.max = σ.y · 2 cm² ==" });
+  await sleep(200);
+  const subs = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = ${subBox};
+    const ta = box.querySelector('textarea');
+    ta.blur();
+    await wait(400);
+    const lines = ta.value.split('\\n');
+    const n = lines.length;
+    const line = (k) => box.querySelector('[data-line="' + k + '"]');
+    const out = {
+      defined: lines[n - 2],
+      value: line(n - 2)?.querySelector('.res .value')?.textContent ?? null,
+      force: line(n - 1)?.querySelector('.res .value')?.textContent ?? null,
+      subscripts: line(n - 1)?.querySelectorAll('.m-sub').length ?? 0,
+    };
+    ta.focus();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(subOriginal)});
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    ta.blur();
+    await wait(300);
+    return out;
+  }`);
+  console.log("subscripts:", JSON.stringify({ ...subMenu, ...subs }));
+  check(
+    subMenu.symbols && subMenu.both && subMenu.selected === "□" &&
+      subs.defined === "σ_y = 250 MPa" && subs.force === "= 50 kN" && subs.subscripts >= 2,
+    "subscript template σ_y; materials and mechanics symbols in Templates; F.max = σ.y · 2 cm² = 50 kN",
+  );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

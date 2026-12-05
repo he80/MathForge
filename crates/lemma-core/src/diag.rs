@@ -87,7 +87,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ),
     (
         "E-PARSE-EMPTY-SLOT",
-        "A box of a fraction, power or root is still empty. Fill it in.",
+        "A box of a fraction, power, root or subscript is still empty. Fill it in.",
     ),
     (
         "E-PARSE-TRAILING-OP",
