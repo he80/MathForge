@@ -252,6 +252,14 @@ pub fn value(v: &str) -> String {
     out
 }
 
+/// A name in a sentence (`x`, `σ_y`): italic, its subscript upright.
+fn name_tex(name: &str) -> String {
+    match name.split_once('_') {
+        Some((base, sub)) => format!(r"{}_{{\mathrm{{{}}}}}", text(base), text(sub)),
+        None => text(name),
+    }
+}
+
 /// `&` goes before the first top-level `=` or relation, so a box's lines align on it.
 fn aligned(p: &Pretty) -> (String, bool) {
     if let Pretty::Row(items) = p {
@@ -290,10 +298,22 @@ pub(crate) fn line(
                 " \\quad \\text{false}"
             });
         } else {
-            let rel = if *rel == "≈" { "\\approx" } else { "=" };
+            let rel = match *rel {
+                "≈" => "\\approx",
+                "⇒" => "\\;\\Rightarrow\\;",
+                _ => "=",
+            };
             let amp = if has_amp { "" } else { "&" };
             has_amp = true;
-            out.push_str(&format!(" {amp}{rel} {}", value(v)));
+            // A sentence (`x = 2`): its `=` stays a relation, not text.
+            let sentence = [(" = ", "="), (" ≈ ", r"\approx")]
+                .iter()
+                .find_map(|(sep, tex)| v.split_once(sep).map(|(n, val)| (n, *tex, val)));
+            let shown = match sentence {
+                Some((name, tex, val)) => format!("{} {tex} {}", name_tex(name), value(val)),
+                None => value(v),
+            };
+            out.push_str(&format!(" {amp}{rel} {shown}"));
         }
     }
     if !has_amp {
@@ -306,6 +326,24 @@ pub(crate) fn line(
         ));
     }
     out
+}
+
+/// The working of a solved equation, one line per step, aligned on `=` with the equation.
+pub(crate) fn step_lines(steps: &[(String, Pretty)]) -> Vec<String> {
+    steps
+        .iter()
+        .map(|(why, p)| {
+            let (mut out, has_amp) = aligned(p);
+            if !has_amp {
+                out.insert(0, '&');
+            }
+            out.push_str(&format!(
+                r" \quad \text{{\footnotesize\itshape {}}}",
+                text(why)
+            ));
+            out
+        })
+        .collect()
 }
 
 /// The verdict on a step of working: `\checkmark`, or `\times` with the hint.
@@ -397,15 +435,19 @@ fn calc(ls: &[Line], out: &mut String) {
                 result,
                 error,
                 check,
-            } => group.push(
-                line(
-                    source,
-                    pretty.as_ref(),
-                    result.as_ref(),
-                    error.as_deref(),
-                    true,
-                ) + &check_mark(check.as_ref()),
-            ),
+                steps,
+            } => {
+                group.push(
+                    line(
+                        source,
+                        pretty.as_ref(),
+                        result.as_ref(),
+                        error.as_deref(),
+                        true,
+                    ) + &check_mark(check.as_ref()),
+                );
+                group.extend(step_lines(steps));
+            }
         }
     }
     flush(&mut group, out);

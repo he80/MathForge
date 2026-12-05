@@ -145,7 +145,8 @@ fn json_pretty(out: &mut String, p: &Pretty) {
 /// `{"kind": "define"|"evaluate"|"comment"|"empty"|"error"|"solve"|"constraint", "display": string|null,
 ///   "diagnostics": [code…], "messages": [text…], "units": [unit choices for the result],
 ///   "unitSpans": [[start, end]…], "pretty": tree|null, "defines": [name…], "uses": [name…],
-///   "input": bool}` (unit spans: character ranges of units typed without brackets; `input`: a
+///   "solvedFor": name|null, "steps": [{"why": text, "pretty": tree}…], "input": bool}`
+///   (`solvedFor`/`steps`: an equation solved on its line and its verified working; unit spans: character ranges of units typed without brackets; `input`: a
 ///   name defined as a typed value, for the Inputs panel).
 #[wasm_bindgen]
 pub fn evaluate_sheet(source: &str, unit_system: &str, mode: &str) -> String {
@@ -241,6 +242,23 @@ pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working:
             }
             None => out.push_str("null"),
         }
+        out.push_str(",\"solvedFor\":");
+        match &l.result.solved_for {
+            Some(v) => json_str(&mut out, v),
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"steps\":[");
+        for (k, s) in l.result.steps.iter().enumerate() {
+            if k > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"why\":");
+            json_str(&mut out, &s.why);
+            out.push_str(",\"pretty\":");
+            json_pretty(&mut out, &s.pretty);
+            out.push('}');
+        }
+        out.push(']');
         out.push_str(",\"defines\":");
         json_list(&mut out, &l.defines);
         out.push_str(",\"uses\":");
@@ -527,6 +545,21 @@ mod more_tests {
         assert!(json.contains("\"display\":\"3 MPa\""), "{json}");
         assert!(json.contains("\"units\":[\"Pa\",\"kPa\",\"MPa\""), "{json}");
         assert!(json.contains("\"unitSpans\":[[6,7],[12,15]]"), "{json}");
+    }
+
+    #[test]
+    fn solved_equation_with_steps_in_json() {
+        // Engineer mode too: the app shows the steps on demand.
+        let json = evaluate_sheet("2x + 3 = 7", "SI", "engineer");
+        assert!(json.contains("\"kind\":\"solve\""), "{json}");
+        assert!(json.contains("\"display\":\"x = 2\""), "{json}");
+        assert!(json.contains("\"solvedFor\":\"x\""), "{json}");
+        assert!(
+            json.contains("\"steps\":[{\"why\":\"subtract 3 from both sides\",\"pretty\":"),
+            "{json}"
+        );
+        let plain = evaluate_sheet("F = 2 kN", "SI", "student");
+        assert!(plain.contains("\"solvedFor\":null,\"steps\":[]"), "{plain}");
     }
 }
 

@@ -96,6 +96,15 @@ fn wrap(e: &Expr, min: u8, depth: u8) -> Pretty {
     }
 }
 
+/// A right operand: a negative one is bracketed (`a · (−b)`, `a − (−b)`), never `a · −b`.
+fn right(e: &Expr, min: u8, depth: u8) -> Pretty {
+    if matches!(e, Expr::Neg(_)) {
+        Pretty::Paren(Box::new(expr(e, depth)))
+    } else {
+        wrap(e, min, depth)
+    }
+}
+
 fn starts_with_name(e: &Expr) -> bool {
     match e {
         Expr::Ident(_) | Expr::ApplyOrMul(..) | Expr::Call(..) | Expr::Sqrt(_) => true,
@@ -126,10 +135,10 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
         WithUnit(x, u) => row(vec![wrap(x, 5, depth), unit(u)]),
         Degree(x) => row(vec![wrap(x, 5, depth), text("unit", "°")]),
         Neg(x) => row(vec![text("op", "−"), wrap(x, 3, depth)]),
-        Add(a, b) => row(vec![wrap(a, 1, depth), text("op", "+"), wrap(b, 2, depth)]),
-        Sub(a, b) => row(vec![wrap(a, 1, depth), text("op", "−"), wrap(b, 2, depth)]),
+        Add(a, b) => row(vec![wrap(a, 1, depth), text("op", "+"), right(b, 2, depth)]),
+        Sub(a, b) => row(vec![wrap(a, 1, depth), text("op", "−"), right(b, 2, depth)]),
         Mul(a, b) => {
-            let (l, r) = (wrap(a, 2, depth), wrap(b, 3, depth));
+            let (l, r) = (wrap(a, 2, depth), right(b, 3, depth));
             if matches!(**a, Num(_)) && starts_with_name(b) {
                 row(vec![l, r])
             } else {
@@ -137,7 +146,7 @@ pub fn expr(e: &Expr, depth: u8) -> Pretty {
             }
         }
         Div(a, b) if depth == 0 => Pretty::Frac(Box::new(expr(a, 1)), Box::new(expr(b, 1))),
-        Div(a, b) => row(vec![wrap(a, 2, depth), text("op", "/"), wrap(b, 3, depth)]),
+        Div(a, b) => row(vec![wrap(a, 2, depth), text("op", "/"), right(b, 3, depth)]),
         Pow(a, x) => {
             let base = if matches!(**a, Div(..) | WithUnit(..) | Neg(..) | Degree(..)) {
                 Pretty::Paren(Box::new(expr(a, depth)))
@@ -294,6 +303,72 @@ pub fn region(r: &Region) -> Pretty {
     }
 }
 
+/// One line of plain text for a display tree (`2x + 3 = 7`, `x = (7 − 3)/2`, `A = F/σ`), for
+/// terminal output and plain-text reports.
+pub fn plain(p: &Pretty) -> String {
+    fn sup(s: &str) -> Option<String> {
+        s.chars()
+            .map(|c| {
+                Some(match c {
+                    '0' => '⁰',
+                    '1' => '¹',
+                    '2' => '²',
+                    '3' => '³',
+                    '4' => '⁴',
+                    '5' => '⁵',
+                    '6' => '⁶',
+                    '7' => '⁷',
+                    '8' => '⁸',
+                    '9' => '⁹',
+                    '−' | '-' => '⁻',
+                    _ => return None,
+                })
+            })
+            .collect()
+    }
+    fn atom(p: &Pretty) -> String {
+        match p {
+            Pretty::Row(v) if v.len() > 1 => {
+                let t = plain(p);
+                if t.contains(' ') { format!("({t})") } else { t }
+            }
+            Pretty::Frac(..) => format!("({})", plain(p)),
+            _ => plain(p),
+        }
+    }
+    match p {
+        Pretty::Text(_, s) => s.clone(),
+        Pretty::Row(items) => {
+            let mut out = String::new();
+            for (i, item) in items.iter().enumerate() {
+                let part = plain(item);
+                // `2x`, not `2 x`: a number written against a name; `−6`, not `− 6`.
+                let tight = i > 0
+                    && ((matches!(items[i - 1], Pretty::Text("num", _))
+                        && matches!(
+                            item,
+                            Pretty::Text("id" | "const", _) | Pretty::Sub(..) | Pretty::Paren(_)
+                        ))
+                        || (i == 1 && matches!(&items[0], Pretty::Text("op", s) if s == "−")));
+                if i > 0 && !tight {
+                    out.push(' ');
+                }
+                out.push_str(&part);
+            }
+            out
+        }
+        Pretty::Frac(a, b) => format!("{}/{}", atom(a), atom(b)),
+        Pretty::Sup(a, b) => match sup(&plain(b)) {
+            Some(e) => format!("{}{e}", atom(a)),
+            None => format!("{}^{}", atom(a), atom(b)),
+        },
+        Pretty::Sub(a, b) => format!("{}_{}", plain(a), plain(b)),
+        Pretty::Sqrt(a) => format!("√{}", atom(a)),
+        Pretty::Paren(a) => format!("({})", plain(a)),
+        Pretty::Abs(a) => format!("|{}|", plain(a)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +408,18 @@ mod tests {
         assert_eq!(line("(a/b)^2="), "(frac(a|b))^(2)");
         assert_eq!(line("2x="), "2 x");
         assert_eq!(line("a/(b/c)="), "frac(a|b / c)");
+    }
+
+    #[test]
+    fn negative_operands_are_bracketed_and_plain_text_reads_well() {
+        assert_eq!(line("a·−b="), "a · (− b)");
+        assert_eq!(line("a−−b="), "a − (− b)");
+        let p = |s: &str| plain(&region(&parse_region(s).unwrap()));
+        assert_eq!(p("2x + 3="), "2x + 3");
+        assert_eq!(p("−6="), "−6");
+        assert_eq!(p("(2·x)/3="), "2x/3");
+        assert_eq!(p("F/(σ+1)="), "F/(σ + 1)");
+        assert_eq!(p("A := 8.33e6[mm^4]"), "A = 8.33 × 10⁶ mm⁴");
     }
 
     #[test]

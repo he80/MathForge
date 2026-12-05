@@ -44,6 +44,17 @@ export interface LineResult {
   input: boolean;
   /** For a step of working in Student mode: the verdict. */
   check: StepCheck | null;
+  /** An equation solved on its line (`2x + 3 = 7` → `x = 2`): the unknown. */
+  solvedFor: string | null;
+  /** Its working, one equation per step with the reason; only steps the engine verified. */
+  steps: DerivStep[];
+}
+
+/** One step of the working of a solved equation. */
+export interface DerivStep {
+  /** `subtract 3 from both sides` */
+  why: string;
+  pretty: PrettyNode;
 }
 
 /** Textbook-style display tree from the engine (see crates/lemma-core/src/pretty.rs). */

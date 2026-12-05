@@ -1170,6 +1170,7 @@ export function App() {
                         setFocusLine((f) => (line === null ? (f?.box === b.id ? null : f) : { box: b.id, line }))
                       }
                       why={(line) => why(b.id, line)}
+                      showSteps={mode === "student"}
                       register={(el) => {
                         if (el) editors.current.set(b.id, el);
                         else editors.current.delete(b.id);
@@ -1233,6 +1234,7 @@ export function App() {
                 <tr><td><code>F / A == kPa</code></td><td>in a unit (or use ▾); in Student mode a typed value shown in another unit gets the conversion written out: <code>12 in · 25.4 mm / 1 in</code></td></tr>
                 <tr><td><code>F / A == 50 MPa</code></td><td>check an answer</td></tr>
                 <tr><td><code>= 12.5 kN / 250 mm²</code></td><td>a step of your own working under a formula: in Student mode it gets ✓ or ✗ (with a hint), and the formula's result stays hidden; names not defined above are variables, so <code>(x + 1)²</code> then <code>= x² + 2x + 1</code> works too</td></tr>
+                <tr><td><code>2x + 3 = 7</code></td><td>an equation in one name that is not defined, linear in it, is solved on its line: <code>⇒ x = 2</code>. Units work too (<code>σ·A = F == mm²</code>). <b>▸ steps</b> shows the working, each step checked by the engine (Student mode; in Engineer mode it is in the result's ▾ menu). Exam mode does not solve it; for <code>x²</code>, <code>1/x</code> or <code>sin x</code> use a <code>solve</code> block or <code>root(…)</code></td></tr>
                 <tr><td><code>2x + 3 = 7</code><br /><code>⇔ 2x = 4</code></td><td>solving an equation step by step: each <code>⇔</code> line (or <code>&lt;=&gt;</code>) must have the same solutions as the line above; a step that loses or adds a solution is marked ✗ with a hint</td></tr>
                 <tr><td><code>3 N</code></td><td>a unit right after a number</td></tr>
                 <tr><td><code>x²</code>, <code>x₁</code></td><td>powers, subscripts</td></tr>

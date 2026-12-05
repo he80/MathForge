@@ -843,6 +843,47 @@ main.with-help.with-inputs {
   opacity: 1;
 }
 
+/* A solved equation's working (`▸ steps`): a panel under the answer. */
+.steps-btn {
+  border: 0;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: inherit;
+  font-family: var(--sans);
+  font-size: 12px;
+}
+
+.steps-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+  white-space: nowrap;
+}
+
+.steps-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.steps-why {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-style: italic;
+  color: var(--muted);
+}
+
 .menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -1549,6 +1590,20 @@ kbd {
 
   .p-check.no {
     color: #b3202c;
+  }
+
+  .p-deriv {
+    flex-basis: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    padding-left: 3ch;
+  }
+
+  .p-why {
+    font-size: 9pt;
+    font-style: italic;
+    color: #555;
   }
 
   .p-note {

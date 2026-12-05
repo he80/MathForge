@@ -47,6 +47,21 @@ pub struct RegionResult {
     pub working: Option<pretty::Pretty>,
     /// For a step of working (`= …`), whether it follows from the line above ("check my work").
     pub check: Option<StepCheck>,
+    /// For an equation solved for its one unknown (`2x + 3 = 7` → `x = 2`): the unknown. The
+    /// display is then the sentence `x = 2`.
+    pub solved_for: Option<String>,
+    /// The verified steps from the equation to its solution (empty when there are none to show).
+    pub steps: Vec<DerivStep>,
+}
+
+/// One step of a derivation (BLUEPRINT §2.4): what was done, and the equation it gives. Every
+/// step shown has been checked by the engine to have the same solution as the line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DerivStep {
+    /// What was done, e.g. `subtract 3 from both sides`.
+    pub why: String,
+    /// The resulting equation.
+    pub pretty: pretty::Pretty,
 }
 
 impl RegionResult {
@@ -105,6 +120,8 @@ pub fn evaluate_case(
                     secondary: None,
                     working: None,
                     check: None,
+                    solved_for: None,
+                    steps: Vec::new(),
                 })
                 .collect(),
         ),

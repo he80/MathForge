@@ -746,14 +746,14 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Where it shows:** the playground shows it as `≈ 31.26 mm (1.231 in)`, with a *2nd units* menu in Engineer mode; it is saved with the notebook. The exports, `lemma eval` (and `--json`), and MCP results (`also`) show it too.
 - **US display units** follow the size, as engineers write them: in → ft, lbf → kip, psi → ksi, in·lbf → ft·lbf → kip·ft, in²/in³/in⁴ for section properties, choosing the largest unit in which the value is at least 1.
 - **Defaults:** a notebook without a `mode` setting is in Student mode in the exports too, as in the app.
-- **Not yet:** "Show steps". (Engineer-mode severities and short coded messages: see the status block below.)
+- **Show steps:** see *steps v1* below. (Engineer-mode severities and short coded messages: see the status block below.)
 
 **Status (2026-12-04): the substitution line.**
 - **What it is:** for a formula, the engine replaces each name by its shown result (as shown: `8.33×10⁶ mm⁴`, `20 °C`; powers of a quantity in parentheses, `(2.5 m)³`) and evaluates that expression again. The line is kept only when it gives the shown result: to the digits shown when rounded, exactly otherwise. So the step is one a student can check by hand, and unverified working is never displayed. When `1/3` shows as 0.3333, `3·a` gets no working line.
 - **Left out:** inputs, lone names, function definitions, solve blocks, and formulas with integrals, sums, derivatives or `root`.
 - **When it shows:** setting `showWorking` (by default on in Student mode). Exports have `--profile calc-report` (on) and `clean` (off). The playground shows `σ = F/A = 12.5 kN / 250 mm²  ≈ 50 MPa`, and the print view too.
 - **Speed:** to stay in the speed budget, the page is evaluated first without working lines and again with them when changes pause (150 ms). A working line shows only while its line and result are the ones it was worked out for. Boxes over 60 lines also typeset only the lines near the visible part of the page.
-- **Not yet:** the rule-based derivations of `lemma-steps`. Unit chains and "check my work" follow below.
+- **Derivations:** the rule-based steps for linear equations are in *steps v1* below. Unit chains and "check my work" follow below.
 
 **Status (2026-12-04): factor-label unit chains.**
 - **What it is:** when a typed value is shown in another unit (`L == mm` with `L = 12 in`, or `12 in == mm`), the working line is the conversion written out with factors equal to 1: `12 in · 25.4 mm / 1 in = 304.8 mm`; `90 km/h · 1000 m / 1 km · 1 h / 3600 s = 25 m/s`; `250 mm² · (1 cm / 10 mm)² = 2.5 cm²`.
@@ -790,6 +790,15 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Help:** in the playground the code in a message is a link; it opens Help at the **Messages** table, which lists every code with its explanation and, where it differs, its Engineer-mode severity. The table comes from the engine (`diagnostic_catalog()` in wasm), so there is one source.
 - **Tests:** SPEC-001 cases 61–68 run the same lines in both modes (same values, stricter severities; an error withholds the value).
 - **Cost:** the catalog text adds about 12 KB to the engine (433 KB of the 450 KB budget).
+
+**Status (2026-12-05): steps v1, linear equations.**
+- **Solved on its line:** an equation in one name that is not defined (`2x + 3 = 7`, `3(x − 1) = 2x + 5`, `σ·A = F == mm²`) is solved when it is linear in that name, and reads `⇒ x = 2` like a solve block. The unknown's unit is inferred (§8.4), so `A` comes out as an area. Not linear (`x² = 4`, `1/x`, `sin x`) is `E-SOLVE-NONLINEAR`, which points to `solve` blocks and `root(…)`. The unknown cancelling gives `E-EQ-NO-SOLUTION` or `I-EQ-ALWAYS-TRUE`. Exam mode does not solve it, and neither does the head of the student's own `⇔` steps.
+- **The steps** (`lemma-core/src/eval/steps.rs`): put in the known values / expand and collect like terms → move the x terms left → move the numbers right → divide by the coefficient (multiply by its reciprocal for `x/3`, by −1 for `−x`) → work out the value, in the result unit asked for. Each step is an equation with its reason. Exact fractions stay fractions (`2/3`); other numbers are shown as results are.
+- **Verification:** every step is checked before any is shown. At three values of the unknown, each step's `lhs − rhs` must be the same non-zero multiple of the equation's, which means it has the same solution. A step that contains a rounded number is checked to display precision. If any step fails, none is shown: the answer stays, without steps. This is the numeric half of the design below. It uses three fixed points rather than five random ones, so results are reproducible; there is no symbolic check yet.
+- **Where it shows:** in the playground, **▸ steps** next to the answer opens the steps under the line (Student mode). In Engineer mode, *Show steps* is in the result's ▾ menu. Exports (LaTeX, Markdown, HTML, DOCX, PDF), the print view and `lemma eval` list the steps under the line when the notebook setting `showSteps` is on. It defaults to on in Student mode and off in Engineer mode, and exam mode forces it off. `lemma eval --json` and MCP results carry `solvedFor` and `steps` (`why`, `math`).
+- **Design change:** the rules live in `lemma-core` (`eval::steps`), not in a separate `lemma-steps` crate, because they need the evaluator and the evaluator would need them back (a dependency cycle). The output is `DerivStep { why, pretty }`, without the rule IDs, i18n keys or highlight paths sketched below. Those come with the next rule sets.
+- **Cost:** about 19 KB of engine code, of which verification is about 3 KB. The engine is 454 KB. The budget is now 460 KB ([ADR-0002](adr/0002-units-engine.md), amendment of 2026-12-05, pending the owner's confirmation).
+- **Not yet:** derivatives (stage 17b), quadratics, systems, isolating a variable in a formula, and "steps not available" as a visible note.
 
 #### Steps engine (`lemma-steps`, Rust)
 

@@ -1151,6 +1151,77 @@ try {
     messages.help.open && messages.help.found && messages.help.strict === "Engineer: warning" && messages.help.codes > 40,
     "the code opens Help at its explanation; Help lists every code",
   );
+  // 27. A linear equation in an undefined name is solved on its line, with its steps: shown
+  // next to the answer in Student mode, in the ▾ menu in Engineer mode.
+  const lineSolve = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = area.value;
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const modeButton = (label) => [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === label);
+    const line = () => box.querySelector('[data-line="5"]');
+    const rows = () => [...(line()?.querySelectorAll('.steps-panel .steps-row') ?? [])].map(r => r.querySelector('.steps-why')?.textContent);
+    area.focus();
+    set(original + '\\n2x + 3 = 7');
+    area.blur();
+    await wait(500);
+    const value = line()?.querySelector('.res .value')?.textContent ?? null;
+    const button = line()?.querySelector('.steps-btn');
+    const closed = rows().length;
+    button?.click();
+    await wait(200);
+    const student = rows();
+    box.scrollIntoView({ block: 'center' });
+    await wait(100);
+    return { value, button: !!button, closed, student, original };
+  }`);
+  if (process.env.SCREENSHOT) {
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(process.env.SCREENSHOT.replace(/[.]png$/, "-steps.png"), Buffer.from(shot.data, "base64"));
+  }
+  Object.assign(lineSolve, await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const box = document.querySelectorAll('.frame.math')[0];
+    const area = box.querySelector('textarea');
+    const original = ${JSON.stringify(lineSolve.original)};
+    const set = (t) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, t);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const modeButton = (label) => [...document.querySelectorAll('[aria-label="Mode"] button')].find(b => b.textContent === label);
+    const line = () => box.querySelector('[data-line="5"]');
+    const rows = () => [...(line()?.querySelectorAll('.steps-panel .steps-row') ?? [])].map(r => r.querySelector('.steps-why')?.textContent);
+    line()?.querySelector('.steps-btn')?.click();
+    await wait(100);
+    modeButton('Engineer').click();
+    await wait(500);
+    const engineerButton = !!line()?.querySelector('.steps-btn');
+    line()?.querySelector('.unit-menu')?.click();
+    await wait(200);
+    [...(line()?.querySelectorAll('.menu-item') ?? [])].find(b => b.textContent === 'Show steps')?.click();
+    await wait(200);
+    const engineer = rows();
+    modeButton('Student').click();
+    area.focus();
+    set(original);
+    area.blur();
+    await wait(300);
+    return { engineerButton, engineer };
+  }`));
+  console.log("solved equation:", JSON.stringify(lineSolve));
+  check(
+    lineSolve.value === "x = 2" && lineSolve.button && lineSolve.closed === 0 &&
+      lineSolve.student.length === 3 && lineSolve.student[0] === "subtract 3 from both sides",
+    "2x + 3 = 7 is solved on its line (x = 2); ▸ steps opens its three steps",
+  );
+  check(
+    !lineSolve.engineerButton && lineSolve.engineer.length === 3,
+    "Engineer mode: the steps are in the result's ▾ menu",
+  );
   console.log("equation steps:", JSON.stringify(equationSteps));
   check(
     equationSteps.headErrors === 0 && equationSteps.ok && equationSteps.wrong?.startsWith("✗") && /loses a solution/.test(equationSteps.lost ?? ""),

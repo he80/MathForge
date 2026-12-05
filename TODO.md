@@ -4,20 +4,20 @@ The stages of work, in order. Each stage ends with one commit on `main` after th
 clippy, fmt and the browser smoke test pass. `[x]` is done, `[ ]` is still to do.
 The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
-## Now: stage 17 — rule-based step-by-step derivations (next, not started)
+## Now: stage 17b — steps for derivatives (next, not started)
 
-Student mode shows the substitution line and checks your own steps; it cannot yet show the steps
-itself. From the design (BLUEPRINT §2.4, `lemma-steps`):
+Stage 17 shows the steps of a linear equation. Next, the same for `d/dx(…)` (BLUEPRINT §2.4):
 
-- [ ] 1. A `lemma-steps` crate: rules that turn one expression into the next, each step verified
-- [ ] 2. Linear equations in one unknown: `2x + 3 = 7` → `2x = 4` → `x = 2`, with the rule named
-- [ ] 3. "Show steps" under a result in Student mode (Engineer mode: on demand); no step shown that
-      was not verified
-- [ ] 4. Tests, docs, commit
+- [ ] 1. Derivative rules with their names: sum, constant factor, power, product, quotient, chain,
+      and sin / cos / exp / ln; each step an expression with its reason
+- [ ] 2. Every step checked at sample points (as in stage 17); no step shown that was not checked
+- [ ] 3. The steps under `d/dx(w(x)) ==` in the app, exports and CLI, like stage 17
+- [ ] 4. Engine size: steps v1 took the engine to 454 KB (budget 460 KB, pending your OK in
+      ADR-0002); find room before adding rules, or decide a new budget
+- [ ] 5. Tests, docs, commit
 
 ## Next stages
 
-- [ ] 17b. Steps for derivatives (sum, product, chain rule)
 - [ ] 18. More engineering reference worksheets (39 now, 200 is the 1.0 target)
 
 ## Later (bigger pieces)
@@ -66,3 +66,8 @@ itself. From the design (BLUEPRINT §2.4, `lemma-steps`):
       with the math laid out, plots as vectors and STIX Two fonts embedded; no browser or TeX
       ([ADR-0003](docs/adr/0003-pdf-writer.md)). Also fixed: MCP `export` could overwrite a
       `.lemma.md` notebook with `format: "md"`
+- [x] 17. Steps for linear equations: `2x + 3 = 7` is solved on its line (`⇒ x = 2`, units too:
+      `σ·A = F == mm²`), with its steps, each checked before any is shown. **▸ steps** in Student
+      mode, the ▾ menu in Engineer mode; exports, print and `lemma eval` with `showSteps`. The rules
+      live in `lemma-core` (`eval/steps.rs`), not a separate `lemma-steps` crate: they need the
+      evaluator, which would need them back

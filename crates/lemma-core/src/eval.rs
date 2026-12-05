@@ -18,6 +18,8 @@ use crate::ast::{Expr, Region, RelOp, StepMark};
 use crate::linear::parse_region;
 use crate::numeric;
 
+mod steps;
+
 /// Solver mode (SPEC-001 §7.8). Modes never change values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -52,6 +54,9 @@ pub struct Settings {
     /// lines, no unit chains, steps neither checked nor evaluated. It wins over `showWorking`
     /// and `checkWork`.
     pub exam: bool,
+    /// Show the steps that solve an equation (BLUEPRINT §2.4): in exports and the command line.
+    /// On by default in Student mode; the playground offers them on demand in Engineer mode.
+    pub show_steps: bool,
 }
 
 impl Default for Settings {
@@ -65,6 +70,7 @@ impl Default for Settings {
             working: false,
             check_work: false,
             exam: false,
+            show_steps: false,
         }
     }
 }
@@ -74,18 +80,21 @@ impl Settings {
     /// `secondaryUnitSystem` (`SI`, `SI-mm`, `US` or `none`; by default the other system in
     /// Engineer mode and none in Student mode), `pressureReference` (Pa), `sigFigs`,
     /// `exactDigits`, `unitVariant.<name>`, `showWorking` and `checkWork` (`true`/`false`; by
-    /// default on in Student mode), `examMode` (`true`/`false`; turns both off).
+    /// default on in Student mode), `showSteps` (the same), `examMode` (`true`/`false`; turns
+    /// them all off).
     pub fn from_pairs(pairs: &[(String, String)]) -> Result<Settings, String> {
         let mut s = Settings::default();
         let mut secondary: Option<Option<System>> = None;
         let mut working: Option<bool> = None;
         let mut check_work: Option<bool> = None;
+        let mut show_steps: Option<bool> = None;
         for (k, v) in pairs {
             let bad = || format!("invalid value `{v}` for setting `{k}`");
             match k.as_str() {
                 "unitSystem" => s.system = System::parse(v).ok_or_else(bad)?,
                 "showWorking" => working = Some(v.parse().map_err(|_| bad())?),
                 "checkWork" => check_work = Some(v.parse().map_err(|_| bad())?),
+                "showSteps" => show_steps = Some(v.parse().map_err(|_| bad())?),
                 "examMode" => s.exam = v.parse().map_err(|_| bad())?,
                 "secondaryUnitSystem" => {
                     secondary = Some(match v.as_str() {
@@ -124,9 +133,11 @@ impl Settings {
         };
         s.working = working.unwrap_or(s.mode == Mode::Student);
         s.check_work = check_work.unwrap_or(s.mode == Mode::Student);
+        s.show_steps = show_steps.unwrap_or(s.mode == Mode::Student);
         if s.exam {
             s.working = false;
             s.check_work = false;
+            s.show_steps = false;
         }
         Ok(s)
     }
@@ -2403,7 +2414,37 @@ fn run(
             Ok(Region::Global { show, .. }) => (global_values.remove(&i), *show),
             Ok(Region::Evaluate(expr)) => {
                 formula = Some(expr);
-                (Some(cx.eval(expr, &env)), true)
+                let r = cx.eval(expr, &env);
+                // `2x + 3 = 7` with `x` not defined: an equation to solve, with its steps.
+                match (&r, as_equation(expr)) {
+                    (Err(e), Some((lhs, rhs))) if e.code == "E-UNDEFINED" && !head => {
+                        // Exam mode: solving it is the student's work; nothing is shown.
+                        if settings.exam {
+                            continue;
+                        }
+                        match steps::solve_linear(settings, &lhs, &rhs, unit, &env) {
+                            steps::Outcome::Solved {
+                                var,
+                                value,
+                                sentence,
+                                steps,
+                            } => {
+                                let res = &mut results[i];
+                                res.display = Some(sentence);
+                                res.dim = Some(value.dim);
+                                res.solved_for = Some(var);
+                                res.steps = steps;
+                                continue;
+                            }
+                            steps::Outcome::Fail(x) => {
+                                record(&mut results[i], &x, settings.mode);
+                                continue;
+                            }
+                            steps::Outcome::NotMine => (Some(r), true),
+                        }
+                    }
+                    _ => (Some(r), true),
+                }
             }
             Ok(Region::Define {
                 name,

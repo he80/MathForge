@@ -285,6 +285,17 @@ fn line_json(source: &str, r: Option<&SheetLine>) -> Value {
                 o.insert("hint".into(), json!(h));
             }
         }
+        // An equation solved on its line, with its verified working.
+        if let Some(v) = &l.result.solved_for {
+            o.insert("solvedFor".into(), json!(v));
+            let steps: Vec<_> = l
+                .result
+                .steps
+                .iter()
+                .map(|s| json!({"why": s.why, "math": lemma_core::pretty::plain(&s.pretty)}))
+                .collect();
+            o.insert("steps".into(), json!(steps));
+        }
         if !l.result.diagnostics.is_empty() {
             o.insert("diagnostics".into(), json!(l.result.diagnostics));
             o.insert("severities".into(), json!(severities(l)));

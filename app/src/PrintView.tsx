@@ -18,7 +18,8 @@ export interface PrintBox {
 
 function resultText(r: LineResult): string | null {
   if (r.display === null || redundant(r)) return null;
-  const value = r.display.startsWith("≈") ? r.display : `= ${r.display}`;
+  // A solved equation's answer is a sentence: `2x + 3 = 7 ⇒ x = 2`.
+  const value = r.solvedFor ? `⇒ ${r.display}` : r.display.startsWith("≈") ? r.display : `= ${r.display}`;
   return r.secondary ? `${value} (${r.secondary})` : value;
 }
 
@@ -27,7 +28,7 @@ function plain(message: string): string {
   return i > 0 && /^[EWI]-/.test(message) ? message.slice(i + 2) : message;
 }
 
-function MathBox({ text, results }: { text: string; results: LineResult[] }) {
+function MathBox({ text, results, showSteps }: { text: string; results: LineResult[]; showSteps: boolean }) {
   return (
     <div className="p-calc">
       {text.split("\n").map((line, i) => {
@@ -60,6 +61,13 @@ function MathBox({ text, results }: { text: string; results: LineResult[] }) {
               <span className="p-check no">✗ {r.check.hint ?? "does not follow from the line above"}</span>
             )}
             {errors && <span className="p-error">{r!.messages.map(plain).join(" · ")}</span>}
+            {showSteps &&
+              r?.steps.map((s, k) => (
+                <div className="p-deriv" key={k}>
+                  <MathView tree={s.pretty} />
+                  <span className="p-why">{s.why}</span>
+                </div>
+              ))}
           </div>
         );
       })}
@@ -100,7 +108,7 @@ export function PrintView(props: {
           {row.map((b) => (
             <div className={`p-box ${b.kind}`} key={b.id} style={{ flexBasis: row.length === 1 ? "100%" : `${Math.min(100, (b.w / span) * 100)}%` }}>
               {b.kind === "math" ? (
-                <MathBox text={b.text} results={results.get(b.id) ?? []} />
+                <MathBox text={b.text} results={results.get(b.id) ?? []} showSteps={mode === "student"} />
               ) : b.kind === "plot" ? (
                 <PrintPlot spec={b.text} result={plots.get(b.id)} width={b.w} />
               ) : (

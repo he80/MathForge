@@ -748,3 +748,48 @@ fn exam_mode_keeps_the_helps_off_in_exports() {
     let (_, out) = lemma(&["eval", &path]);
     assert!(out.contains("= 50 MPa") && !out.contains('✓'), "{out}");
 }
+
+#[test]
+fn solved_equations_show_their_steps() {
+    let mut nb = notebook("Steps", vec![sheet("S", 1058, 3969, "2x + 3 = 7")]);
+    let tex = export(&nb, "tex");
+    assert!(tex.contains(r"\;\Rightarrow\; x = 2"), "{tex}");
+    assert!(
+        tex.contains(r"2 x &= 4 \quad \text{\footnotesize\itshape subtract 3 from both sides}"),
+        "{tex}"
+    );
+    let html = export(&nb, "html");
+    assert!(
+        html.contains("<span class=\"res\">⇒ x = 2</span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<span class=\"why\">divide both sides by 2</span>"),
+        "{html}"
+    );
+    let dir = std::env::temp_dir();
+    let input = dir.join(format!("lemma-steps-{}.lemma", std::process::id()));
+    std::fs::write(&input, lemma_format::write(&nb).unwrap()).unwrap();
+    let (_, text) = lemma(&["eval", &input.to_string_lossy()]);
+    assert!(text.contains("⇒ x = 2"), "{text}");
+    assert!(
+        text.contains("2x = 4   (subtract 3 from both sides)"),
+        "{text}"
+    );
+    // Engineer mode: solved, the steps only on request.
+    nb.manifest
+        .notebook
+        .settings
+        .insert("mode".into(), json!("engineer"));
+    let tex = export(&nb, "tex");
+    assert!(tex.contains(r"\Rightarrow\; x = 2"), "{tex}");
+    assert!(!tex.contains("subtract 3"), "{tex}");
+    nb.manifest
+        .notebook
+        .settings
+        .insert("showSteps".into(), json!(true));
+    std::fs::write(&input, lemma_format::write(&nb).unwrap()).unwrap();
+    let (_, text) = lemma(&["eval", &input.to_string_lossy()]);
+    let _ = std::fs::remove_file(&input);
+    assert!(text.contains("(subtract 3 from both sides)"), "{text}");
+}

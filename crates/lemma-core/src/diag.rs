@@ -62,6 +62,18 @@ pub fn severity(code: &str, mode: Mode) -> Severity {
 /// Every code with what it means and what to do, for Student-mode messages and Help.
 pub const CATALOG: &[(&str, &str)] = &[
     (
+        "E-SOLVE-NONLINEAR",
+        "An equation in a name that is not defined is solved on its line only when it is linear in it (no x², 1/x or sin x). Use a solve block (`solve x:`) or root(…) for the others.",
+    ),
+    (
+        "E-EQ-NO-SOLUTION",
+        "The unknown's terms cancel and the numbers left over are not equal, so no value makes the equation true. Check the equation.",
+    ),
+    (
+        "I-EQ-ALWAYS-TRUE",
+        "The unknown's terms cancel and so do the numbers: the equation is true for every value, so there is nothing to solve.",
+    ),
+    (
         "E-PARSE",
         "The line could not be read as math. Look for a missing operator, bracket or argument.",
     ),
@@ -281,10 +293,24 @@ mod tests {
     fn every_code_in_the_sources_is_explained() {
         // The codes the crates can raise: kept in step with the catalog by this test.
         let mut missing = Vec::new();
-        for dir in ["src", "../lemma-units/src", "../lemma-plot/src"] {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        let mut files = Vec::new();
+        let mut dirs: Vec<std::path::PathBuf> = ["src", "../lemma-units/src", "../lemma-plot/src"]
+            .iter()
+            .map(|d| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d))
+            .collect();
+        while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(dir).unwrap() {
-                let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        {
+            for path in files {
+                let text = std::fs::read_to_string(path).unwrap();
                 for part in text.split('"').skip(1).step_by(2) {
                     let code = part.len() > 2
                         && matches!(part.get(..2), Some("E-" | "W-" | "I-"))

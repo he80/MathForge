@@ -237,6 +237,7 @@ fn calc(ls: &[Line]) -> String {
                 result,
                 error,
                 check,
+                steps,
             } => {
                 let mut body = match pretty {
                     Some(p) => {
@@ -276,6 +277,18 @@ fn calc(ls: &[Line]) -> String {
                     ));
                 }
                 out.push_str(&para(Some("Calc"), &body));
+                for (why, p) in steps {
+                    let body = format!(
+                        "{}<m:oMath>{}</m:oMath>{}",
+                        run("      ", ""),
+                        omml(p),
+                        run(
+                            &format!("   {why}"),
+                            "<w:i/><w:color w:val=\"57606A\"/><w:sz w:val=\"18\"/>"
+                        )
+                    );
+                    out.push_str(&para(Some("Calc"), &body));
+                }
             }
         }
     }

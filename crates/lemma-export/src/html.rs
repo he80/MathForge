@@ -129,6 +129,7 @@ fn calc(ls: &[Line]) -> String {
                 result,
                 error,
                 check,
+                steps,
             } => {
                 out.push_str("<div class=\"line\">");
                 match pretty {
@@ -154,6 +155,13 @@ fn calc(ls: &[Line]) -> String {
                     out.push_str(&format!("<span class=\"err\">{}</span>", esc(e)));
                 }
                 out.push_str("</div>");
+                for (why, p) in steps {
+                    out.push_str(&format!(
+                        "<div class=\"line step\"><math displaystyle=\"true\">{}</math><span class=\"why\">{}</span></div>",
+                        mathml(p),
+                        esc(why)
+                    ));
+                }
             }
         }
     }
@@ -169,6 +177,8 @@ header h1 { margin: 0; font-size: 1.8rem; }
 .meta, footer { color: #6b7686; font-size: .8rem; }
 footer { border-top: 1px solid #ddd; margin-top: 2rem; padding-top: .4rem; }
 .check { margin-left: 1.2rem; font-size: .85rem; }
+.step { padding-left: 1.5rem; }
+.why { margin-left: 1.2rem; font-size: .85rem; font-style: italic; color: #57606a; }
 .check.ok { color: #1a7f37; }
 .check.no { color: #c00000; }
 .row { display: flex; gap: 1.5rem; align-items: flex-start; margin-bottom: 1rem; }

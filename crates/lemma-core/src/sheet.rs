@@ -365,7 +365,12 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
         .into_iter()
         .enumerate()
     {
-        lines[region_line[k]].result = r;
+        let line = &mut lines[region_line[k]];
+        // An equation solved on its line reads like a solve block: `x = 2`.
+        if r.solved_for.is_some() {
+            line.kind = LineKind::Solve;
+        }
+        line.result = r;
     }
     lines
 }

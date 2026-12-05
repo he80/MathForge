@@ -83,7 +83,8 @@ export function lineWidth(line: string, r: LineResult | undefined): number {
   const result =
     (r?.display ? r.display.length + 6 + (r.secondary ? r.secondary.length + 3 : 0) : 0) +
     (r?.working ? treeWidth(r.working) + 3 : 0) +
-    (r?.check?.follows === false ? Math.min(60, (r.check.hint ?? DOES_NOT_FOLLOW).length) + 6 : r?.check ? 4 : 0);
+    (r?.check?.follows === false ? Math.min(60, (r.check.hint ?? DOES_NOT_FOLLOW).length) + 6 : r?.check ? 4 : 0) +
+    (r?.steps.length ? 9 : 0);
   const note = r && severity(r) ? Math.min(60, r.messages.join(" ").length) + 4 : 0;
   return Array.from(line).length + result + note;
 }
@@ -98,9 +99,13 @@ function Result(props: {
   onToggle: () => void;
   onPick: (unit: string | null) => void;
   why?: () => WhyRow[];
+  /** Student mode: a solved equation offers its steps next to the answer (Engineer mode: in
+   *  the ▾ menu). */
+  showSteps?: boolean;
 }) {
-  const { r, open, onToggle, onPick, quiet, editing, changed, why } = props;
+  const { r, open, onToggle, onPick, quiet, editing, changed, why, showSteps } = props;
   const [explaining, setExplaining] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState(false);
   useEffect(() => {
     if (!open) setExplaining(false);
   }, [open]);
@@ -116,6 +121,8 @@ function Result(props: {
     r.display === null ? null : r.kind === "solve" || r.display.startsWith("≈") ? r.display : `= ${r.display}`;
   const check = r.check && r.check.follows !== null ? r.check : null;
   if (value === null && !sev && !check) return null;
+  const steps = r.steps.length > 0;
+  const keep = (e: { preventDefault: () => void }) => e.preventDefault();
   return (
     <span className={`res ${r.kind}${changed ? " changed" : ""}`}>
       {check &&
@@ -132,7 +139,19 @@ function Result(props: {
         <span className="chip">
           <span className="value">{value}</span>
           {r.secondary && r.kind !== "solve" && <span className="secondary">({r.secondary})</span>}
-          {((r.units.length > 0 && r.kind !== "solve") || (why && r.uses.length > 0)) && (
+          {steps && (showSteps || stepsOpen) && (
+            <button
+              className="steps-btn"
+              aria-expanded={stepsOpen}
+              title="The working that gets to this answer"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={keep}
+              onClick={() => setStepsOpen(!stepsOpen)}
+            >
+              {stepsOpen ? "▾" : "▸"} steps
+            </button>
+          )}
+          {((r.units.length > 0 && r.kind !== "solve") || (why && r.uses.length > 0) || (steps && !showSteps)) && (
             <button
               className="unit-menu"
               title="Choose the result unit, or see why it has this value"
@@ -165,6 +184,17 @@ function Result(props: {
                   ))}
                 </>
               )}
+              {steps && !showSteps && (
+                <button
+                  className="menu-item why"
+                  onClick={() => {
+                    setStepsOpen(!stepsOpen);
+                    onToggle();
+                  }}
+                >
+                  {stepsOpen ? "Hide steps" : "Show steps"}
+                </button>
+              )}
               {why && r.uses.length > 0 && (
                 <button className="menu-item why" onClick={() => setExplaining(!explaining)}>
                   Why this value?
@@ -184,6 +214,16 @@ function Result(props: {
                   )}
                 </span>
               )}
+            </span>
+          )}
+          {stepsOpen && steps && (
+            <span className="steps-panel" role="list" aria-label="Steps" onPointerDown={(e) => e.stopPropagation()}>
+              {r.steps.map((s, k) => (
+                <span className="steps-row" role="listitem" key={k}>
+                  <MathView tree={s.pretty} />
+                  <span className="steps-why">{s.why}</span>
+                </span>
+              ))}
             </span>
           )}
         </span>
@@ -236,8 +276,11 @@ export function MathEditor(props: {
   onActiveLine?: (line: number | null) => void;
   /** The lines a result depends on. */
   why?: (line: number) => WhyRow[];
+  /** Student mode: solved equations offer their steps next to the answer. */
+  showSteps?: boolean;
 }) {
-  const { view, text, results, onChange, onFocus, onPlot, register, marks, flashing, onActiveLine, why } = props;
+  const { view, text, results, onChange, onFocus, onPlot, register, marks, flashing, onActiveLine, why, showSteps } =
+    props;
   const [menuLine, setMenuLine] = useState<number | null>(null);
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
@@ -509,6 +552,7 @@ export function MathEditor(props: {
                 onToggle={() => setMenuLine(menuLine === i ? null : i)}
                 onPick={(u) => pickUnit(i, u)}
                 why={why ? () => why(i) : undefined}
+                showSteps={showSteps}
               />
               {onPlot && plottable(line, r) && (
                 <button

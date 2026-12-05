@@ -31,7 +31,7 @@ pub fn settings_with(nb: &Notebook, extra: &[(String, String)]) -> Settings {
         }
     }
     // Switches, stored as JSON true/false (or as text).
-    for key in ["showWorking", "checkWork"] {
+    for key in ["showWorking", "checkWork", "showSteps"] {
         if let Some(v) = switch(nb, key) {
             pairs.push((key.to_string(), v.to_string()));
         }
@@ -72,7 +72,15 @@ pub fn evaluate_with(nb: &Notebook, extra: &[(String, String)]) -> Vec<BoxResult
             .map(|c| c.3.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        let mut results = evaluate_sheet(&joined, &settings).into_iter();
+        let mut results = evaluate_sheet(&joined, &settings);
+        // Steps are always worked out (the app shows them on demand in Engineer mode);
+        // a document or report has them only when `showSteps` is on.
+        if !settings.show_steps {
+            for l in &mut results {
+                l.result.steps.clear();
+            }
+        }
+        let mut results = results.into_iter();
         for (page, number, id, text) in chunk.drain(..) {
             let lines = text
                 .split('\n')
@@ -191,6 +199,8 @@ pub enum Line {
         /// For a step of working (`= …`) that could be checked: whether it follows from the
         /// line above, and a hint when it does not ("check my work").
         check: Option<(bool, Option<String>)>,
+        /// The verified working of an equation solved on its line: why, then the equation.
+        steps: Vec<(String, Pretty)>,
     },
 }
 
@@ -279,11 +289,14 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                     result: None,
                     error: None,
                     check: None,
+                    steps: Vec::new(),
                 };
             };
             let result = match &r.result.display {
                 Some(d) if !redundant(r) => {
                     let (sign, value) = match d.strip_prefix("≈ ") {
+                        // A solved equation's result is a sentence: `2x + 3 = 7 ⇒ x = 2`.
+                        _ if r.result.solved_for.is_some() => ("⇒", d.clone()),
                         Some(v) => ("≈", v.to_string()),
                         None => ("=", d.clone()),
                     };
@@ -325,6 +338,12 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                 result,
                 error,
                 check,
+                steps: r
+                    .result
+                    .steps
+                    .iter()
+                    .map(|s| (s.why.clone(), s.pretty.clone()))
+                    .collect(),
             }
         })
         .collect()

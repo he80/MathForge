@@ -31,11 +31,13 @@ fn calc(ls: &[Line], out: &mut String) {
                 result,
                 error,
                 check,
+                steps,
             } => {
                 group.push(
                     latex::line(source, pretty.as_ref(), result.as_ref(), None, false)
                         + &latex::check_mark(check.as_ref()),
                 );
+                group.extend(latex::step_lines(steps));
                 if let Some(e) = error {
                     errors.push(format!("`{}`: {e}", source.trim().replace('`', "'")));
                 }

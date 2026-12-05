@@ -61,7 +61,9 @@ pub fn report(boxes: &[BoxResult], errors_only: bool) -> String {
                 Some(l) if l.kind == LineKind::Comment => String::new(),
                 Some(l) => {
                     let value = l.result.display.as_ref().map(|d| {
-                        let v = if d.starts_with('≈') {
+                        let v = if l.result.solved_for.is_some() {
+                            format!("⇒ {d}")
+                        } else if d.starts_with('≈') {
                             d.clone()
                         } else {
                             format!("= {d}")
@@ -92,6 +94,14 @@ pub fn report(boxes: &[BoxResult], errors_only: bool) -> String {
                 None => String::new(),
             };
             out.push_str(&format!("    {src_text}{}{result}\n", " ".repeat(pad)));
+            // The working of an equation solved on its line (when `showSteps` is on).
+            for s in r.iter().flat_map(|l| &l.result.steps) {
+                out.push_str(&format!(
+                    "        {}   ({})\n",
+                    lemma_core::pretty::plain(&s.pretty),
+                    s.why
+                ));
+            }
         }
     }
     out
@@ -112,6 +122,11 @@ pub fn report_json(boxes: &[BoxResult]) -> Value {
                 "diagnostics": r.as_ref().map(|l| l.result.diagnostics.clone()).unwrap_or_default(),
                 "severities": r.as_ref().map(|l| l.result.severities.iter().map(|s| s.as_str()).collect::<Vec<_>>()).unwrap_or_default(),
                 "messages": r.as_ref().map(|l| l.result.messages.clone()).unwrap_or_default(),
+                "solvedFor": r.as_ref().and_then(|l| l.result.solved_for.clone()),
+                "steps": r.as_ref().map(|l| l.result.steps.iter().map(|s| json!({
+                    "why": s.why,
+                    "math": lemma_core::pretty::plain(&s.pretty),
+                })).collect::<Vec<_>>()).unwrap_or_default(),
                 "check": r.as_ref().and_then(|l| l.result.check.as_ref()).map(|c| json!({
                     "follows": c.follows,
                     "hint": c.hint,

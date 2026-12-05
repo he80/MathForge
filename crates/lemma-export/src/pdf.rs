@@ -691,6 +691,36 @@ fn fitted(fonts: &Fonts, p: &Pretty, width: f64) -> MBox {
     math(fonts, p, (MATH_SIZE * width / b.w).max(MIN_SIZE + 1.0))
 }
 
+/// A line of math at `indent`, followed on the same line by `tail` if it fits, else below.
+fn math_line(fonts: &Fonts, m: &MBox, tail: &[Span], indent: f64, width: f64) -> Vec<Chunk> {
+    let tail_w: f64 = tail
+        .iter()
+        .map(|s| fonts.width(s.style, s.size, &s.text))
+        .sum();
+    let mut chunks = Vec::new();
+    let same_line = tail.is_empty() || indent + m.w + 14.0 + tail_w <= width;
+    let asc = m.asc.max(if same_line && !tail.is_empty() {
+        9.0
+    } else {
+        0.0
+    });
+    let h = (asc + m.desc + 7.0).max(20.0);
+    let base = 3.5 + asc + (h - 7.0 - asc - m.desc).max(0.0) / 2.0;
+    let mut ops: Vec<Op> = m.ops.iter().map(|o| o.shifted(indent, base)).collect();
+    if same_line {
+        let mut x = indent + m.w + 14.0;
+        for s in tail {
+            ops.push(text([x, base], s.style, s.size, s.color, &s.text));
+            x += fonts.width(s.style, s.size, &s.text);
+        }
+        chunks.push(Chunk { h, ops });
+    } else {
+        chunks.push(Chunk { h, ops });
+        chunks.extend(paragraph(fonts, tail, indent + 24.0, width, 1.5));
+    }
+    chunks
+}
+
 fn calc(fonts: &Fonts, lines: &[Line], width: f64) -> Vec<Chunk> {
     const INDENT: f64 = 12.0;
     let inner = width - INDENT;
@@ -711,6 +741,7 @@ fn calc(fonts: &Fonts, lines: &[Line], width: f64) -> Vec<Chunk> {
                 result,
                 error,
                 check,
+                steps,
             } => {
                 let m = match pretty {
                     Some(p) => fitted(fonts, p, inner),
@@ -743,31 +774,7 @@ fn calc(fonts: &Fonts, lines: &[Line], width: f64) -> Vec<Chunk> {
                     )),
                     None => {}
                 }
-                let tail_w: f64 = tail
-                    .iter()
-                    .map(|s| fonts.width(s.style, s.size, &s.text))
-                    .sum();
-                let mut chunks = Vec::new();
-                let same_line = tail.is_empty() || m.w + 14.0 + tail_w <= inner;
-                let asc = m.asc.max(if same_line && !tail.is_empty() {
-                    9.0
-                } else {
-                    0.0
-                });
-                let h = (asc + m.desc + 7.0).max(20.0);
-                let base = 3.5 + asc + (h - 7.0 - asc - m.desc).max(0.0) / 2.0;
-                let mut ops: Vec<Op> = m.ops.iter().map(|o| o.shifted(INDENT, base)).collect();
-                if same_line {
-                    let mut x = INDENT + m.w + 14.0;
-                    for s in &tail {
-                        ops.push(text([x, base], s.style, s.size, s.color, &s.text));
-                        x += fonts.width(s.style, s.size, &s.text);
-                    }
-                    chunks.push(Chunk { h, ops });
-                } else {
-                    chunks.push(Chunk { h, ops });
-                    chunks.extend(paragraph(fonts, &tail, INDENT + 24.0, width, 1.5));
-                }
+                let mut chunks = math_line(fonts, &m, &tail, INDENT, width);
                 if let Some(e) = error {
                     chunks.extend(paragraph(
                         fonts,
@@ -777,6 +784,22 @@ fn calc(fonts: &Fonts, lines: &[Line], width: f64) -> Vec<Chunk> {
                         1.4,
                     ));
                     chunks.push(gap(2.0));
+                }
+                // The working of a solved equation, under it.
+                for (why, p) in steps {
+                    const STEP: f64 = INDENT + 18.0;
+                    let b = math(fonts, p, MATH_SIZE * 0.9);
+                    let b = if b.w > width - STEP && b.w > 0.0 {
+                        math(
+                            fonts,
+                            p,
+                            (MATH_SIZE * 0.9 * (width - STEP) / b.w).max(MIN_SIZE),
+                        )
+                    } else {
+                        b
+                    };
+                    let why = [span(Style::Italic, 9.0, MUTED, why)];
+                    chunks.extend(math_line(fonts, &b, &why, STEP, width));
                 }
                 chunks
             }
