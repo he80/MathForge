@@ -6,7 +6,11 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Now: stage 25 — sign-off of the reference worksheets
 
-- [ ] 25. A second tool and a domain specialist signing the reference worksheets off (BLUEPRINT §3.2)
+- [x] 1. A second tool: Pint evaluates each sheet's text (`docs/plans/cross-check-pint.py`, in CI);
+      all 289 results agree with the plain-SI values to 1e-7
+- [x] 2. A sign-off sheet for the specialist (`docs/plans/reference-signoff.md`)
+- [ ] 3. A domain specialist signs each problem off in that sheet (needs a person: not something
+      the code can do)
 
 ## Later (bigger pieces)
 
