@@ -18,7 +18,7 @@ Embedding Typst adds a large dependency tree with a 0.x API that changes often. 
   - greedy word wrap for text;
   - flow onto A4 pages, where a row of boxes stays side by side when it fits on a page;
   - plots drawn from the same shape list as the HTML export's SVG (`plots::draw`).
-- It writes the file with `pdf-writer`, and embeds subsets of the fonts with `subsetter` and `ttf-parser`. All three crates are MIT/Apache-2.0.
+- It writes the file with `pdf-writer`, and embeds subsets of the fonts with `subsetter`, and reads their character maps and metrics with `skrifa` (`ttf-parser` until 2026-12, see the amendment). All three crates are MIT/Apache-2.0.
 - Fonts are STIX Two (Text Regular, Italic and Bold, and Math), SIL OFL 1.1, unmodified from the v2.13 release. They live in `crates/lemma-export/fonts/` with the license. The Math face supplies symbols the text faces lack, and ✗ falls back to ×.
 - The output is deterministic: there are no dates, and font subset names come from the glyph sets.
 
@@ -30,3 +30,7 @@ Embedding Typst adds a large dependency tree with a 0.x API that changes often. 
 - The math layout is simpler than TeX: big operators take their limits at the side, and tall brackets are a stretched glyph. A future `lemma-layout` crate (D14) can replace it for the screen and all exports at once.
 - Not covered yet: PDF/A, a table of contents, links, ink and geometry scenes.
   - If long flow documents need real typesetting (TOC, cross-references, hyphenation), embedding Typst behind a backend trait is still an option, and this ADR would then be superseded.
+
+## Amendment (2026-12-06): `skrifa` instead of `ttf-parser`
+
+RustSec marked `ttf-parser` unmaintained (RUSTSEC-2026-0192), which fails the `cargo-deny` advisories check in CI. The PDF writer used it only to map characters to glyphs, read glyph advances, and read the font-wide metrics for the font descriptor (units per em, bounding box, italic angle, ascent, descent, cap height). It now uses `skrifa` (MIT/Apache-2.0, the Google Fonts `fontations` project), the replacement the advisory names. The exported PDFs are byte-for-byte the same as before. `lemma-export` is not part of the browser engine, so the engine size budget is not affected.

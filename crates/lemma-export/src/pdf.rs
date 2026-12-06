@@ -13,6 +13,10 @@ use pdf_writer::types::{
     CidFontType, FontFlags, LineCapStyle, LineJoinStyle, SystemInfo, UnicodeCmap,
 };
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
+use skrifa::charmap::Charmap;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::metrics::{GlyphMetrics, Metrics};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::ir::{Block, Document, Line};
 use crate::md_parse::{Inline, MdBlock, parse};
@@ -50,8 +54,16 @@ enum Style {
     Math = 3,
 }
 
+/// A bundled font read with skrifa: its character map, glyph advances and font-wide metrics
+/// (in font units).
+struct Face {
+    charmap: Charmap<'static>,
+    glyphs: GlyphMetrics<'static>,
+    metrics: Metrics,
+}
+
 struct Fonts {
-    faces: Vec<ttf_parser::Face<'static>>,
+    faces: Vec<Face>,
 }
 
 impl Fonts {
@@ -59,7 +71,15 @@ impl Fonts {
         Fonts {
             faces: FONT_FILES
                 .iter()
-                .map(|(_, data)| ttf_parser::Face::parse(data, 0).expect("bundled font parses"))
+                .map(|(_, data)| {
+                    let font = FontRef::new(data).expect("bundled font parses");
+                    let at = LocationRef::default();
+                    Face {
+                        charmap: font.charmap(),
+                        glyphs: font.glyph_metrics(Size::unscaled(), at),
+                        metrics: font.metrics(Size::unscaled(), at),
+                    }
+                })
                 .collect(),
         }
     }
@@ -75,8 +95,8 @@ impl Fonts {
         };
         for c in std::iter::once(c).chain(alike) {
             for f in [s, Style::Regular as usize, Style::Math as usize] {
-                if let Some(g) = self.faces[f].glyph_index(c) {
-                    return (f, g.0);
+                if let Some(g) = self.faces[f].charmap.map(c) {
+                    return (f, u16::try_from(g.to_u32()).unwrap_or(0));
                 }
             }
         }
@@ -86,8 +106,11 @@ impl Fonts {
     /// Advance of a glyph in em.
     fn advance(&self, face: usize, gid: u16) -> f64 {
         let f = &self.faces[face];
-        f64::from(f.glyph_hor_advance(ttf_parser::GlyphId(gid)).unwrap_or(0))
-            / f64::from(f.units_per_em())
+        f64::from(
+            f.glyphs
+                .advance_width(GlyphId::new(u32::from(gid)))
+                .unwrap_or(0.0),
+        ) / f64::from(f.metrics.units_per_em)
     }
 
     /// Width of a text in points.
@@ -1220,7 +1243,7 @@ fn embed(
     fonts: &Fonts,
 ) {
     let (name, data) = FONT_FILES[i];
-    let face = &fonts.faces[i];
+    let face = &fonts.faces[i].metrics;
     let (cid, descriptor, file, cmap) = (alloc(), alloc(), alloc(), alloc());
     // Subset tag: six letters from the glyph set, so the same glyphs give the same name.
     let mut h: u32 = 2166136261;
@@ -1236,7 +1259,7 @@ fn embed(
         .encoding_predefined(Name(b"Identity-H"))
         .descendant_font(cid)
         .to_unicode(cmap);
-    let upm = f64::from(face.units_per_em());
+    let upm = f64::from(face.units_per_em);
     let scale = |v: f64| (v * 1000.0 / upm) as f32;
     let system = SystemInfo {
         registry: Str(b"Adobe"),
@@ -1259,7 +1282,7 @@ fn embed(
         .cid_to_gid_map_predefined(Name(b"Identity"));
     font.widths().consecutive(0, widths);
     font.finish();
-    let bbox = face.global_bounding_box();
+    let bbox = face.bounds.unwrap_or_default();
     let mut flags = FontFlags::SERIF | FontFlags::NON_SYMBOLIC;
     if i == Style::Italic as usize {
         flags |= FontFlags::ITALIC;
@@ -1273,12 +1296,10 @@ fn embed(
             scale(f64::from(bbox.x_max)),
             scale(f64::from(bbox.y_max)),
         ))
-        .italic_angle(face.italic_angle())
-        .ascent(scale(f64::from(face.ascender())))
-        .descent(scale(f64::from(face.descender())))
-        .cap_height(scale(f64::from(
-            face.capital_height().unwrap_or(face.ascender()),
-        )))
+        .italic_angle(face.italic_angle)
+        .ascent(scale(f64::from(face.ascent)))
+        .descent(scale(f64::from(face.descent)))
+        .cap_height(scale(f64::from(face.cap_height.unwrap_or(face.ascent))))
         .stem_v(if i == Style::Bold as usize {
             140.0
         } else {

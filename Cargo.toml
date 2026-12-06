@@ -47,7 +47,7 @@ proptest = "1"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 pdf-writer = "0.15"
 subsetter = { version = "0.2", default-features = false }
-ttf-parser = "0.25"
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]

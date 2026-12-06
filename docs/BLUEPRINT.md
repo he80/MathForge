@@ -204,7 +204,7 @@ Three separate apps would mean three document models, three file formats and con
 | Math accessibility | MathCAT (math → speech/braille, Rust) | MIT |
 | Stroke outlines | perfect-freehand algorithm (port to TS or Rust) | MIT |
 | CRDT (later) | Loro / Yrs / Automerge — decided at the sync milestone | MIT |
-| Math layout & shaping | Own `lemma-layout` on `rustybuzz` + `ttf-parser` (OpenType `MATH`) | MIT/Apache |
+| Math layout & shaping | Own `lemma-layout` on a shaper (`rustybuzz` or `harfrust`) + `skrifa` for fonts (OpenType `MATH`); `ttf-parser` is unmaintained since 2026 | MIT/Apache |
 | PDF | `typst` compiler embedded as a library (+ `svg2pdf` for plot/ink scenes) | Apache-2.0 / MIT-Apache |
 | DOCX | Own OOXML writer (WordprocessingML + OMML), zip via `zip` crate | MIT |
 | Export validation (CI) | `tectonic` (compiles exported LaTeX), Open XML SDK validator (DOCX), LibreOffice headless (render check), veraPDF (PDF/A) | MIT / MIT / MPL / GPL (CI only, not shipped) |
