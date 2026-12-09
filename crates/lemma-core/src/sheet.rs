@@ -1617,4 +1617,87 @@ L == mm
         }
         assert!(Settings::from_pairs(&[("examMode".into(), "maybe".into())]).is_err());
     }
+
+    /// A trace compiled for sampling gives the evaluator's value at every point, bit for bit,
+    /// and is undefined where the evaluator gives an error.
+    #[test]
+    fn compiled_traces_give_the_evaluators_values() {
+        let sheet = "P = 10 kN
+L = 2.5 m
+E = 200 GPa
+I = 8.33e6 mm^4
+k = 3
+θ_0 = 30°
+            w(x) = P·x²·(3L − x)/(6·E·I)
+M(x) = P·(L − x)
+g(t, a) = a·t^k + sqrt(t)
+            h(u) = w(u)/L + 1";
+        let scope = sheet_scope(sheet, &settings());
+        // (expression, variable, its unit, from, to in SI, compiled?)
+        let cases: &[(&str, &str, &str, f64, f64, bool)] = &[
+            ("w(x)", "x", "1 m", 0.0, 2.5, true),
+            ("w(x); M(x)", "x", "1 m", 0.0, 2.5, true),
+            ("M(x)·x/(E·I)", "x", "1 m", -1.0, 3.0, true),
+            ("h(x)", "x", "1 m", 0.0, 2.5, true),
+            ("g(t, 2)", "t", "1", -1.0, 4.0, true),
+            ("g(2, t)", "t", "1", -3.0, 3.0, true),
+            ("1/(x − 1)", "x", "1", 0.0, 2.0, true),
+            ("x^k − 2x^(1/3) + x^1.5", "x", "1", -2.0, 2.0, true),
+            ("2^x + e^(−x)·10%", "x", "1", -5.0, 5.0, true),
+            ("sin(x) + cos(2x)·tan(x/3)", "x", "1", -6.0, 6.0, true),
+            ("sin(θ_0 + x)", "x", "1", -1.0, 1.0, true),
+            (
+                "ln(x) + log(x) + exp(x/10) + abs(x)",
+                "x",
+                "1",
+                -1.0,
+                9.0,
+                true,
+            ),
+            (
+                "asin(x) + acos(x) + atan(x) + sinh(x) + cosh(x) + tanh(x)",
+                "x",
+                "1",
+                -2.0,
+                2.0,
+                true,
+            ),
+            ("√(x) + sqrt(4 − x²)", "x", "1", -3.0, 3.0, true),
+            ("x(1 + x)", "x", "1", -2.0, 2.0, true),
+            ("−x³ + 7", "x", "1", -2.0, 2.0, true),
+            ("P·L", "x", "1", 0.0, 1.0, true),
+            ("x[m]·2", "x", "1 m", 0.0, 1.0, false),
+            ("x!", "x", "1", 0.0, 5.0, false),
+            ("∫_0^x t² dt", "x", "1", 0.0, 2.0, false),
+        ];
+        for (text, var, unit, a, b, compiles) in cases {
+            for part in text.split(';') {
+                let e = scope.parse(part).unwrap();
+                let c = scope.scope.compile(&e, var);
+                assert_eq!(c.is_some(), *compiles, "{part}: compiled");
+                let Some(c) = c else { continue };
+                let mut binder = scope.scope.binder(var);
+                // The variable's kind: the evaluator's, from the range.
+                let like = |x: f64| {
+                    let mut q = scope.scope.eval(&scope.parse(unit).unwrap()).unwrap();
+                    q.value = lemma_units::Number::Float(x);
+                    q
+                };
+                for i in 0..=400 {
+                    let x = a + (b - a) * f64::from(i) / 400.0;
+                    let slow = binder
+                        .eval(&e, like(x))
+                        .ok()
+                        .map(|q| q.value.to_f64())
+                        .filter(|v| v.is_finite());
+                    let fast = c.eval(x).filter(|v| v.is_finite());
+                    assert_eq!(
+                        fast.map(f64::to_bits),
+                        slow.map(f64::to_bits),
+                        "{part} at {var} = {x}"
+                    );
+                }
+            }
+        }
+    }
 }

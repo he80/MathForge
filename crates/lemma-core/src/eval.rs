@@ -2367,6 +2367,23 @@ impl Scope {
         cx.quantity(e, &self.env)
     }
 
+    /// `e` as a function of `var` in SI floats, for sampling a plot (BLUEPRINT §2.5
+    /// "Sampling"): what does not depend on `var` is evaluated once, exactly; the rest is a
+    /// tree of float operations that gives the evaluator's values (the same `Number`
+    /// operations; undefined where it is). `None` if `e` uses something it does not cover
+    /// (units applied to `var`, comparisons, integrals over it …): then use [`Scope::binder`].
+    pub fn compile(&self, e: &Expr, var: &str) -> Option<Compiled> {
+        let mut c = Compiler {
+            settings: &self.settings,
+            depth: 0,
+        };
+        let mut dependent = HashMap::new();
+        dependent.insert(var.to_string(), Node::X);
+        Some(Compiled {
+            root: c.node(e, &self.env, &dependent)?,
+        })
+    }
+
     /// An evaluator with `var` bound, for evaluating one expression at many points.
     pub fn binder(&self, var: &str) -> Binder<'_> {
         Binder {
@@ -2374,6 +2391,221 @@ impl Scope {
             env: self.env.clone(),
             var: var.to_string(),
         }
+    }
+}
+
+/// An expression compiled for sampling: see [`Scope::compile`].
+#[derive(Clone, Debug)]
+pub struct Compiled {
+    root: Node,
+}
+
+impl Compiled {
+    /// The value at `x` (SI), or `None` where the expression is undefined.
+    pub fn eval(&self, x: f64) -> Option<f64> {
+        self.root.eval(x)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Node {
+    X,
+    Const(f64),
+    Neg(Box<Node>),
+    Add(Box<Node>, Box<Node>),
+    Sub(Box<Node>, Box<Node>),
+    Mul(Box<Node>, Box<Node>),
+    Div(Box<Node>, Box<Node>),
+    /// A power with an exact exponent `n/d`, as `Number::pow_ratio`.
+    PowRatio(Box<Node>, i64, u32),
+    /// A power whose exponent depends on the variable.
+    Pow(Box<Node>, Box<Node>),
+    Sqrt(Box<Node>),
+    Call(&'static str, Box<Node>),
+}
+
+impl Node {
+    fn eval(&self, x: f64) -> Option<f64> {
+        Some(match self {
+            Node::X => x,
+            Node::Const(c) => *c,
+            Node::Neg(a) => -a.eval(x)?,
+            Node::Add(a, b) => a.eval(x)? + b.eval(x)?,
+            Node::Sub(a, b) => a.eval(x)? - b.eval(x)?,
+            Node::Mul(a, b) => a.eval(x)? * b.eval(x)?,
+            Node::Div(a, b) => {
+                let (a, b) = (a.eval(x)?, b.eval(x)?);
+                if b == 0.0 {
+                    return None;
+                }
+                a / b
+            }
+            Node::PowRatio(a, n, d) => Number::Float(a.eval(x)?).pow_ratio(*n, *d)?.to_f64(),
+            Node::Pow(a, b) => Number::Float(a.eval(x)?)
+                .pow(&Number::Float(b.eval(x)?))?
+                .to_f64(),
+            Node::Sqrt(a) => {
+                let v = a.eval(x)?;
+                if v < 0.0 {
+                    return None;
+                }
+                Number::Float(v).pow_ratio(1, 2)?.to_f64()
+            }
+            Node::Call(name, a) => {
+                let v = a.eval(x)?;
+                match *name {
+                    "abs" => v.abs(),
+                    "sin" => v.sin(),
+                    "cos" => v.cos(),
+                    "tan" => v.tan(),
+                    "ln" | "log" if v <= 0.0 => return None,
+                    "ln" => v.ln(),
+                    "log" => v.log10(),
+                    "exp" => v.exp(),
+                    "sinh" => v.sinh(),
+                    "cosh" => v.cosh(),
+                    "tanh" => v.tanh(),
+                    _ => {
+                        let r = match *name {
+                            "asin" => v.asin(),
+                            "acos" => v.acos(),
+                            _ => v.atan(),
+                        };
+                        if r.is_nan() {
+                            return None;
+                        }
+                        r
+                    }
+                }
+            }
+        })
+    }
+}
+
+/// The built-in functions a compiled expression can call, as [`Ctx::call`] computes them.
+const COMPILED_CALLS: [&str; 14] = [
+    "abs", "sin", "cos", "tan", "ln", "log", "exp", "sinh", "cosh", "tanh", "asin", "acos", "atan",
+    "sqrt",
+];
+
+struct Compiler<'a> {
+    settings: &'a Settings,
+    /// Nesting of user functions put in.
+    depth: usize,
+}
+
+impl Compiler<'_> {
+    fn sub(&mut self, e: &Expr, env: &Env, dependent: &HashMap<String, Node>) -> Option<Box<Node>> {
+        self.node(e, env, dependent).map(Box::new)
+    }
+
+    /// `e` in `env`, where the names in `dependent` stand for the given nodes (the variable,
+    /// and parameters given something that depends on it).
+    fn node(&mut self, e: &Expr, env: &Env, dependent: &HashMap<String, Node>) -> Option<Node> {
+        // Independent of the variable: its value, once, as the evaluator gives it.
+        if !dependent.keys().any(|n| e.mentions(n)) {
+            let mut cx = Ctx {
+                settings: self.settings,
+                diags: Vec::new(),
+            };
+            return Some(Node::Const(cx.quantity(e, env).ok()?.value.to_f64()));
+        }
+        Some(match e {
+            Expr::Ident(n) => dependent.get(n)?.clone(),
+            Expr::Neg(a) => Node::Neg(self.sub(a, env, dependent)?),
+            Expr::Add(a, b) => {
+                Node::Add(self.sub(a, env, dependent)?, self.sub(b, env, dependent)?)
+            }
+            Expr::Sub(a, b) => {
+                Node::Sub(self.sub(a, env, dependent)?, self.sub(b, env, dependent)?)
+            }
+            Expr::Mul(a, b) => {
+                Node::Mul(self.sub(a, env, dependent)?, self.sub(b, env, dependent)?)
+            }
+            Expr::Div(a, b) => {
+                Node::Div(self.sub(a, env, dependent)?, self.sub(b, env, dependent)?)
+            }
+            Expr::Percent(a) => {
+                Node::Mul(self.sub(a, env, dependent)?, Box::new(Node::Const(0.01)))
+            }
+            Expr::PowLit(a, n) => Node::PowRatio(self.sub(a, env, dependent)?, *n, 1),
+            Expr::Sqrt(a) => Node::Sqrt(self.sub(a, env, dependent)?),
+            Expr::Pow(a, b) => {
+                let base = self.sub(a, env, dependent)?;
+                if dependent.keys().any(|n| b.mentions(n)) {
+                    Node::Pow(base, self.sub(b, env, dependent)?)
+                } else {
+                    // An exact exponent, as `Number::pow` reads it; otherwise a float one.
+                    let mut cx = Ctx {
+                        settings: self.settings,
+                        diags: Vec::new(),
+                    };
+                    let p = cx.quantity(b, env).ok()?.value;
+                    match p
+                        .as_exact()
+                        .map(|r| (r.numer().to_i64(), r.denom().to_u32()))
+                    {
+                        Some((Some(n), Some(d))) => Node::PowRatio(base, n, d),
+                        _ => Node::Pow(base, Box::new(Node::Const(p.to_f64()))),
+                    }
+                }
+            }
+            Expr::Call(name, args) => {
+                let [a] = args.as_slice() else { return None };
+                let name = COMPILED_CALLS.iter().find(|c| **c == name)?;
+                if *name == "sqrt" {
+                    Node::Sqrt(self.sub(a, env, dependent)?)
+                } else {
+                    Node::Call(name, self.sub(a, env, dependent)?)
+                }
+            }
+            Expr::ApplyOrMul(name, args) => {
+                if let Some(Binding::Value(Value::Func(f))) = env.vars.get(name) {
+                    if f.params.len() != args.len() || self.depth > 32 {
+                        return None;
+                    }
+                    // Put the function in: parameters given something independent of the
+                    // variable are bound to its value, the others stand for their nodes.
+                    let mut local = f.env.clone();
+                    let mut inner = HashMap::new();
+                    for (p, a) in f.params.iter().zip(args) {
+                        if dependent.keys().any(|n| a.mentions(n)) {
+                            inner.insert(p.clone(), self.node(a, env, dependent)?);
+                        } else {
+                            let mut cx = Ctx {
+                                settings: self.settings,
+                                diags: Vec::new(),
+                            };
+                            let v = cx.eval(a, env).ok()?;
+                            local.vars.insert(p.clone(), Binding::Value(v));
+                        }
+                    }
+                    // The body sees its own scope and parameters, not the caller's names.
+                    self.depth += 1;
+                    let body = self.node(&f.body, &local, &inner);
+                    self.depth -= 1;
+                    body?
+                } else {
+                    // `a(b + c)`: a product (§5.5).
+                    let [a] = args.as_slice() else { return None };
+                    let left = match dependent.get(name) {
+                        Some(n) => n.clone(),
+                        None => {
+                            let mut cx = Ctx {
+                                settings: self.settings,
+                                diags: Vec::new(),
+                            };
+                            match cx.lookup(name, env).ok()? {
+                                Value::Q(q) => Node::Const(q.value.to_f64()),
+                                _ => return None,
+                            }
+                        }
+                    };
+                    Node::Mul(Box::new(left), Box::new(self.node(a, env, dependent)?))
+                }
+            }
+            _ => return None,
+        })
     }
 }
 

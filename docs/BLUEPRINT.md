@@ -907,6 +907,7 @@ Range, marker and reference-line fields are **math trees** (here in linear short
 
 **Sampling (core):**
 - Compile the body once to a fast f64 closure. Plots use float arithmetic, not exact; they are visual.
+- **Status (2026-12-09, stage 30):** `Scope::compile` (in `lemma-core`, beside the evaluator) turns a trace into a tree of float operations over the variable in SI. Every part that does not depend on the variable (names, units, `3·E·I`, a function's parameters given constants) is evaluated once by the exact evaluator; user functions are put in. Operations call the same `Number` routines as the evaluator (powers with exact exponents, real cube roots, the domain rules of `sqrt`, `ln`, `asin` …), so a compiled trace gives the evaluator's value bit for bit and is undefined where it errs. Before use, `lemma-plot` checks this at seven points of the range; a trace that is not covered (a unit applied to the variable, `x!`, comparisons, an integral over it) or that disagrees is sampled with the evaluator as before. 4,000 samples of a beam deflection: 23 ms → 0.25 ms (`cargo run --release -p lemma-plot --example plot_speed`); a plot of two traces takes about 0.3 ms. About 9.5 KB of engine (552.2 KB).
 - Start with 200 uniform points. Subdivide adaptively where the screen-space turning angle exceeds 5° or values become non-finite. Cap at 4,000 points per trace.
 - **Discontinuities** (jump + sign change, e.g. `tan x`, `1/x`, `floor`) break the polyline; no false vertical connectors.
 - **Domain gaps** (`√` of a negative) are drawn as gaps.

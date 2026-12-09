@@ -14,7 +14,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Faster plots: compile functions to a closure for sampling
 - [ ] Symbolic backend (simplify, solve, diff, integrate)
 - [ ] MCP: attach to the running app, with a review queue
 - [ ] Teacher tools: lock exam mode with a password, answer boxes and auto-check (SPEC-011 G8–G10)
@@ -104,3 +103,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 - [x] 29. Auto-plot is a notebook setting: *File ▾ Auto-plot new functions* is saved in the file
       (`settings.autoPlot`, written when off) and read back on opening it; a new page or an
       example starts with it on
+- [x] 30. Faster plots: each trace is compiled for sampling (`Scope::compile`): what does not
+      depend on the variable is evaluated once, exactly; the rest is float arithmetic giving the
+      evaluator's values bit for bit (checked at seven points before use; otherwise the evaluator
+      samples). 4000 samples of a beam deflection: 23 ms → 0.25 ms. Engine 552.2 KB

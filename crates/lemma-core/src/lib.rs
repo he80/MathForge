@@ -15,7 +15,7 @@ pub mod sheet;
 
 pub use diag::Severity;
 pub use eval::{
-    Binder, Memo, Mode, Scope, Settings, evaluate_regions, evaluate_regions_memo,
+    Binder, Compiled, Memo, Mode, Scope, Settings, evaluate_regions, evaluate_regions_memo,
     evaluate_regions_with_units, scope_after,
 };
 pub use lemma_tree as tree;

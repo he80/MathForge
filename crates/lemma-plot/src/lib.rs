@@ -2,13 +2,15 @@
 //! jumps and leaves gaps where a function is undefined, and 1-2-5 ticks, as a small
 //! renderer-independent result the UI draws (SVG) and exporters can reuse.
 //!
-//! Units are checked once, exactly, by the engine's own evaluator. Samples use its float
-//! numbers, so plots follow exactly the same rules as results (units, angles, °C …). A compiled
-//! f64 closure (§2.5 "Sampling") can replace this later as a pure speed-up.
+//! Units are checked once, exactly, by the engine's own evaluator. Samples use a compiled
+//! form of each trace (`Scope::compile`, BLUEPRINT §2.5 "Sampling"): what does not depend on
+//! the variable is evaluated once, the rest is float arithmetic giving the evaluator's values,
+//! checked against it at a few points. A trace it does not cover is sampled with the
+//! evaluator itself, so plots follow exactly the same rules as results (units, angles, °C …).
 
 use lemma_core::ast::Expr;
 use lemma_core::units::{Diag, Dim, Number, Quantity, db, format_quantity};
-use lemma_core::{Settings, sheet_scope};
+use lemma_core::{Binder, Compiled, Settings, sheet_scope};
 
 /// What to plot.
 #[derive(Clone, Debug, Default)]
@@ -447,6 +449,25 @@ fn polylines(
     out
 }
 
+/// The value of a trace at `x` (SI): compiled if it could be, else by the evaluator; `None`
+/// where it is undefined or not finite.
+fn value(
+    binder: &mut Binder,
+    e: &Expr,
+    compiled: Option<&Compiled>,
+    like: &Quantity,
+    x: f64,
+) -> Option<f64> {
+    match compiled {
+        Some(c) => c.eval(x),
+        None => binder
+            .eval(e, with_value(like, x))
+            .ok()
+            .map(|q| q.value.to_f64()),
+    }
+    .filter(|v| v.is_finite())
+}
+
 fn with_value(like: &Quantity, v: f64) -> Quantity {
     Quantity {
         value: Number::Float(v),
@@ -588,6 +609,24 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
             }
         }
     }
+    // Each trace compiled for sampling, if it can be and gives the evaluator's values at these
+    // points (bit for bit, or undefined at the same ones).
+    let compiled: Vec<Option<Compiled>> = exprs
+        .iter()
+        .map(|e| {
+            let c = s.scope.compile(e, var)?;
+            let agrees = [0.0, 0.13, 0.37, 0.5, 0.71, 0.9, 1.0].iter().all(|t| {
+                let x = a + t * (b - a);
+                let slow = binder
+                    .eval(e, with_value(&x_like, x))
+                    .ok()
+                    .map(|q| q.value.to_f64())
+                    .filter(|v| v.is_finite());
+                c.eval(x).filter(|v| v.is_finite()).map(f64::to_bits) == slow.map(f64::to_bits)
+            });
+            agrees.then_some(c)
+        })
+        .collect();
     let views: Vec<Option<(f64, f64)>> = [&spec.view_y, &spec.view_y2]
         .iter()
         .zip(&likes)
@@ -600,14 +639,9 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
     let (a, b) = (xs.from(ta), xs.from(tb));
     let mut raw = Vec::new();
     let mut all_y = vec![Vec::new(); likes.len()];
-    for ((e, text), &side) in exprs.iter().zip(&texts).zip(&side_of) {
+    for (k, ((e, text), &side)) in exprs.iter().zip(&texts).zip(&side_of).enumerate() {
         let mut f = |t: f64| {
-            binder
-                .eval(e, with_value(&x_like, xs.from(t)))
-                .ok()
-                .map(|q| q.value.to_f64())
-                .filter(|v| v.is_finite())
-                .and_then(|v| ys.to(v))
+            value(&mut binder, e, compiled[k].as_ref(), &x_like, xs.from(t)).and_then(|v| ys.to(v))
         };
         let (pts, unsettled, uniform) = sample(ta, tb, views[side].map(|(l, h)| h - l), &mut f);
         if unsettled > 60 {
@@ -714,13 +748,8 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
                 }
                 let values: Vec<Option<f64>> = exprs
                     .iter()
-                    .map(|e| {
-                        binder
-                            .eval(e, with_value(&x_like, x))
-                            .ok()
-                            .map(|q| q.value.to_f64())
-                            .filter(|v| v.is_finite())
-                    })
+                    .zip(&compiled)
+                    .map(|(e, c)| value(&mut binder, e, c.as_ref(), &x_like, x))
                     .collect();
                 if (a..=b).contains(&x) {
                     for (y, &side) in values.iter().zip(&side_of) {
@@ -781,14 +810,9 @@ pub fn plot(sheet: &str, settings: &Settings, spec: &Spec) -> Result<Plot, Diag>
     }
 
     let mut traces = Vec::new();
-    for (((label, pts), e), &side) in raw.into_iter().zip(&exprs).zip(&side_of) {
+    for (k, (((label, pts), e), &side)) in raw.into_iter().zip(&exprs).zip(&side_of).enumerate() {
         let mut f = |t: f64| {
-            binder
-                .eval(e, with_value(&x_like, xs.from(t)))
-                .ok()
-                .map(|q| q.value.to_f64())
-                .filter(|v| v.is_finite())
-                .and_then(|v| ys.to(v))
+            value(&mut binder, e, compiled[k].as_ref(), &x_like, xs.from(t)).and_then(|v| ys.to(v))
         };
         let lines = polylines(&pts, spans[side], &mut f);
         if lines.is_empty() {
