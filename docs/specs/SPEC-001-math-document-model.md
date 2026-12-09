@@ -400,7 +400,7 @@ constraint  := relation                      (only inside solve blocks, §8)
 - **Editor convenience (not grammar):** typing `=` directly after an identifier that is undefined at that position converts the `=` into `≔`. Backspace reverts it.
 - Inside solve-block constraint rows, typed `=` is inserted as `⩵`.
 - **Function pattern:** typing `y = expr` where `y` is undefined and `expr` contains **exactly one** undefined name `x` (not a unit, not a built-in) converts the region to `y(x) ≔ expr`. Backspace reverts.
-- **Auto-plot:** when a region becomes a single-parameter function definition and `settings.autoPlot` is true (default), the editor inserts a `plot` region directly after it in the same transaction. One undo removes the plot only; a second undo reverts the conversion.
+- **Auto-plot:** when a region becomes a single-parameter function definition and `settings.autoPlot` is true (default), the editor inserts a `plot` region directly after it in the same transaction. One undo removes the plot only; a second undo reverts the conversion. A writer MAY leave `autoPlot` out when it is true; a reader treats a missing value as true. The setting is the editor's: the engine and the command line ignore it.
 - These are editor rules. The stored tree is always the converted form, so the parser stays scope-free (§1.1).
 - A region containing `≔`, `≡`, `=` or `→` anywhere other than the top level is `E-PARSE-NESTED-ASSIGN`.
 

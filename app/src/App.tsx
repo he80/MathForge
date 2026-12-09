@@ -53,7 +53,8 @@ interface Saved {
   page?: PageStyle;
   title?: string;
   view?: "math" | "text";
-  /** Plot a new one-variable function automatically (BLUEPRINT §2.5); on unless turned off. */
+  /** Plot a new one-variable function automatically (BLUEPRINT §2.5); on unless turned off. A
+   *  notebook setting (`settings.autoPlot`, SPEC-001 §5.6, §10.1): saved in the file. */
   autoPlot?: boolean;
   /** The Inputs panel is open. */
   inputs?: boolean;
@@ -319,7 +320,7 @@ export function App() {
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Unsaved-changes tracking: compare with the state at the last save / open / new.
-  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam });
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const dirty = savedSnapshot !== snapshot;
   // State when the page was last opened, created, loaded or saved: replacing the page asks for
@@ -375,7 +376,9 @@ export function App() {
     boxes.length === 0 ||
     window.confirm("This page has changes that are not saved to a file. Continue anyway?");
 
-  const replacePage = (next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean }, handle: FileHandle | null, c: Carry, markSaved: boolean) => {
+  const replacePage = (
+    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean },
+    handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
     pageReplaced.current = true; // a new page starts a new history
     setBoxes(next.boxes);
@@ -393,7 +396,10 @@ export function App() {
     setSecondary(sec);
     const ex = next.exam ?? false;
     setExam(ex);
-    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex });
+    // A notebook setting: a new page or an example starts with it on.
+    const ap = next.autoPlot ?? true;
+    setAutoPlot(ap);
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap });
     setBaseSnapshot(base);
     setSavedSnapshot(markSaved ? base : null);
   };
@@ -406,7 +412,7 @@ export function App() {
   const loadFile = async (file: File, handle: FileHandle | null) => {
     try {
       const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
-      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean }, handle, c, true);
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean }, handle, c, true);
       setToast({
         text: skipped
           ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
@@ -432,7 +438,7 @@ export function App() {
     fileInput.current?.click();
   };
 
-  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam }, carry.current, ready ? engineVersion() : "0");
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot }, carry.current, ready ? engineVersion() : "0");
 
   const saveFile = async (as: boolean) => {
     setFileMenu(false);
@@ -451,7 +457,7 @@ export function App() {
         setFileHandle(handle);
         const name = handle.name.replace(/\.lemma$/i, "");
         if (name !== title) setTitle(name);
-        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam });
+        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam, autoPlot });
         setSavedSnapshot(saved);
         setBaseSnapshot(saved);
         setToast({ text: `Saved ${handle.name}` });
@@ -1225,7 +1231,7 @@ export function App() {
               <li>Drag a box by its top bar; drag its right edge to resize; <b>×</b> deletes (with Undo).</li>
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
-              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
+              <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>

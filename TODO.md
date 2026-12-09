@@ -14,7 +14,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Auto-plot as a notebook setting (`settings.autoPlot`), not only a playground preference
 - [ ] Faster plots: compile functions to a closure for sampling
 - [ ] Symbolic backend (simplify, solve, diff, integrate)
 - [ ] MCP: attach to the running app, with a review queue
@@ -102,3 +101,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       (create, delete, move, props, a text splice, reorder) with an actor and a label, undone by
       applying the inverse ops; no more copies of the whole page. The Undo button says what it
       undoes ("Undo typing"). `npm test` checks 1000 random changes and 50 random histories
+- [x] 29. Auto-plot is a notebook setting: *File ▾ Auto-plot new functions* is saved in the file
+      (`settings.autoPlot`, written when off) and read back on opening it; a new page or an
+      example starts with it on

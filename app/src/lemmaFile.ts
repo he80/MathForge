@@ -32,6 +32,8 @@ export interface PageState {
   secondary?: string;
   /** Exam mode (setting `examMode`): the helps are off. */
   exam?: boolean;
+  /** Plot a new one-variable function under its box (setting `autoPlot`, default on). */
+  autoPlot?: boolean;
   page: PageStyle;
 }
 
@@ -316,6 +318,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
         mode: state.mode,
         ...(state.secondary && state.secondary !== "auto" ? { secondaryUnitSystem: state.secondary } : {}),
         ...(state.exam ? { examMode: true } : {}),
+        ...(state.autoPlot === false ? { autoPlot: false } : {}),
         rowTolerance: ROW_TOLERANCE_LU,
       },
     },
@@ -433,6 +436,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       mode: typeof settings.mode === "string" ? settings.mode : "student",
       secondary: typeof settings.secondaryUnitSystem === "string" ? settings.secondaryUnitSystem : "auto",
       exam: settings.examMode === true || settings.examMode === "true",
+      autoPlot: !(settings.autoPlot === false || settings.autoPlot === "false"),
       page: t === "blank" ? "blank" : t === "lined" ? "lines" : "grid",
     },
     carry: {
@@ -441,7 +445,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       pageRefs: manifest.pages,
       manifestExtra: omit(manifest, ["format", "formatVersion", "parserVersion", "app", "notebook", "pages", "requires"]),
       notebookExtra: omit(notebook, ["id", "title", "settings"]),
-      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "rowTolerance"]),
+      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "autoPlot", "rowTolerance"]),
       pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
       otherRegions,
       plotRegions,

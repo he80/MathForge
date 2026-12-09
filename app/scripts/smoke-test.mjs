@@ -1413,6 +1413,52 @@ try {
     "equation steps: 2x + 3 = 7 ⇔ 2x = 4 ✓, ⇔ x = 3 ✗, and dividing by x loses a solution",
   );
 
+  // 32. Auto-plot is a notebook setting (`settings.autoPlot`): off, a new function gets no plot;
+  // saved in the file and back on opening it; a new page starts with it on.
+  const autoSetting = await run(`async () => {
+    const item = () => [...document.querySelectorAll('[role="menuitemcheckbox"]')].find(b => /Auto-plot/.test(b.textContent));
+    const toggle = async () => {
+      [...document.querySelectorAll('.file > button')][0].click();
+      await new Promise(r => setTimeout(r, 100));
+      item().click();
+      await new Promise(r => setTimeout(r, 100));
+    };
+    const checked = async () => {
+      [...document.querySelectorAll('.file > button')][0].click();
+      await new Promise(r => setTimeout(r, 100));
+      const c = item().getAttribute('aria-checked');
+      [...document.querySelectorAll('.file > button')][0].click();
+      await new Promise(r => setTimeout(r, 100));
+      return c;
+    };
+    const plots = () => document.querySelectorAll('.frame.plot').length;
+    await toggle();
+    const off = await checked();
+    const before = plots();
+    const area = document.querySelector('.frame.math textarea');
+    area.focus();
+    const old = area.value;
+    const set = (v) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, v);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    set(old + '\\nq(s) = s + 1');
+    await new Promise(r => setTimeout(r, 1800));
+    const after = plots();
+    set(old);
+    await new Promise(r => setTimeout(r, 300));
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'no-auto-plot.lemma');
+    await new Promise(r => setTimeout(r, 300));
+    const reopened = await checked();
+    await toggle();
+    return { off, before, after, reopened, on: await checked() };
+  }`);
+  console.log("auto-plot setting:", JSON.stringify(autoSetting));
+  check(autoSetting.off === "false" && autoSetting.after === autoSetting.before, "with Auto-plot off, a new function gets no plot");
+  // Opening resets it to on unless the file says otherwise, so `reopened` comes from the file.
+  check(autoSetting.reopened === "false" && autoSetting.on === "true", "Auto-plot is saved in the file (settings.autoPlot) and comes back on opening it");
+
   // 17. An AI client edits the file over MCP; the page shows its box as an AI draft until accepted.
   const lemmaExe = newestLemma();
   if (lemmaExe) {
