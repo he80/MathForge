@@ -66,3 +66,13 @@ The budget is raised to **540 KB**, so the next step rules fit without another r
 Decided with the project owner. Steps in solve blocks and for two linear equations, and the check that linear equations are independent (stage 22), brought the engine to **539.7 KB**, 0.3 KB under the 540 KB budget. Measured with function names kept: the linear-system code is about 12 KB (reading and the independence check 4 KB, the steps 7 KB), and the one-equation steps it reuses are now a function of their own (11 KB) instead of being inlined. Merging two steps into one saved 1.5 KB; keeping functions apart (`#[inline(never)]`) did not help.
 
 The budget is raised to **600 KB**, room for the fixes the remaining reference worksheets find and the next step rules. As before, the next revision should start from measurements, look for code that is linked in but not needed (Rust's float formatting is one candidate), and consider splitting the engine once it is served separately.
+
+## Note (2026-12-09, stage 26): code linked in but not needed
+
+Measured with function names kept (the per-function sizes grouped by crate): the engine's own code is about 37 %, `core` and `alloc` 34 %, exact rationals (`num_bigint`, `num_rational`) 9 %, libm 3 %, `hashbrown` 3 %. Rust's float printer (`core::fmt::float` and `flt2dec`, about 20 KB) was linked in by five places that wrote an `f64` with `{}`: the shortest decimal that display rounding starts from, the plot JSON, and three messages. It is now gone:
+
+- `lemma_units::format::shortest` finds the shortest decimal that reads back as the float with the exact rationals the engine already has (the decimals just below and above, bisecting on the number of digits). It gives the same digits as Rust's printer (tested on 3,000 random bit patterns, powers of two and edge cases; 20,000 when written). About 20 µs a number in a release build.
+- `lemma_units::float_text` writes a float as `{}` would, from it, for messages.
+- The plot JSON writes its 6-digit numbers from a whole number and a power of ten.
+
+The shipped engine went from 550.5 KB to **532.1 KB**. Tried and not kept: `BTreeMap` instead of `HashMap` (removes `hashbrown` but adds more B-tree code for the new key types: 548 KB); fat LTO (−0.2 KB); `opt-level = "s"` (658 KB). To find what pulls in a piece of `core`, emit LLVM IR for each engine crate (`cargo rustc -p <crate> --lib --target wasm32-unknown-unknown --profile wasm-release -- --emit=llvm-ir`) and look for the functions that refer to it: scanning the binary for table indices finds string lengths and enum tags too.

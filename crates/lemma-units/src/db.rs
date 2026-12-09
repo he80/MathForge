@@ -417,7 +417,7 @@ impl UnitDb {
                                 "W-GAUGE-REF",
                                 format!(
                                     "`{s}` is relative to the reference pressure {} Pa",
-                                    ctx.pressure_reference.to_f64()
+                                    crate::float_text(ctx.pressure_reference.to_f64())
                                 ),
                             ));
                         }

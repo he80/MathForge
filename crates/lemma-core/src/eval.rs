@@ -360,7 +360,10 @@ impl Ctx<'_> {
             if !q.dim.compatible(&dim) || !v.is_finite() {
                 return Err(d(
                     "E-DOMAIN",
-                    format!("the integrand is undefined or changes dimension at {var} = {t} (SI)"),
+                    format!(
+                        "the integrand is undefined or changes dimension at {var} = {} (SI)",
+                        lemma_units::float_text(t)
+                    ),
                 ));
             }
             Ok(v)
@@ -498,7 +501,7 @@ impl Ctx<'_> {
                         "W-SOLVE-DEFAULT-GUESS",
                         format!(
                             "no guess for `{var}`: starting from {} in SI; define `{var}` above or give a range",
-                            value.to_f64()
+                            lemma_units::float_text(value.to_f64())
                         ),
                     ));
                 }
@@ -1026,11 +1029,11 @@ impl Ctx<'_> {
 /// `part` as a short percentage of `whole` (`0.3`, `12`), for messages.
 fn percent(part: f64, whole: f64) -> String {
     let p = 100.0 * (part / whole.abs().max(f64::MIN_POSITIVE)).abs();
-    if p >= 1.0 {
-        format!("{}", p.round())
+    lemma_units::float_text(if p >= 1.0 {
+        p.round()
     } else {
-        format!("{}", (p * 1000.0).round() / 1000.0)
-    }
+        (p * 1000.0).round() / 1000.0
+    })
 }
 
 /// Where a root search starts.

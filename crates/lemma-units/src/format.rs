@@ -10,7 +10,7 @@ use num_integer::Integer;
 use num_rational::BigRational;
 use num_traits::{One, Signed, Zero};
 
-use crate::number::{Number, parse_decimal, pow10};
+use crate::number::{Number, pow10};
 
 /// A decimal value `digits × 10^exp`, with `digits` free of trailing zeros.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,11 +152,113 @@ fn round_sig(x: &BigRational, sig: u32) -> (BigInt, i64) {
     (m, e)
 }
 
+/// `2^e` as a rational.
+fn pow2(e: i64) -> BigRational {
+    let p = BigInt::one() << e.unsigned_abs();
+    if e >= 0 {
+        BigRational::from_integer(p)
+    } else {
+        BigRational::new(BigInt::one(), p)
+    }
+}
+
+/// The shortest decimal that reads back as `f` (finite): the same digits as Rust's `{}` for
+/// an `f64`, found with exact rationals rather than core's float printer (which is about
+/// 20 KB of the WebAssembly engine). For p = 1, 2, … significant digits, the p-digit decimals
+/// just below and above `f` are tried; the first one inside `f`'s rounding interval wins
+/// (the nearer if both are, the upper on a tie).
+pub fn shortest(f: f64) -> BigRational {
+    if f == 0.0 {
+        return BigRational::zero();
+    }
+    let bits = f.abs().to_bits();
+    let (frac, field) = (bits & ((1 << 52) - 1), (bits >> 52) as i64);
+    let (mant, e) = if field == 0 {
+        (frac, -1074)
+    } else {
+        (frac | (1 << 52), field - 1075)
+    };
+    let x = BigRational::from_integer(BigInt::from(mant)) * pow2(e);
+    // Half the gap to the next float above and below (smaller below a power of two).
+    let up = pow2(e - 1);
+    let down = if frac == 0 && field > 1 {
+        pow2(e - 2)
+    } else {
+        up.clone()
+    };
+    let even = mant % 2 == 0;
+    let inside = |d: &BigRational| {
+        let (lo, hi) = (&x - &down, &x + &up);
+        if even {
+            *d >= lo && *d <= hi
+        } else {
+            *d > lo && *d < hi
+        }
+    };
+    let k = floor_log10(&x);
+    // The p-digit decimal inside the interval, nearest to x.
+    let at = |p: i64| -> Option<BigRational> {
+        let scale = pow10(p - 1 - k);
+        let y = &x * &scale;
+        let lo = y.floor();
+        let hi = if lo == y {
+            lo.clone()
+        } else {
+            &lo + BigInt::one()
+        };
+        // Upper first: an exact tie between the two rounds up, as Rust's printer does.
+        [hi, lo]
+            .into_iter()
+            .map(|m| m / &scale)
+            .filter(|d| inside(d))
+            .min_by(|a, b| (a - &x).abs().cmp(&(b - &x).abs()))
+    };
+    // A p-digit decimal is also a (p+1)-digit one, so the fewest digits can be found by
+    // bisection; 17 always suffice.
+    let (mut lo, mut hi) = (1i64, 17i64);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if at(mid).is_some() {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let best = at(lo).unwrap_or(x);
+    if f < 0.0 { -best } else { best }
+}
+
+/// `f` as Rust's `{}` writes it (`0.1`, `1200`, `0.0000001`, `-0`), from [`shortest`]: the
+/// engine uses this instead of formatting an `f64`, so core's float printer stays out of the
+/// WebAssembly engine.
+pub fn float_text(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf" } else { "-inf" }.into();
+    }
+    if f == 0.0 {
+        return if f.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let r = shortest(f);
+    let (digits, exp) = terminating(&r.abs()).unwrap_or_default();
+    let body = Decimal {
+        negative: false,
+        digits,
+        exp,
+        rounded: false,
+    }
+    .plain();
+    // Rust's ASCII minus, not the display's `−`.
+    if f < 0.0 { format!("-{body}") } else { body }
+}
+
 /// Converts a number to its displayed decimal. `None` for NaN or infinity.
 pub fn to_decimal(n: &Number, sig_figs: u32, exact_digits: u32) -> Option<Decimal> {
     let (r, exact) = match n {
         Number::Exact(r) => (r.clone(), true),
-        Number::Float(f) if f.is_finite() => (parse_decimal(&format!("{f}"))?, false),
+        Number::Float(f) if f.is_finite() => (shortest(*f), false),
         Number::Float(_) => return None,
     };
     if r.is_zero() {
@@ -193,6 +295,7 @@ pub fn to_decimal(n: &Number, sig_figs: u32, exact_digits: u32) -> Option<Decima
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::number::parse_decimal;
 
     fn show(n: Number) -> (String, bool) {
         let d = to_decimal(&n, 4, 10).unwrap();
@@ -201,6 +304,67 @@ mod tests {
 
     fn exact(s: &str) -> Number {
         Number::parse(s).unwrap()
+    }
+
+    /// `shortest` gives Rust's own shortest round-trip digits.
+    fn same_as_rust(f: f64) {
+        assert_eq!(float_text(f), format!("{f}"));
+        assert_eq!(
+            shortest(f),
+            parse_decimal(&format!("{f}")).unwrap(),
+            "{f:e} ({:#x})",
+            f.to_bits()
+        );
+    }
+
+    #[test]
+    fn shortest_matches_rust() {
+        for f in [
+            0.1,
+            0.15,
+            0.3,
+            1.0 / 3.0,
+            2.675,
+            1e23,
+            9007199254740993.0,
+            5e-324,
+            2.2250738585072014e-308,
+            2.225073858507201e-308,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            1.7976931348623157e308,
+            123456.789,
+            9.81,
+            0.2 + 0.1,
+            1e-7,
+            4.35,
+            0.5,
+            1024.0,
+            2f64.powi(-1022),
+            2f64.powi(60),
+            2f64.powi(-60),
+        ] {
+            same_as_rust(f);
+            same_as_rust(-f);
+        }
+        // Powers of two (the gap below is half the gap above) and random bit patterns.
+        for e in (-1074..1024).step_by(7) {
+            same_as_rust(2f64.powi(e));
+        }
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..3_000 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            let f = f64::from_bits(s);
+            if f.is_finite() {
+                same_as_rust(f);
+            }
+        }
+        // Everyday magnitudes, as results are (about 20 µs each in a release build).
+        for i in 1..=2000 {
+            same_as_rust(f64::from(i) * 1.234_567_891_011e-3 * 10f64.powi(i % 13 - 6) / 7.0);
+        }
     }
 
     #[test]

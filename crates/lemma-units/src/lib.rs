@@ -17,7 +17,7 @@ mod uexpr;
 
 pub use db::{Prefix, Shift, Unit, UnitContext, UnitDb, UnitDef, Variant, db};
 pub use dim::{BaseDim, Dim, DimError, Exp};
-pub use format::{Decimal, superscript, to_decimal};
+pub use format::{Decimal, float_text, superscript, to_decimal};
 pub use number::Number;
 pub use quantity::Quantity;
 pub use system::{DisplayOptions, System, composite_label, format_quantity, suggest_units};

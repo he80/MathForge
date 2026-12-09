@@ -14,7 +14,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Engine size: find code that is linked in but not needed (Rust's float formatting?)
 - [ ] Reactive engine: re-evaluate only what a change affects
 - [ ] Undo as an op log with transactions (SPEC-001 §9), replacing the snapshot history
 - [ ] Auto-plot as a notebook setting (`settings.autoPlot`), not only a playground preference
@@ -93,3 +92,5 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       logarithms and exponentials when rearranging (`T = T_0·e^(−t/τ)` gives
       `t = −τ · ln(T/T_0)`). An unknown in an exponent is inferred dimensionless there; no
       default-guess warning when the equation has one solution
+- [x] 26. Engine size: Rust's float printer (about 20 KB) is no longer linked in; shortest
+      decimals from exact rationals, the same digits as Rust's. Engine 550.5 → 532.1 KB

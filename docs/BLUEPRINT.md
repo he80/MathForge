@@ -833,6 +833,8 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Display:** a negated product is written `−2b`, not `−(2b)`; `ln(P/P_0)/ln(2)` without a bracket around `ln(2)`.
 - **Cost:** about 11 KB of engine. The engine is 550.5 KB, under the 600 KB budget.
 
+**Status (2026-12-09): engine size (stage 26).** Rust's float printer is no longer linked into the engine: display rounding starts from a shortest decimal found with exact rationals (the same digits as Rust's), messages use `float_text`, and the plot JSON is written from whole numbers. The engine is 532.1 KB (−18.4 KB). Measurements and what did not help are in [ADR-0002](adr/0002-units-engine.md) (note of 2026-12-09).
+
 #### Steps engine (`lemma-steps`, Rust)
 
 - **Input:** semantic AST + operation (solve for x, simplify, differentiate, evaluate-with-substitution, convert units).

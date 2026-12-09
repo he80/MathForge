@@ -274,22 +274,56 @@ pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working:
 }
 
 fn json_num(out: &mut String, v: f64) {
-    if v.is_finite() {
-        // 6 significant digits: plenty for drawing, and keeps the JSON small.
-        let digits = if v == 0.0 {
-            0
-        } else {
-            5_i32.saturating_sub(v.abs().log10().floor() as i32)
-        };
-        let r = if v == 0.0 || !(-290..=290).contains(&digits) {
-            v
-        } else {
-            let scale = 10f64.powi(digits);
-            (v * scale).round() / scale
-        };
-        out.push_str(&format!("{r}"));
-    } else {
+    if !v.is_finite() {
         out.push_str("null");
+        return;
+    }
+    // 6 significant digits: plenty for drawing, and keeps the JSON small. Written from a whole
+    // number and a power of ten, without Rust's float printer, which would add about 20 KB to
+    // the engine: `3.14159`, `0.5`, `1200`, and `6.02214e23`-style only far from 1.
+    if v == 0.0 {
+        out.push('0');
+        return;
+    }
+    let mut e = 5 - v.abs().log10().floor() as i32;
+    // 10^e in two steps, so subnormal and huge values do not overflow it.
+    let (a, b) = (e / 2, e - e / 2);
+    let mut m = (v * 10f64.powi(a) * 10f64.powi(b)).round() as i64;
+    if m == 0 {
+        out.push('0');
+        return;
+    }
+    while m % 10 == 0 {
+        m /= 10;
+        e -= 1;
+    }
+    // The value is m × 10^(−e).
+    if m < 0 {
+        out.push('-');
+    }
+    let s = m.unsigned_abs().to_string();
+    let n = s.len() as i32;
+    if e <= 0 && -e <= 6 {
+        out.push_str(&s);
+        out.push_str(&"0".repeat((-e) as usize));
+    } else if e > 0 && e < n {
+        let (int, frac) = s.split_at((n - e) as usize);
+        out.push_str(int);
+        out.push('.');
+        out.push_str(frac);
+    } else if e >= n && e - n <= 6 {
+        out.push_str("0.");
+        out.push_str(&"0".repeat((e - n) as usize));
+        out.push_str(&s);
+    } else {
+        // d.ddddde±x
+        out.push_str(&s[..1]);
+        if n > 1 {
+            out.push('.');
+            out.push_str(&s[1..]);
+        }
+        out.push('e');
+        out.push_str(&(n - 1 - e).to_string());
     }
 }
 
@@ -692,5 +726,42 @@ mod plot_tests {
             "{two}"
         );
         assert_eq!(view_pair("\t\tc\td", 2), Some(("c".into(), "d".into())));
+    }
+}
+
+#[cfg(test)]
+mod json_tests {
+    use super::json_num;
+
+    fn num(v: f64) -> String {
+        let mut s = String::new();
+        json_num(&mut s, v);
+        s
+    }
+
+    #[test]
+    fn numbers_to_six_digits_without_the_float_printer() {
+        assert_eq!(num(0.0), "0");
+        assert_eq!(num(-0.0), "0");
+        assert_eq!(num(f64::NAN), "null");
+        assert_eq!(num(f64::INFINITY), "null");
+        assert_eq!(num(std::f64::consts::PI), "3.14159");
+        assert_eq!(num(0.1), "0.1");
+        assert_eq!(num(-2.5), "-2.5");
+        assert_eq!(num(1200.0), "1200");
+        assert_eq!(num(7.0), "7");
+        assert_eq!(num(999_999.7), "1000000");
+        assert_eq!(num(6.02214076e23), "6.02214e23");
+        assert_eq!(num(1.6e-19), "1.6e-19");
+        assert_eq!(num(f64::MAX), "1.79769e308");
+        assert_eq!(num(0.000_123_4), "0.0001234");
+        assert_eq!(num(-1_234_500.0), "-1234500");
+        assert_eq!(num(12_345_670_000.0), "12345700000");
+        assert_eq!(num(1.234_567e15), "1.23457e15");
+        // Each reads back (as JSON.parse would) within the 6 digits.
+        for v in [123.456789, -0.000_987_654_32, 4.2e-7, 3.3e12, 5e-324] {
+            let back: f64 = num(v).parse().unwrap();
+            assert!((back - v).abs() <= 5e-6 * v.abs(), "{v} → {}", num(v));
+        }
     }
 }
