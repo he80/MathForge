@@ -162,6 +162,51 @@ fn pow2(e: i64) -> BigRational {
     }
 }
 
+/// The exact value of a finite float.
+fn exact_float(f: f64) -> BigRational {
+    let bits = f.abs().to_bits();
+    let (frac, field) = (bits & ((1 << 52) - 1), (bits >> 52) as i64);
+    let (mant, e) = if field == 0 {
+        (frac, -1074)
+    } else {
+        (frac | (1 << 52), field - 1075)
+    };
+    let x = BigRational::from_integer(BigInt::from(mant)) * pow2(e);
+    if f < 0.0 { -x } else { x }
+}
+
+/// Powers of ten that are exact as `f64`.
+const TENS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/// [`shortest`] for most values, in float arithmetic: `m·10^s` with at most 15 digits, read
+/// back exactly (Clinger's fast path: `m` and `10^|s|` are exact floats, so one correctly
+/// rounded `·` or `/` is the correctly rounded decimal). With 15 digits or fewer, decimals are
+/// further apart than floats, so at most one reads back as `a`. `None`: more digits needed,
+/// or `a` too large or small; the exact search decides.
+fn shortest_fast(a: f64) -> Option<(i64, i64)> {
+    if !a.is_normal() {
+        return None;
+    }
+    // ⌊log₁₀ a⌋, perhaps one off: start one above.
+    let k = a.log10().floor() as i64;
+    for s in (k - 14..=k + 1).rev() {
+        let t = *TENS.get(s.unsigned_abs() as usize)?;
+        let m0 = if s >= 0 { a / t } else { a * t }.round();
+        for m in [m0 - 1.0, m0, m0 + 1.0] {
+            if m < 1.0 || m >= 9_007_199_254_740_992.0 {
+                continue;
+            }
+            if (if s >= 0 { m * t } else { m / t }) == a {
+                return Some((m as i64, s));
+            }
+        }
+    }
+    None
+}
+
 /// The shortest decimal that reads back as `f` (finite): the same digits as Rust's `{}` for
 /// an `f64`, found with exact rationals rather than core's float printer (which is about
 /// 20 KB of the WebAssembly engine). For p = 1, 2, … significant digits, the p-digit decimals
@@ -170,6 +215,10 @@ fn pow2(e: i64) -> BigRational {
 pub fn shortest(f: f64) -> BigRational {
     if f == 0.0 {
         return BigRational::zero();
+    }
+    if let Some((m, s)) = shortest_fast(f.abs()) {
+        let r = BigRational::from_integer(BigInt::from(m)) * pow10(s);
+        return if f < 0.0 { -r } else { r };
     }
     let bits = f.abs().to_bits();
     let (frac, field) = (bits & ((1 << 52) - 1), (bits >> 52) as i64);
@@ -258,6 +307,16 @@ pub fn float_text(f: f64) -> String {
 pub fn to_decimal(n: &Number, sig_figs: u32, exact_digits: u32) -> Option<Decimal> {
     let (r, exact) = match n {
         Number::Exact(r) => (r.clone(), true),
+        // Rounded to 14 digits or fewer, the float's exact value gives the digits its shortest
+        // decimal would: when that decimal needs more than 15 digits, no rounding boundary
+        // (of 15 digits or fewer) lies between the two, or it would read back as `f`.
+        Number::Float(f) if f.is_finite() && sig_figs <= 14 => match shortest_fast(f.abs()) {
+            Some((m, s)) => {
+                let r = BigRational::from_integer(BigInt::from(m)) * pow10(s);
+                (if *f < 0.0 { -r } else { r }, false)
+            }
+            None => (exact_float(*f), false),
+        },
         Number::Float(f) if f.is_finite() => (shortest(*f), false),
         Number::Float(_) => return None,
     };
@@ -364,6 +423,43 @@ mod tests {
         // Everyday magnitudes, as results are (about 20 µs each in a release build).
         for i in 1..=2000 {
             same_as_rust(f64::from(i) * 1.234_567_891_011e-3 * 10f64.powi(i % 13 - 6) / 7.0);
+        }
+    }
+
+    /// `to_decimal` rounds a float as its shortest decimal would be rounded, even where it
+    /// rounds the float's exact value instead.
+    fn same_rounding(f: f64) {
+        let x = shortest(f).abs();
+        for sig in 1..=14 {
+            let d = to_decimal(&Number::Float(f), sig, 10).unwrap();
+            assert_eq!(
+                (d.digits, d.exp),
+                round_sig(&x, sig),
+                "{f:e} to {sig} digits"
+            );
+        }
+    }
+
+    #[test]
+    fn rounding_a_float_needs_no_shortest_decimal() {
+        // Ties and the floats either side of them: 1.5, 0.15, 12.25, ….
+        for m in 1..300u32 {
+            for j in 1..6 {
+                let f = f64::from(10 * m + 5) / 10f64.powi(j);
+                for g in [
+                    f,
+                    f64::from_bits(f.to_bits() - 1),
+                    f64::from_bits(f.to_bits() + 1),
+                ] {
+                    same_rounding(g);
+                    same_rounding(-g);
+                }
+            }
+        }
+        // Results of arithmetic, which need 16 or 17 digits.
+        for i in 1..=1000 {
+            same_rounding(f64::from(i).sqrt() * 10f64.powi(i % 17 - 8));
+            same_rounding(f64::from(i) * 1.234_567_891_011e-3 * 10f64.powi(i % 13 - 6) / 7.0);
         }
     }
 

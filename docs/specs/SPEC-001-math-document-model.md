@@ -592,6 +592,7 @@ Further rules:
   3. mark the region and all transitive dependents **dirty**;
   4. recompute dirty regions **in reading order**, skipping any whose evaluation key is unchanged (memo hit).
 - A reading-order change (moving a canvas region) re-resolves every region at or after the earliest affected position.
+- **Implementation (2026-12-09).** The engine does not store the graph. It keeps a memo of the last evaluation, per settings: each region with its result and the names it defined, keyed by its text, its result unit and its inputs (the bindings of the names it uses, functions by identity). Every region is visited in reading order; one whose key is unchanged takes its result from the memo and re-binds its names. Because a region's inputs are what the regions above left, this skips exactly the regions steps 1–3 would leave clean. Steps of working (`=`/`≈`/`⇔` lines) are always evaluated: they read the region above and the numbers typed above. A memo result is always identical to a fresh evaluation's.
 
 ### 7.4 Async, cancellation, determinism
 

@@ -686,8 +686,8 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Scrubbing:** Alt+drag on any number in a calculation scrubs it, about 1% of its size per pixel.
 - **Visible change:** results whose line did not change but whose value did flash (an outline instead with reduced motion). A "N values changed" pill steps through them.
 - **Dependencies:** the engine reports what each line defines and uses (`defines`, `uses`, `input` per sheet line; bound variables excluded). With the caret on a line, its inputs (upstream, blue) and its uses (downstream, orange, until a name is redefined) are marked. A result's ▾ menu has **Why this value?**, the chain of definitions behind it with their values.
-- **Speed:** the whole page is still re-evaluated on each change. A 500-line sheet takes 8 ms in the engine (`cargo run --release -p lemma-core --example sheet_speed`), and the browser smoke test measures top input → last dependent repainted at about 53 ms median and 65 ms p95. Plots follow a deferred copy of the page and keep their curves when their inputs did not change, so results paint first.
-- **Not yet:** greying dependents while a value is mid-typing, margin arrows, display units kept when an input's unit changes, and the reactive DAG (§7.3), which becomes necessary when sheets outgrow the budget.
+- **Speed:** each change re-evaluates only the lines it affects (stage 27, below); the rest come from a memo. A 500-line sheet whose top input every line uses takes about 14 ms in the engine afresh (`cargo run --release -p lemma-core --example sheet_speed`), and the browser smoke test measures top input → last dependent repainted at about 53 ms median and 65 ms p95. Plots follow a deferred copy of the page and keep their curves when their inputs did not change, so results paint first.
+- **Not yet:** greying dependents while a value is mid-typing, margin arrows, display units kept when an input's unit changes, and plots, which still evaluate the whole page for their scope.
 
 #### Numeric solvers (owned in Rust)
 
@@ -834,6 +834,15 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 - **Cost:** about 11 KB of engine. The engine is 550.5 KB, under the 600 KB budget.
 
 **Status (2026-12-09): engine size (stage 26).** Rust's float printer is no longer linked into the engine: display rounding starts from a shortest decimal found with exact rationals (the same digits as Rust's), messages use `float_text`, and the plot JSON is written from whole numbers. The engine is 532.1 KB (−18.4 KB). Measurements and what did not help are in [ADR-0002](adr/0002-units-engine.md) (note of 2026-12-09).
+
+**Status (2026-12-09): reactive engine (stage 27).** Recomputation follows SPEC-001 §7.3 by memo rather than an explicit graph:
+- **What is reused:** the engine keeps, per settings, each line of the last evaluation with its result and the names it defined. A line is evaluated again only if its text, its result unit or one of its inputs changed: an input is a name it uses, compared by value (a function by its definition). Since a line's inputs are what the lines above left, an edit dirties exactly its dependents; lines are still visited in reading order, an unchanged one costing a lookup.
+- **Not reused:** steps of working (`= …`, `⇔ …`): they read the line above and every number typed above. Globals (`≡`) are evaluated first as before.
+- **In the app:** the WebAssembly engine keeps one memo, so typing in a line re-evaluates that line and what uses it. The app's two passes (results first, then substitution lines) have a table each.
+- **Speed** (release build, `sheet_speed`): an edit near the bottom of a 500-line sheet 14 → 6 ms (half of it reading the text); of a sheet of 40 integrals and 40 solve blocks 12.5 → 1.6 ms. An edit that every line depends on costs about 10% more than without the memo (13.4 → 14.8 ms).
+- **Checked:** every line of the 200 reference worksheets and of 14 tricky sheets (redefinitions, functions and what they capture, solve blocks, steps, globals) is changed, removed and moved, in four settings, with one memo throughout: each result is the same as a fresh evaluation's (`tests/conformance/tests/memo.rs`).
+- **Also:** display rounding of a float no longer runs the exact shortest-decimal search of stage 26 when it cannot change the digits (a decimal of up to 15 digits found in float arithmetic; otherwise the float's exact value is rounded, which gives the same digits to 14 or fewer). Stage 26 had made a 500-line sheet about 30% slower; this takes it back to before.
+- **Cost:** about 11 KB of engine (the memo's tables); the engine is 542.8 KB. A first version keyed the settings by their `Debug` text, which linked Rust's float printer back in (+37 KB); they are now compared as values ([ADR-0002](adr/0002-units-engine.md), note of 2026-12-09).
 
 #### Steps engine (`lemma-steps`, Rust)
 

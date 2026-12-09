@@ -76,3 +76,5 @@ Measured with function names kept (the per-function sizes grouped by crate): the
 - The plot JSON writes its 6-digit numbers from a whole number and a power of ten.
 
 The shipped engine went from 550.5 KB to **532.1 KB**. Tried and not kept: `BTreeMap` instead of `HashMap` (removes `hashbrown` but adds more B-tree code for the new key types: 548 KB); fat LTO (−0.2 KB); `opt-level = "s"` (658 KB). To find what pulls in a piece of `core`, emit LLVM IR for each engine crate (`cargo rustc -p <crate> --lib --target wasm32-unknown-unknown --profile wasm-release -- --emit=llvm-ir`) and look for the functions that refer to it: scanning the binary for table indices finds string lengths and enum tags too.
+
+Stage 27 (reactive engine) adds about 11 KB: **542.8 KB**. Its first version keyed a memo by `format!("{settings:?}")`, and `Debug` on a struct with an `f64` inside links the float printer back in (+37 KB). Any `{:?}` or `{}` of a float, also derived `Debug` used at run time, has this cost; compare values instead.

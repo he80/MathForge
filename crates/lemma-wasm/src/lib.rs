@@ -3,7 +3,7 @@
 
 use lemma_core::pretty::Pretty;
 use lemma_core::units::suggest_units;
-use lemma_core::{LineKind, Settings, evaluate_sheet as core_sheet};
+use lemma_core::{LineKind, Memo, Settings, evaluate_sheet as core_sheet, evaluate_sheet_memo};
 use wasm_bindgen::prelude::*;
 
 /// Engine version string, shown in the app's About box.
@@ -138,6 +138,10 @@ fn json_pretty(out: &mut String, p: &Pretty) {
     }
 }
 
+thread_local! {
+    static MEMO: std::cell::RefCell<Memo> = std::cell::RefCell::new(Memo::default());
+}
+
 /// Evaluates a whole calc sheet (one region per line).
 ///
 /// `unit_system` is `SI`, `SI-mm` or `US`; `mode` is `student` or `engineer`. Returns a JSON
@@ -164,7 +168,9 @@ pub fn evaluate_sheet_with(source: &str, unit_system: &str, mode: &str, working:
         "off" => settings.working = false,
         _ => {}
     }
-    let lines = core_sheet(source, &settings);
+    // The app evaluates one sheet at a time: lines it did not touch, whose inputs are
+    // unchanged, are taken from the memo of the evaluations before (SPEC-001 §7.3).
+    let lines = MEMO.with(|m| evaluate_sheet_memo(source, &settings, &mut m.borrow_mut()));
     let mut out = String::from("[");
     for (i, l) in lines.iter().enumerate() {
         if i > 0 {

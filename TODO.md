@@ -14,7 +14,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Reactive engine: re-evaluate only what a change affects
 - [ ] Undo as an op log with transactions (SPEC-001 §9), replacing the snapshot history
 - [ ] Auto-plot as a notebook setting (`settings.autoPlot`), not only a playground preference
 - [ ] Faster plots: compile functions to a closure for sampling
@@ -94,3 +93,9 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       default-guess warning when the equation has one solution
 - [x] 26. Engine size: Rust's float printer (about 20 KB) is no longer linked in; shortest
       decimals from exact rationals, the same digits as Rust's. Engine 550.5 → 532.1 KB
+- [x] 27. Reactive engine: a line whose text, result unit, settings and inputs (the values of the
+      names it uses) are unchanged is taken from a memo of the evaluation before, not evaluated
+      again (SPEC-001 §7.3). An edit near the bottom of a sheet of integrals and solve blocks:
+      12.5 → 1.6 ms. Every edit of the 200 reference worksheets gives what a fresh evaluation
+      gives. Also: floats are rounded for display without the slow exact shortest-decimal search
+      where it cannot change the digits (stage 26 had made sheets about 30% slower)

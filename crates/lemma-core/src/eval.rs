@@ -1,7 +1,8 @@
 //! Evaluator: SSA name resolution, globals, user functions, units (SPEC-001 §7).
 //!
-//! This is a direct AST interpreter. Static dimension inference (§6.6) and the reactive DAG
-//! (§7.3) come later; dimension errors are currently found while evaluating.
+//! This is a direct AST interpreter. Static dimension inference (§6.6) comes later; dimension
+//! errors are currently found while evaluating. Recomputation (§7.3) is by memo: a [`Memo`]
+//! kept between evaluations skips each line whose text, result unit and inputs are unchanged.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -36,7 +37,7 @@ pub enum Mode {
 pub use crate::diag::ENGINEER_ERRORS as ENGINEER_PROMOTED;
 
 /// Notebook settings relevant to evaluation and display.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Unit system for display and variant resolution.
     pub system: System,
@@ -165,6 +166,138 @@ struct FuncDef {
 enum Binding {
     Value(Value),
     Errored,
+}
+
+/// The same input to a line: equal quantities and truth values, the same function definition.
+impl PartialEq for Binding {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Binding::Errored, Binding::Errored) => true,
+            (Binding::Value(Value::Q(a)), Binding::Value(Value::Q(b))) => a == b,
+            (Binding::Value(Value::Bool(a)), Binding::Value(Value::Bool(b))) => a == b,
+            (Binding::Value(Value::Func(a)), Binding::Value(Value::Func(b))) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// A name as a line sees it, or leaves it: its binding and the text its value shows.
+type NameState = (String, Option<Binding>, Option<String>);
+
+fn name_states(names: &[String], env: &Env, shown: &HashMap<String, String>) -> Vec<NameState> {
+    names
+        .iter()
+        .map(|n| (n.clone(), env.vars.get(n).cloned(), shown.get(n).cloned()))
+        .collect()
+}
+
+/// Results of earlier evaluations, kept between them so that a line whose text, result unit
+/// and inputs (the values of the names it uses) are unchanged is not evaluated again
+/// (SPEC-001 §7.3). Each line is still visited in reading order; an unchanged one costs a
+/// lookup. Only the last evaluation's lines are kept, per settings.
+#[derive(Default)]
+pub struct Memo {
+    /// One table per settings, most recently used first; at most four.
+    tables: Vec<(Settings, MemoTable)>,
+    reused: usize,
+}
+
+impl Memo {
+    /// Lines the last evaluation took from the memo instead of evaluating them.
+    pub fn reused(&self) -> usize {
+        self.reused
+    }
+
+    fn table(&mut self, settings: &Settings) -> &mut MemoTable {
+        match self.tables.iter().position(|t| t.0 == *settings) {
+            Some(k) => {
+                let t = self.tables.remove(k);
+                self.tables.insert(0, t);
+            }
+            None => {
+                self.tables
+                    .insert(0, (settings.clone(), MemoTable::default()));
+                self.tables.truncate(4);
+            }
+        }
+        let t = &mut self.tables[0].1;
+        t.old = std::mem::take(&mut t.new);
+        t
+    }
+}
+
+#[derive(Default)]
+struct MemoTable {
+    /// Entries of the evaluation before, by line text.
+    old: HashMap<String, Vec<MemoEntry>>,
+    /// Entries of this evaluation.
+    new: HashMap<String, Vec<MemoEntry>>,
+}
+
+#[derive(Clone)]
+struct MemoEntry {
+    unit: Option<String>,
+    /// Whether the line heads steps of working.
+    head: bool,
+    inputs: Vec<NameState>,
+    result: RegionResult,
+    /// The names the line defines, as it leaves them.
+    effects: Vec<NameState>,
+}
+
+impl MemoTable {
+    fn find(
+        &self,
+        text: &str,
+        unit: Option<&str>,
+        head: bool,
+        inputs: &[NameState],
+    ) -> Option<MemoEntry> {
+        [&self.new, &self.old]
+            .iter()
+            .filter_map(|m| m.get(text))
+            .flatten()
+            .find(|e| e.unit.as_deref() == unit && e.head == head && e.inputs == inputs)
+            .cloned()
+    }
+
+    fn keep(&mut self, text: &str, e: MemoEntry) {
+        let list = self.new.entry(text.to_string()).or_default();
+        if !list
+            .iter()
+            .any(|x| x.unit == e.unit && x.head == e.head && x.inputs == e.inputs)
+        {
+            list.push(e);
+        }
+    }
+}
+
+/// The names a line reads and the names it defines, for lines worth keeping in the memo.
+/// Steps of working are not kept: they read the line above and every number typed above.
+fn memo_names(r: &Region) -> Option<(Vec<String>, Vec<String>)> {
+    match r {
+        Region::Define { name, expr, .. } => {
+            let mut reads = expr.free_names();
+            reads.push(name.clone());
+            Some((reads, vec![name.clone()]))
+        }
+        Region::Solve {
+            unknowns,
+            constraints,
+        } => {
+            let writes: Vec<String> = unknowns.iter().map(|u| u.0.clone()).collect();
+            let mut reads = writes.clone();
+            for e in constraints
+                .iter()
+                .chain(unknowns.iter().filter_map(|u| u.1.as_ref()))
+            {
+                reads.extend(e.free_names());
+            }
+            Some((reads, writes))
+        }
+        Region::Evaluate(e) => Some((e.free_names(), Vec::new())),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2165,7 +2298,18 @@ pub fn evaluate_regions_with_units(
     result_units: &[Option<String>],
     settings: &Settings,
 ) -> Vec<RegionResult> {
-    run(regions, result_units, settings).0
+    run(regions, result_units, settings, None).0
+}
+
+/// [`evaluate_regions_with_units`], reusing the results of earlier evaluations kept in `memo`
+/// for lines whose text, result unit and inputs are unchanged, and keeping this one's.
+pub fn evaluate_regions_memo(
+    regions: &[String],
+    result_units: &[Option<String>],
+    settings: &Settings,
+    memo: &mut Memo,
+) -> Vec<RegionResult> {
+    run(regions, result_units, settings, Some(memo)).0
 }
 
 /// The names defined after evaluating regions in reading order, for evaluating further
@@ -2179,7 +2323,7 @@ pub struct Scope {
 /// The scope after `regions` (SPEC-001 §7.2).
 pub fn scope_after(regions: &[String], settings: &Settings) -> Scope {
     Scope {
-        env: run(regions, &[], settings).1,
+        env: run(regions, &[], settings, None).1,
         settings: settings.clone(),
     }
 }
@@ -2258,7 +2402,13 @@ fn run(
     regions: &[String],
     result_units: &[Option<String>],
     settings: &Settings,
+    mut memo: Option<&mut Memo>,
 ) -> (Vec<RegionResult>, Env) {
+    let mut reused = 0;
+    let mut table = memo.as_deref_mut().map(|m| m.table(settings));
+    // The line being evaluated, to keep in the memo once done: its index, entry so far, and
+    // the names it defines.
+    let mut pending: Option<(usize, MemoEntry, Vec<String>)> = None;
     let parsed: Vec<_> = regions.iter().map(|s| parse_region(s)).collect();
     let mut results = vec![RegionResult::default(); regions.len()];
     let mut env = Env::default();
@@ -2303,6 +2453,11 @@ fn run(
         _ => None,
     };
     for (i, p) in parsed.iter().enumerate() {
+        if let (Some(t), Some((k, mut e, writes))) = (table.as_deref_mut(), pending.take()) {
+            e.result = results[k].clone();
+            e.effects = name_states(&writes, &env, &shown);
+            t.keep(&regions[k], e);
+        }
         let prev = std::mem::replace(
             &mut chain,
             match p {
@@ -2325,6 +2480,35 @@ fn run(
             && !matches!(p, Ok(Region::Step { .. }))
             && matches!(parsed.get(i + 1), Some(Ok(Region::Step { .. })));
         let unit = result_units.get(i).and_then(|u| u.as_deref());
+        if let (Some(t), Ok(Some((reads, writes)))) =
+            (table.as_deref_mut(), p.as_ref().map(memo_names))
+        {
+            let inputs = name_states(&reads, &env, &shown);
+            if let Some(e) = t.find(&regions[i], unit, head, &inputs) {
+                results[i] = e.result.clone();
+                for (n, b, s) in &e.effects {
+                    match b {
+                        Some(b) => env.vars.insert(n.clone(), b.clone()),
+                        None => env.vars.remove(n),
+                    };
+                    match s {
+                        Some(s) => shown.insert(n.clone(), s.clone()),
+                        None => shown.remove(n),
+                    };
+                }
+                t.keep(&regions[i], e);
+                reused += 1;
+                continue;
+            }
+            let e = MemoEntry {
+                unit: unit.map(str::to_string),
+                head,
+                inputs,
+                result: RegionResult::default(),
+                effects: Vec::new(),
+            };
+            pending = Some((i, e, writes));
+        }
         let mut cx = Ctx {
             settings,
             diags: Vec::new(),
@@ -2657,6 +2841,14 @@ fn run(
                 r.messages.clear();
             }
         }
+    }
+    if let (Some(t), Some((k, mut e, writes))) = (table, pending) {
+        e.result = results[k].clone();
+        e.effects = name_states(&writes, &env, &shown);
+        t.keep(&regions[k], e);
+    }
+    if let Some(m) = memo {
+        m.reused = reused;
     }
     (results, env)
 }

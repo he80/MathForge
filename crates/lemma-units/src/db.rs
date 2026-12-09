@@ -98,7 +98,7 @@ pub struct Variant {
 }
 
 /// Notebook settings that affect unit resolution.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UnitContext {
     /// The notebook uses the US unit system (variant names resolve to US meanings).
     pub us_system: bool,

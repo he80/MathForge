@@ -24,7 +24,7 @@ use lemma_units::db;
 
 use crate::RegionResult;
 use crate::ast::{Expr, Region};
-use crate::eval::{Settings, evaluate_regions_with_units};
+use crate::eval::{Memo, Settings, evaluate_regions_memo, evaluate_regions_with_units};
 use crate::linear::{is_builtin_fn, parse_region};
 
 /// What a sheet line is.
@@ -443,6 +443,16 @@ struct Prepared {
 /// Evaluates a calc sheet. Returns one entry per input line (blank lines included), so a UI
 /// can align results with the text.
 pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
+    sheet_lines(text, settings, None)
+}
+
+/// [`evaluate_sheet`], reusing the results kept in `memo` by earlier evaluations for lines whose
+/// text, result unit and inputs are unchanged (SPEC-001 §7.3). An app keeps one memo per sheet.
+pub fn evaluate_sheet_memo(text: &str, settings: &Settings, memo: &mut Memo) -> Vec<SheetLine> {
+    sheet_lines(text, settings, Some(memo))
+}
+
+fn sheet_lines(text: &str, settings: &Settings, memo: Option<&mut Memo>) -> Vec<SheetLine> {
     let Prepared {
         mut lines,
         regions,
@@ -450,10 +460,11 @@ pub fn evaluate_sheet(text: &str, settings: &Settings) -> Vec<SheetLine> {
         region_line,
         ..
     } = prepare(text, settings);
-    for (k, r) in evaluate_regions_with_units(&regions, &units, settings)
-        .into_iter()
-        .enumerate()
-    {
+    let results = match memo {
+        Some(m) => evaluate_regions_memo(&regions, &units, settings, m),
+        None => evaluate_regions_with_units(&regions, &units, settings),
+    };
+    for (k, r) in results.into_iter().enumerate() {
         let line = &mut lines[region_line[k]];
         // An equation solved on its line reads like a solve block: `x = 2`.
         if r.solved_for.is_some() {

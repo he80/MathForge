@@ -15,11 +15,14 @@ pub mod sheet;
 
 pub use diag::Severity;
 pub use eval::{
-    Binder, Mode, Scope, Settings, evaluate_regions, evaluate_regions_with_units, scope_after,
+    Binder, Memo, Mode, Scope, Settings, evaluate_regions, evaluate_regions_memo,
+    evaluate_regions_with_units, scope_after,
 };
 pub use lemma_tree as tree;
 pub use lemma_units as units;
-pub use sheet::{LineKind, SheetLine, SheetScope, evaluate_sheet, sheet_scope};
+pub use sheet::{
+    LineKind, SheetLine, SheetScope, evaluate_sheet, evaluate_sheet_memo, sheet_scope,
+};
 
 /// Engine version, recorded in evaluation keys and `cache/results.json`.
 pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
