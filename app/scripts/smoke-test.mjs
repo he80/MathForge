@@ -829,6 +829,7 @@ try {
       lines: frames[0]?.querySelector('textarea').value.split('\\n').slice(1, 3) ?? [],
       boxes: document.querySelectorAll('.frame').length,
       undo: !document.querySelector('.history-buttons button[aria-label="Undo"]').disabled,
+      undoTitle: document.querySelector('.history-buttons button[aria-label="Undo"]').title,
       focused: document.activeElement === frames[0]?.querySelector('textarea'),
     };
   }`;
@@ -879,6 +880,10 @@ try {
   );
   check(hist.undo1.focused, "after an undo the caret is back in the box that changed");
   check(hist.deleted.boxes === hist.redo.boxes - 1 && hist.restored.boxes === hist.redo.boxes, "Ctrl+Z brings a deleted box back");
+  check(
+    hist.edited.undoTitle === "Undo typing (Ctrl+Z)" && hist.deleted.undoTitle === "Undo delete box (Ctrl+Z)",
+    "the Undo button says what it undoes (transactions of SPEC-001 §9 ops)",
+  );
   check(!hist.otherPage.undo, "loading another page starts a fresh history");
 
   // 20. Engineer mode shows each result in a second unit system too (dual units).

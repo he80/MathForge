@@ -96,6 +96,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - run: npm test
       - run: npm run playground
       - name: Build the CLI (for the browser → CLI file cross-check)
         run: cargo build -p lemma-cli

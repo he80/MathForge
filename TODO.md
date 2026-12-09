@@ -14,7 +14,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Undo as an op log with transactions (SPEC-001 §9), replacing the snapshot history
 - [ ] Auto-plot as a notebook setting (`settings.autoPlot`), not only a playground preference
 - [ ] Faster plots: compile functions to a closure for sampling
 - [ ] Symbolic backend (simplify, solve, diff, integrate)
@@ -99,3 +98,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       12.5 → 1.6 ms. Every edit of the 200 reference worksheets gives what a fresh evaluation
       gives. Also: floats are rounded for display without the slow exact shortest-decimal search
       where it cannot change the digits (stage 26 had made sheets about 30% slower)
+- [x] 28. Undo as an op log (SPEC-001 §9): each change of the page is a transaction of ops
+      (create, delete, move, props, a text splice, reorder) with an actor and a label, undone by
+      applying the inverse ops; no more copies of the whole page. The Undo button says what it
+      undoes ("Undo typing"). `npm test` checks 1000 random changes and 50 random histories

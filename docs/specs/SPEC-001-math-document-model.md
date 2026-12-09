@@ -740,6 +740,7 @@ Examples:
 - **Transaction** = `{txId: ULID, actor, time, label, ops[]}`. A transaction is the undo unit.
 - Consecutive typing in one Row within 1 s coalesces into one transaction.
 - The pixel eraser is `RemoveStrokes` + `AddStrokes` (the split halves) in one transaction.
+- **Implementation (2026-12-09).** The playground (`app/src/history.ts`) records `CreateRegion`, `DeleteRegion`, `MoveRegion` (place and width), `SetRegionProps`, a reorder of its region list, and, for a box that holds text, a `Splice` of that text (the math tree comes with the structured editor). It derives the ops from the page before and after each change, so every way of editing is recorded. The 1 s coalescing applies to any change of the same kind to the same regions (moves however long the drag, typing at most 4 s); 200 transactions are kept.
 
 ### 9.4 Sync-readiness constraints
 

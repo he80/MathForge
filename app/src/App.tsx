@@ -32,7 +32,7 @@ import {
 import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
-import { changeKey, emptyHistory, firstDifference, record, redo as redoStep, undo as undoStep, type History } from "./history";
+import { emptyHistory, firstDifference, nextLabel, record, redo as redoStep, undo as undoStep, type History } from "./history";
 import { dependencyMarks, flatten, inputs as findInputs, lineKey, replaceInLine, upstream } from "./whatIf";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
@@ -618,9 +618,14 @@ export function App() {
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
 
-  // ---- Undo / redo for the whole page ----
-  const history = useRef<History<Box[]>>(emptyHistory());
-  const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
+  // ---- Undo / redo for the whole page: an op log of transactions (SPEC-001 §9) ----
+  const history = useRef<History<Box>>(emptyHistory());
+  const [historySize, setHistorySize] = useState<{ past: number; future: number; undo: string | null; redo: string | null }>({
+    past: 0,
+    future: 0,
+    undo: null,
+    redo: null,
+  });
   const previousBoxes = useRef(boxes);
   const restoring = useRef(false);
   const pageReplaced = useRef(false);
@@ -635,9 +640,10 @@ export function App() {
     } else if (restoring.current) {
       restoring.current = false;
     } else {
-      record(h, before, changeKey(before, boxes), Date.now());
+      record(h, before, boxes, Date.now());
     }
-    setHistorySize({ past: history.current.past.length, future: history.current.future.length });
+    const { past, future } = history.current;
+    setHistorySize({ past: past.length, future: future.length, undo: nextLabel(past), redo: nextLabel(future) });
   }, [boxes]);
   /** After an undo or redo: the caret where the text changed, in the box that changed. */
   const placeCaret = (from: Box[], to: Box[]) => {
@@ -939,10 +945,10 @@ export function App() {
           <span className="logo">∑</span>
           <span className="name">MathForge</span>
           <span className="history-buttons">
-            <button className="ghost" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={historySize.past === 0} onClick={undoPage}>
+            <button className="ghost" title={historySize.undo ? `Undo ${historySize.undo} (Ctrl+Z)` : "Undo (Ctrl+Z)"} aria-label="Undo" disabled={historySize.past === 0} onClick={undoPage}>
               ↶
             </button>
-            <button className="ghost" title="Redo (Ctrl+Y)" aria-label="Redo" disabled={historySize.future === 0} onClick={redoPage}>
+            <button className="ghost" title={historySize.redo ? `Redo ${historySize.redo} (Ctrl+Y)` : "Redo (Ctrl+Y)"} aria-label="Redo" disabled={historySize.future === 0} onClick={redoPage}>
               ↷
             </button>
           </span>
@@ -1220,7 +1226,7 @@ export function App() {
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off).</li>
-              <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step.</li>
+              <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units. A derivative has <b>▸ steps</b> too: the definition of <code>w</code> put in, then the sum, product, quotient, power and chain rules one at a time, each checked against the value.</li>
