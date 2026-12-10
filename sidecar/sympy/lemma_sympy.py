@@ -69,7 +69,8 @@ def to_sympy(t, symbols):
         if name == "e":
             return sp.E
         if name not in symbols:
-            symbols[name] = sp.Symbol(name, real=True)
+            # `⟨m⟩`: a base unit (positive, so √(⟨m⟩²) is ⟨m⟩).
+            symbols[name] = sp.Symbol(name, positive=True) if name.startswith("⟨") else sp.Symbol(name, real=True)
         return symbols[name]
     if head == "Fn":
         f = FUNCS.get(args[0])
@@ -156,32 +157,48 @@ def from_sympy(e):
 
 def handle(req):
     symbols = {}
+    # Units: `scale` says which names stand for a quantity, and its coherent SI unit as a
+    # product of base-unit symbols (`⟨m⟩`). Here each such name is its magnitude times the unit,
+    # so units typed in the formula (sent as factor × unit symbols) combine with the names. The
+    # answer is turned back (magnitude → name / unit) and tidied once more.
+    scale = {}
+    for name, t in (req.get("scale") or {}).items():
+        s = symbols.setdefault(name, sp.Symbol(name, real=True))
+        scale[s] = to_sympy(t, symbols)
     expr = to_sympy(req["expr"], symbols)
+    expr = expr.xreplace({s: s * u for s, u in scale.items()})
+
+    def back(r):
+        return r.xreplace({s: s / u for s, u in scale.items()})
+
     op = req["op"]
     var = req.get("var")
     v = None
+    uv = 1
     if var:
         v = symbols.get(var) or sp.Symbol(var, real=True)
+        uv = scale.get(v, 1)
     if op == "simplify":
-        return {"result": from_sympy(sp.simplify(expr))}
+        return {"result": from_sympy(sp.simplify(back(sp.simplify(expr))))}
     if op == "expand":
-        return {"result": from_sympy(sp.expand(expr))}
+        return {"result": from_sympy(sp.expand(back(sp.expand(expr))))}
     if op == "factor":
-        return {"result": from_sympy(sp.factor(expr))}
+        return {"result": from_sympy(sp.factor(back(sp.factor(expr))))}
     if op == "diff":
-        return {"result": from_sympy(sp.simplify(sp.diff(expr, v)))}
+        # d/dx where x = magnitude · unit: divide by the unit.
+        return {"result": from_sympy(sp.simplify(back(sp.diff(expr, v)) / uv))}
     if op == "integrate":
         r = sp.integrate(expr, v)
         if r.has(sp.Integral):
             raise Unsupported("this integral (no closed form found)")
-        return {"result": from_sympy(sp.simplify(r))}
+        return {"result": from_sympy(sp.simplify(back(r) * uv))}
     if op == "solve":
         eq = expr if isinstance(expr, sp.Equality) else sp.Eq(expr, 0)
         sols = sp.solve(eq, v, dict=False)
         out = []
         for s in sols:
             try:
-                out.append(from_sympy(sp.simplify(s)))
+                out.append(from_sympy(sp.simplify(back(s) * uv)))
             except Unsupported:
                 pass  # a complex solution: left out
         return {"results": out}

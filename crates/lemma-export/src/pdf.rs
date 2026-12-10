@@ -1453,7 +1453,7 @@ mod tests {
     #[test]
     fn every_symbol_the_engine_writes_has_a_glyph() {
         let fonts = Fonts::new();
-        let symbols = "abcxyzABCXYZ0123456789 .,;:()[]{}+−-·×÷/=≈≠≤≥<>⇔→←√∫∑Σπσδεμµλθφωαβγ°′″\
+        let symbols = "abcxyzABCXYZ0123456789 .,;:()[]{}+−-·×÷/=≈≠≤≥<>⇔⇒→←√∫∑Σπσδεμµλθφωαβγ°′″\
                        ⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉✓✗□•%Δ∞|‰€";
         let missing: String = symbols
             .chars()

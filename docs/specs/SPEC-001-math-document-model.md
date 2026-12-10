@@ -397,6 +397,7 @@ constraint  := relation                      (only inside solve blocks, §8)
 ```
 
 - `props.symbolic`: `{op: "simplify" | "expand" | "factor" | "solve" | "diff" | "integrate" | "series" | "substitute", vars?: [...], extra?: {...}}`.
+- **As built (stage 34), linear text:** a line ending in `->` or `→` is `symbolic`. With no `props.symbolic`, the operation is the outer call when it names one (`expand(e) ->`, `factor(e)`, `simplify(e)`, `diff(e, x)`, `integrate(e, x)`, `solve(a = b, x)`), else `simplify`. User functions defined above are put in before the backend sees the formula. The result is an output (not tree content), as for `=`; the reader marks the line `I-SYMBOLIC` and a reader that has a backend replaces that with the answer, or `W-SYMBOLIC`. Exam mode gives no symbolic results.
 - **Editor convenience (not grammar):** typing `=` directly after an identifier that is undefined at that position converts the `=` into `≔`. Backspace reverts it.
 - Inside solve-block constraint rows, typed `=` is inserted as `⩵`.
 - **Function pattern:** typing `y = expr` where `y` is undefined and `expr` contains **exactly one** undefined name `x` (not a unit, not a built-in) converts the region to `y(x) ≔ expr`. Backspace reverts.
@@ -543,6 +544,8 @@ Severity: **E** error (region not evaluated), **W** warning (evaluated, flagged)
 | `I-UNIT-VARIANT` | I | Ambiguous-name unit resolved to its default variant (e.g. `gal` → US gallon) |
 | `I-SOLVE-OTHER-ROOT` | I | A one-equation solve block's quadratic has another real solution; the message gives a guess that leads to it |
 | `I-COMPLEX-RESULT` | I | Real-looking input produced a complex result |
+| `I-SYMBOLIC` | I | A symbolic line (`… →`) waiting for a symbolic backend (the reader has none) |
+| `W-SYMBOLIC` | W | A symbolic line has no result: no backend (Python with SymPy), mixed kinds of quantity, Exam mode, or the answer failed the numeric check |
 | `E-INK-UNCONFIRMED` | E | Handwritten region below the recognition-confidence gate, or top-2 candidates disagree; waits for a one-tap confirmation before evaluating |
 | `E-PLOT-DIM-MISMATCH` | E | A plot's traces show more than two dimensions (the first goes on the left axis, the second on the right axis) |
 | `E-PLOT-LOG` | E | A log axis would have to show zero or less (a range starting at 0), or uses a unit with a shifted zero (°C) |

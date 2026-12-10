@@ -69,6 +69,106 @@ pub struct SheetLine {
     pub uses: Vec<String>,
     /// A plain input: a name defined as a typed number (`L = 2.5 m`), for the Inputs panel.
     pub input: bool,
+    /// A symbolic line (`expand((x + 1)²) ->`): what to ask a symbolic backend, which the engine
+    /// does not have (see [`symbolic_requests`]).
+    pub symbolic: Option<SymbolicAsk>,
+}
+
+/// The operations a symbolic line can name.
+pub const SYMBOLIC_OPS: [&str; 6] = ["simplify", "expand", "factor", "diff", "integrate", "solve"];
+
+/// What a symbolic line asks: `op` of the expression `body` (by `var`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolicAsk {
+    /// One of [`SYMBOLIC_OPS`]; a line without one is `simplify`.
+    pub op: String,
+    /// The expression, as the engine reads it (units bracketed).
+    pub body: String,
+    /// The variable, if the line names one (`diff(…, x)`).
+    pub var: Option<String>,
+    /// How many statements of the sheet come before the line (its scope).
+    before: usize,
+    /// The backend's answer as a display tree, once a front end has one (`result.display` has
+    /// its text).
+    pub answer: Option<crate::pretty::Pretty>,
+}
+
+/// A symbolic line ready for a backend: functions defined above put in, and the dimension of
+/// each name that has a value above (names without one are plain numbers).
+#[derive(Clone, Debug)]
+pub struct SymbolicRequest {
+    /// The line's index in the sheet.
+    pub line: usize,
+    /// One of [`SYMBOLIC_OPS`].
+    pub op: String,
+    /// The expression, with user functions put in.
+    pub expr: Expr,
+    /// The variable, if the line names one.
+    pub var: Option<String>,
+    /// Dimensions of the names defined above.
+    pub dims: std::collections::HashMap<String, lemma_units::Dim>,
+}
+
+/// The symbolic lines of a sheet, each with its scope's functions put in.
+pub fn symbolic_requests(
+    text: &str,
+    settings: &Settings,
+) -> Vec<Result<SymbolicRequest, (usize, String)>> {
+    let p = prepare(text, settings);
+    let mut out = Vec::new();
+    for (i, l) in p.lines.iter().enumerate() {
+        let Some(a) = &l.symbolic else { continue };
+        if settings.exam {
+            out.push(Err((i, "Exam mode: no symbolic results".to_string())));
+            continue;
+        }
+        let scope = crate::eval::scope_after(&p.regions[..a.before], settings);
+        let expr = match parse_region(&a.body) {
+            Ok(Region::Evaluate(e) | Region::Display(e)) => e,
+            _ => {
+                out.push(Err((i, "the line could not be read".to_string())));
+                continue;
+            }
+        };
+        let (_, inner, _) = symbolic_parts(&expr);
+        let Some(expr) = scope.inline(&inner) else {
+            out.push(Err((
+                i,
+                "a function used here can't be put in (it calls itself, or holds a sum or an integral)"
+                    .to_string(),
+            )));
+            continue;
+        };
+        let dims = expr
+            .free_names()
+            .into_iter()
+            .chain(a.var.clone())
+            .filter_map(|n| scope.quantity(&n).map(|q| (n, q.dim)))
+            .collect();
+        out.push(Ok(SymbolicRequest {
+            line: i,
+            op: a.op.clone(),
+            expr,
+            var: a.var.clone(),
+            dims,
+        }));
+    }
+    out
+}
+
+/// `expand(e)` → (`expand`, e, None); `diff(e, x)` → (`diff`, e, Some(x)); anything else is
+/// simplified.
+fn symbolic_parts(e: &Expr) -> (String, Expr, Option<String>) {
+    if let Expr::ApplyOrMul(name, args) | Expr::Call(name, args) = e
+        && SYMBOLIC_OPS.contains(&name.as_str())
+    {
+        match args.as_slice() {
+            [a] => return (name.clone(), a.clone(), None),
+            [a, Expr::Ident(v)] => return (name.clone(), a.clone(), Some(v.clone())),
+            _ => {}
+        }
+    }
+    ("simplify".into(), e.clone(), None)
 }
 
 /// `2.5`, `−3`, `2.5[m]`: a typed value, not a calculation.
@@ -586,6 +686,7 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             defines: Vec::new(),
             uses: Vec::new(),
             input: false,
+            symbolic: None,
         };
         if line.is_empty() {
             lines.push(entry);
@@ -658,6 +759,7 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
                     defines: Vec::new(),
                     uses: Vec::new(),
                     input: false,
+                    symbolic: None,
                 };
                 if kind == LineKind::Constraint {
                     match constraint_expr(&bodies[k]) {
@@ -672,6 +774,62 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
                 }
                 lines.push(m);
             }
+            continue;
+        }
+        // A symbolic line: `expand((x + 1)²) ->`, `diff(w(x), x) →` (BLUEPRINT §2.3). The
+        // engine shows the formula; a symbolic backend outside it gives the result.
+        if let Some(rest) = line.strip_suffix("->").or_else(|| line.strip_suffix('→')) {
+            let body = bracket_quantities(rest.trim(), &defined, settings);
+            match parse_region(&body) {
+                Ok(r @ (Region::Evaluate(_) | Region::Display(_))) => {
+                    let (Region::Evaluate(e) | Region::Display(e)) = &r else {
+                        unreachable!()
+                    };
+                    let (op, _, var) = symbolic_parts(e);
+                    entry.pretty = Some(crate::pretty::region(&Region::Evaluate(e.clone())));
+                    entry.uses = e
+                        .free_names()
+                        .into_iter()
+                        .filter(|n| defined.contains(n))
+                        .collect();
+                    entry.kind = LineKind::Evaluate;
+                    entry.symbolic = Some(SymbolicAsk {
+                        op,
+                        body,
+                        var,
+                        before: regions.len(),
+                        answer: None,
+                    });
+                    crate::eval::record(
+                        &mut entry.result,
+                        &lemma_units::Diag::new(
+                            "I-SYMBOLIC",
+                            "a symbolic result: the lemma command line, the MCP server and exports show it (they run SymPy)",
+                        ),
+                        settings.mode,
+                    );
+                }
+                Ok(_) => {
+                    entry.kind = LineKind::Error;
+                    crate::eval::record(
+                        &mut entry.result,
+                        &lemma_units::Diag::new(
+                            "E-PARSE",
+                            "`->` follows a formula, such as expand((x + 1)²) ->",
+                        ),
+                        settings.mode,
+                    );
+                }
+                Err(e) => {
+                    entry.kind = LineKind::Error;
+                    crate::eval::record(
+                        &mut entry.result,
+                        &lemma_units::Diag::new(e.code, e.message),
+                        settings.mode,
+                    );
+                }
+            }
+            lines.push(entry);
             continue;
         }
         // A step of working: `= 12.5 kN / 250 mm²`, `≈ 33.3 MPa`, `⇔ 2x = 4` (or `<=>`).
@@ -794,6 +952,40 @@ mod tests {
 
     fn run(text: &str) -> Vec<SheetLine> {
         evaluate_sheet(text, &settings())
+    }
+
+    /// `… ->` lines ask a symbolic backend: the engine marks them and gives each request with
+    /// the functions above put in and the dimensions of the names.
+    #[test]
+    fn symbolic_lines() {
+        let text = "L = 2 m\nw(x) = x²·(3L − x)\ndiff(w(x), x) ->\nexpand((a + 1)²) →\nsolve(L·s = 4 m², s) ->\n2 + ->";
+        let lines = run(text);
+        assert_eq!(lines[2].kind, LineKind::Evaluate);
+        assert_eq!(lines[2].result.diagnostics, ["I-SYMBOLIC"]);
+        assert_eq!(lines[2].result.display, None);
+        assert_eq!(lines[2].uses, ["w"]);
+        assert_eq!(lines[3].symbolic.as_ref().unwrap().op, "expand");
+        assert_eq!(lines[5].kind, LineKind::Error);
+        // The lines around are evaluated as usual.
+        assert_eq!(lines[0].result.display.as_deref(), Some("2 m"));
+        let asks = symbolic_requests(text, &settings());
+        assert_eq!(asks.len(), 3);
+        let d = asks[0].as_ref().unwrap();
+        assert_eq!(
+            (d.line, d.op.as_str(), d.var.as_deref()),
+            (2, "diff", Some("x"))
+        );
+        assert_eq!(
+            crate::pretty::plain(&crate::pretty::expr(&d.expr, 0)),
+            "x² · (3L − x)"
+        );
+        assert!(d.dims.contains_key("L") && !d.dims.contains_key("x"));
+        let s = asks[2].as_ref().unwrap();
+        assert!(matches!(s.expr, Expr::Compare(..)));
+        assert_eq!(s.var.as_deref(), Some("s"));
+        // Exam mode answers none of them.
+        let exam = Settings::from_pairs(&[("examMode".into(), "true".into())]).unwrap();
+        assert!(symbolic_requests(text, &exam).iter().all(|r| r.is_err()));
     }
 
     fn shown(text: &str) -> Vec<Option<String>> {

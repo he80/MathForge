@@ -2266,7 +2266,9 @@ fn check_step(
 
 /// Adds a diagnostic to a region result once per code, with its severity in the mode. Engineer
 /// mode gets the short coded message; Student mode adds what it means and what to do.
-pub(crate) fn record(r: &mut RegionResult, x: &Diag, mode: Mode) {
+/// Adds a diagnostic to a result, once, with its severity in `mode` and (in Student mode) its
+/// explanation.
+pub fn record(r: &mut RegionResult, x: &Diag, mode: Mode) {
     if !r.diagnostics.iter().any(|c| c == x.code) {
         r.diagnostics.push(x.code.to_string());
         r.severities.push(crate::diag::severity(x.code, mode));
@@ -2329,6 +2331,12 @@ pub fn scope_after(regions: &[String], settings: &Settings) -> Scope {
 }
 
 impl Scope {
+    /// `e` with calls of functions defined in this scope replaced by their formulas; `None` for
+    /// a function defined in terms of itself.
+    pub fn inline(&self, e: &Expr) -> Option<Expr> {
+        calculus::inline(e, &self.env, &mut Vec::new(), 0)
+    }
+
     /// Value of a defined quantity.
     pub fn quantity(&self, name: &str) -> Option<&Quantity> {
         match self.env.vars.get(name) {

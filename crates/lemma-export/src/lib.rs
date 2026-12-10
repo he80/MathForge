@@ -21,5 +21,6 @@ pub mod pdf;
 mod plots;
 
 pub use ir::{
-    Block, BoxResult, Document, Item, Line, Row, document, document_with, evaluate, evaluate_with,
+    Block, BoxResult, Document, Item, Line, Row, SymbolicHook, document, document_with, evaluate,
+    evaluate_with, set_symbolic,
 };

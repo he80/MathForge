@@ -187,6 +187,14 @@ pub const CATALOG: &[(&str, &str)] = &[
         "The unknowns appear in the same proportions but the numbers differ, as in `x + y = 3` and `x + y = 4`. Check the equations.",
     ),
     (
+        "I-SYMBOLIC",
+        "A line ending in `->` asks for a symbolic result: `expand((x + 1)²) ->`, `factor(…)`, `simplify(…)`, `diff(w(x), x) ->`, `integrate(…, x)`, `solve(x² = 4, x)`. The engine itself has no symbolic algebra: the lemma command line, the MCP server and exports answer it with SymPy (Python), and check the answer numerically. Exam mode answers none.",
+    ),
+    (
+        "W-SYMBOLIC",
+        "The symbolic line has no result: the reason is in the message. Common ones: Python with SymPy is not installed (set LEMMA_PYTHON), the formula mixes kinds of quantity, or the answer failed the engine's numeric check and is not shown.",
+    ),
+    (
         "I-SOLVE-OTHER-ROOT",
         "The equation has two solutions and a solve block keeps one: the one its guess leads to. Give a guess near the other (`solve x ≈ 3:`) to get that one.",
     ),

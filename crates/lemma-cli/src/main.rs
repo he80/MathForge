@@ -361,6 +361,8 @@ fn mcp(read_only: bool, roots: &[PathBuf], attach: bool, port: u16) -> ExitCode 
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // Symbolic lines (`expand((x + 1)²) ->`) are answered by SymPy, started when one appears.
+    lemma_export::set_symbolic(lemma_symbolic::answer_shared);
     match &cli.command {
         Command::Calc { expression } => calc(expression),
         Command::Eval { file, json } => eval_file(file, *json),

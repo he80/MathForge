@@ -57,6 +57,7 @@ fn symbol(c: char) -> Option<&'static str> {
         '÷' => "\\div",
         '≈' => "\\approx",
         '⇔' => "\\Leftrightarrow",
+        '⇒' => "\\Rightarrow",
         '≤' => "\\le",
         '≥' => "\\ge",
         '≠' => "\\ne",

@@ -140,6 +140,16 @@ pub(super) fn inline(e: &Expr, env: &Env, names: &mut Vec<String>, depth: u8) ->
         Div(x, y) => Div(b(s(x)?), b(s(y)?)),
         Pow(x, y) => Pow(b(s(x)?), b(s(y)?)),
         Call(n, args) => Call(n.clone(), args.iter().map(&mut s).collect::<Option<_>>()?),
+        Percent(a) => Percent(b(s(a)?)),
+        Factorial(a) => Factorial(b(s(a)?)),
+        Compare(a, chain) => {
+            let first = s(a)?;
+            let mut rest = Vec::new();
+            for (op, x) in chain {
+                rest.push((*op, s(x)?));
+            }
+            Compare(b(first), rest)
+        }
         _ => return None,
     })
 }

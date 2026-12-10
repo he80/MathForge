@@ -1676,6 +1676,31 @@ try {
   check(teacher.wrong.error === "That is not the password." && teacher.wrong.stillOn === "true", "a wrong password does not unlock");
   check(teacher.unlocked.label === "Exam" && teacher.unlocked.on === "true" && teacher.exam === "false", "the password unlocks; Exam mode then turns off as usual");
 
+  // 35. A symbolic line (`… ->`): the page has no Python, so it is marked I-SYMBOLIC (an info note
+  //     linking to Help), not an error, and the lines after it still work.
+  const symbolic = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const setValue = (el, v) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const before = new Set([...document.querySelectorAll('.frame.math')].map(f => f.dataset.box));
+    [...document.querySelectorAll('.add button')].find(b => b.textContent.includes('Calculation')).click();
+    await wait(200);
+    const frame = [...document.querySelectorAll('.frame.math')].find(f => !before.has(f.dataset.box));
+    setValue(frame.querySelector('textarea'), 'expand((x + 1)²) ->\\n2 m · 3 ==');
+    await wait(400);
+    const notes = [...frame.querySelectorAll('.note')].map(n => ({ cls: n.className, code: n.querySelector('.code')?.textContent }));
+    const results = [...frame.querySelectorAll('.res')].map(r => r.textContent);
+    return { notes, results };
+  }`);
+  console.log("symbolic line:", JSON.stringify(symbolic));
+  check(
+    symbolic.notes.length === 1 && symbolic.notes[0].cls.includes("info") && symbolic.notes[0].code === "I-SYMBOLIC",
+    "a symbolic line is an info note (I-SYMBOLIC), not an error",
+  );
+  check(symbolic.results.some((t) => t.includes("6 m")), "the line after a symbolic line is evaluated");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

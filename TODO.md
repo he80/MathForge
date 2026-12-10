@@ -14,8 +14,9 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Symbolic backend, next: units stripped and put back (§2.3), symbolic results in the sheet
-      (`->`), the bundled Python of the desktop app, Pyodide on the web
+- [ ] Symbolic backend, later: `limit` and `series`, answers shown in the app itself (it has no
+      Python: the bundled Python of the desktop app, or Pyodide in a Worker on the web), display
+      units chosen for symbolic answers
 - [ ] Teacher tools, next (BLUEPRINT G8–G10, SPEC-011 §8): expression, choice and proof answers,
       guided answers with release codes, sealed keys and signatures (Argon2id, XChaCha20-Poly1305,
       Ed25519), Student-version export, Submit snapshots
@@ -123,3 +124,10 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       figures in any unit of the right kind; a wrong kind of quantity is named; tries counted) whose
       answer is stored only as salted PBKDF2 commitments (ADR-0004), and Exam mode locked with a
       teacher's password. Engine 555.8 KB
+- [x] 34. Symbolic backend with units, and symbolic lines: names with units and typed quantities go
+      to SymPy as magnitudes times base-unit symbols (`⟨m⟩`, positive), never stripped (ADR-0005);
+      the answer comes back in coherent SI units term by term (`expand((x + 1 m)²) → x² + 2 m·x +
+      1 m²`) and is checked numerically with units. A line ending in `->` asks for a symbolic
+      answer (`diff(w(x), x) ->`, `solve(P·s = 20 kN·m, s) ->`) with the functions above put in;
+      the command line, the MCP server and the exports (PDF, Word, LaTeX, Markdown, HTML) answer
+      it, the app marks it `I-SYMBOLIC`; Exam mode answers none. Engine 559.6 KB

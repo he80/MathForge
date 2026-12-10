@@ -17,12 +17,13 @@ pub mod sheet;
 pub use diag::Severity;
 pub use eval::{
     Binder, Compiled, Memo, Mode, Scope, Settings, evaluate_regions, evaluate_regions_memo,
-    evaluate_regions_with_units, scope_after,
+    evaluate_regions_with_units, record, scope_after,
 };
 pub use lemma_tree as tree;
 pub use lemma_units as units;
 pub use sheet::{
-    LineKind, SheetLine, SheetScope, evaluate_sheet, evaluate_sheet_memo, sheet_scope,
+    LineKind, SYMBOLIC_OPS, SheetLine, SheetScope, SymbolicAsk, SymbolicRequest, evaluate_sheet,
+    evaluate_sheet_memo, sheet_scope, symbolic_requests,
 };
 
 /// Engine version, recorded in evaluation keys and `cache/results.json`.

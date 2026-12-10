@@ -53,6 +53,17 @@ fn switch(nb: &Notebook, key: &str) -> Option<bool> {
     }
 }
 
+/// What answers a sheet's symbolic lines (`expand((x + 1)²) ->`): lemma-symbolic's
+/// `answer_shared`, set by the front ends that can run it (the command line, the MCP server).
+pub type SymbolicHook = fn(&str, &Settings, &mut [SheetLine]);
+
+static SYMBOLIC: std::sync::OnceLock<SymbolicHook> = std::sync::OnceLock::new();
+
+/// Sets the symbolic backend for every evaluation of a notebook (once per process).
+pub fn set_symbolic(hook: SymbolicHook) {
+    let _ = SYMBOLIC.set(hook);
+}
+
 /// Evaluates every calculation box, exactly as the playground evaluates the page. Pages are
 /// read in order and share one scope (SPEC-001 §7.2, `scope: continue`); an `isolated` page
 /// starts a fresh scope.
@@ -73,6 +84,11 @@ pub fn evaluate_with(nb: &Notebook, extra: &[(String, String)]) -> Vec<BoxResult
             .collect::<Vec<_>>()
             .join("\n");
         let mut results = evaluate_sheet(&joined, &settings);
+        if let Some(answer) = SYMBOLIC.get()
+            && results.iter().any(|l| l.symbolic.is_some())
+        {
+            answer(&joined, &settings, &mut results);
+        }
         // Steps are always worked out (the app shows them on demand in Engineer mode);
         // a document or report has them only when `showSteps` is on.
         if !settings.show_steps {
@@ -292,6 +308,30 @@ fn calc_lines(lines: &[(String, Option<SheetLine>)]) -> Vec<Line> {
                     steps: Vec::new(),
                 };
             };
+            // A symbolic line: the formula, then `→` and the backend's answer as math.
+            if let (Some(answer), Some(p)) = (
+                r.symbolic.as_ref().and_then(|a| a.answer.clone()),
+                r.pretty.clone(),
+            ) {
+                let arrow = if r.kind == LineKind::Solve {
+                    "⇒"
+                } else {
+                    "→"
+                };
+                let mut items = match p {
+                    Pretty::Row(items) => items,
+                    p => vec![p],
+                };
+                items.extend([Pretty::Text("eq", arrow.into()), answer]);
+                return Line::Math {
+                    source: source.clone(),
+                    pretty: Some(Pretty::Row(items)),
+                    result: None,
+                    error: None,
+                    check: None,
+                    steps: Vec::new(),
+                };
+            }
             let result = match &r.result.display {
                 Some(d) if !redundant(r) => {
                     let (sign, value) = match d.strip_prefix("≈ ") {

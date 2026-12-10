@@ -77,6 +77,8 @@ pub fn serve_attached(
 }
 
 fn serve_with(mut server: Server, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    // Symbolic lines in notebooks (`diff(w(x), x) ->`) are answered with SymPy when it is there.
+    lemma_export::set_symbolic(lemma_symbolic::answer_shared);
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -1330,12 +1332,19 @@ mod tests {
     fn symbolic_tool() {
         let root = temp_root("sym");
         let mut s = server(&root, true);
-        let units = call_err(
+        // x is not defined: it takes the dimension that makes `2 m + x` add up, a length.
+        let units = call(
             &mut s,
             "symbolic",
             json!({ "operation": "expand", "expression": "(2 m + x)²" }),
         );
-        assert!(units.contains("without units"), "{units}");
+        assert_eq!(units["results"], json!(["x² + 4 m · x + 4 m²"]));
+        let mixed = call_err(
+            &mut s,
+            "symbolic",
+            json!({ "operation": "simplify", "expression": "3 m + 2 s" }),
+        );
+        assert!(mixed.contains("E-DIM-ADD"), "{mixed}");
         let r = s
             .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "symbolic",
                 "arguments": { "operation": "solve", "expression": "σ = F/A", "variable": "A" } } }))
