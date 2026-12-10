@@ -9,6 +9,7 @@ members = [
     "crates/lemma-layout",
     "crates/lemma-plot",
     "crates/lemma-steps",
+    "crates/lemma-symbolic",
     "crates/lemma-export",
     "crates/lemma-text",
     "crates/lemma-mcp",
@@ -33,6 +34,7 @@ lemma-export = { path = "crates/lemma-export" }
 lemma-plot = { path = "crates/lemma-plot" }
 lemma-mcp = { path = "crates/lemma-mcp" }
 lemma-text = { path = "crates/lemma-text" }
+lemma-symbolic = { path = "crates/lemma-symbolic" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

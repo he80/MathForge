@@ -1,0 +1,15 @@
+[package]
+name = "lemma-symbolic"
+description = "Symbolic operations for MathForge through a SymPy sidecar, each result checked numerically"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lemma-core.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

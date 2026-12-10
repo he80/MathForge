@@ -311,6 +311,7 @@ dependencies = [
  "lemma-export",
  "lemma-format",
  "lemma-mcp",
+ "lemma-symbolic",
  "lemma-text",
  "serde_json",
  "zip",
@@ -374,6 +375,7 @@ dependencies = [
  "lemma-core",
  "lemma-export",
  "lemma-format",
+ "lemma-symbolic",
  "lemma-text",
  "serde_json",
 ]
@@ -388,6 +390,14 @@ dependencies = [
 [[package]]
 name = "lemma-steps"
 version = "0.0.0"
+
+[[package]]
+name = "lemma-symbolic"
+version = "0.0.0"
+dependencies = [
+ "lemma-core",
+ "serde_json",
+]
 
 [[package]]
 name = "lemma-text"

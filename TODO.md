@@ -14,7 +14,8 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 ## Later (bigger pieces)
 
-- [ ] Symbolic backend (simplify, solve, diff, integrate)
+- [ ] Symbolic backend, next: units stripped and put back (§2.3), symbolic results in the sheet
+      (`->`), the bundled Python of the desktop app, Pyodide on the web
 - [ ] MCP: attach to the running app, with a review queue
 - [ ] Teacher tools: lock exam mode with a password, answer boxes and auto-check (SPEC-011 G8–G10)
 - [ ] Geometry sketch & proof module (SPEC-011)
@@ -107,3 +108,8 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       depend on the variable is evaluated once, exactly; the rest is float arithmetic giving the
       evaluator's values bit for bit (checked at seven points before use; otherwise the evaluator
       samples). 4000 samples of a beam deflection: 23 ms → 0.25 ms. Engine 552.2 KB
+- [x] 31. Symbolic backend, first version: simplify, expand, factor, diff, integrate and solve
+      through a SymPy sidecar (`sidecar/sympy/lemma_sympy.py`: JSON trees on stdio, nothing
+      evaluated from text, 5 s per call). Every result is checked numerically by the engine before
+      it is shown (a wrong one is refused). `lemma sym diff "x²·sin(x)"` and the MCP tool
+      `symbolic`; needs Python with SymPy (`LEMMA_PYTHON`). Formulas without units for now

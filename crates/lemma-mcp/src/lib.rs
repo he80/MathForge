@@ -36,6 +36,8 @@ pub struct Server {
     roots: Vec<PathBuf>,
     read_only: bool,
     client: String,
+    /// The SymPy sidecar, started by the first `symbolic` call and kept.
+    sympy: std::cell::RefCell<Option<lemma_symbolic::Sympy>>,
 }
 
 /// Reads requests from `input`, writes responses to `output`, one JSON message per line, until
@@ -165,6 +167,17 @@ fn tool_list(read_only: bool) -> Vec<Value> {
                 "path": path,
             }),
             &["equations", "unknowns"],
+        ),
+        read(
+            "symbolic",
+            "Symbolic algebra",
+            "Simplify, expand, factor, differentiate, integrate (antiderivative) or solve a formula symbolically (SymPy). Every result is checked numerically by the engine before it is returned; one that fails is an error. Formulas without units (names, not values with units). Needs Python with SymPy on the machine running the server.",
+            json!({
+                "operation": { "type": "string", "enum": ["simplify", "expand", "factor", "diff", "integrate", "solve"] },
+                "expression": { "type": "string", "description": "e.g. `x²·sin(x)`; for solve an equation `σ = F/A` (or `a`, meaning `a = 0`)" },
+                "variable": { "type": "string", "description": "For diff, integrate and solve; by default the only name in the expression" },
+            }),
+            &["operation", "expression"],
         ),
     ];
     if read_only {
@@ -334,6 +347,7 @@ impl Server {
             roots,
             read_only: config.read_only,
             client: "client".into(),
+            sympy: std::cell::RefCell::new(None),
         })
     }
 
@@ -403,6 +417,7 @@ impl Server {
                 "check_units" => self.check_units(args),
                 "convert_units" => convert_units(args),
                 "solve" => self.solve(args),
+                "symbolic" => self.symbolic(args),
                 "notebook_create" => self.notebook_create(args),
                 "region_insert" => self.region_insert(args),
                 "region_update" => self.region_update(args),
@@ -615,6 +630,34 @@ impl Server {
             "diagnostics": l.result.diagnostics,
             "severities": severities(l),
             "messages": l.result.messages,
+        }))
+    }
+
+    fn symbolic(&self, args: &Value) -> ToolResult {
+        let name = args.get("operation").and_then(Value::as_str).unwrap_or("");
+        let op = lemma_symbolic::op(name).ok_or_else(|| format!("unknown operation `{name}`"))?;
+        let text = args
+            .get("expression")
+            .and_then(Value::as_str)
+            .ok_or("`expression` is required")?;
+        let e = lemma_symbolic::parse(text)?;
+        let var = args
+            .get("variable")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| lemma_symbolic::default_var(&e));
+        let mut slot = self.sympy.borrow_mut();
+        if slot.as_mut().is_none_or(|s| s.stopped()) {
+            *slot = Some(lemma_symbolic::Sympy::start()?);
+        }
+        let s = slot.as_mut().expect("started");
+        let a = lemma_symbolic::run(s, op, &e, var.as_deref())?;
+        let results: Vec<String> = a.results.iter().map(lemma_symbolic::text).collect();
+        Ok(json!({
+            "operation": op.name(),
+            "variable": var,
+            "results": results,
+            "checked_at_points": a.checked,
         }))
     }
 
@@ -1159,6 +1202,38 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    /// `symbolic`: refused input is an error; with Python and SymPy (`LEMMA_PYTHON`), a checked
+    /// result.
+    #[test]
+    fn symbolic_tool() {
+        let root = temp_root("sym");
+        let mut s = server(&root, true);
+        let units = call_err(
+            &mut s,
+            "symbolic",
+            json!({ "operation": "expand", "expression": "(2 m + x)²" }),
+        );
+        assert!(units.contains("without units"), "{units}");
+        let r = s
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "symbolic",
+                "arguments": { "operation": "solve", "expression": "σ = F/A", "variable": "A" } } }))
+            .unwrap();
+        if r["result"]["isError"] == true {
+            let why = r["result"]["content"][0]["text"].as_str().unwrap_or("");
+            assert!(std::env::var("LEMMA_REQUIRE_SYMPY").is_err(), "{why}");
+            eprintln!("skipped: {why}");
+            return;
+        }
+        assert_eq!(r["result"]["structuredContent"]["results"], json!(["F/σ"]));
+        let d = call(
+            &mut s,
+            "symbolic",
+            json!({ "operation": "diff", "expression": "x³ + 2x" }),
+        );
+        assert_eq!(d["variable"], "x");
+        assert_eq!(d["results"], json!(["3x² + 2"]));
     }
 
     #[test]

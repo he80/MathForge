@@ -17,6 +17,7 @@ lemma-core.workspace = true
 lemma-export.workspace = true
 lemma-format.workspace = true
 lemma-mcp.workspace = true
+lemma-symbolic.workspace = true
 lemma-text.workspace = true
 serde_json.workspace = true
 

@@ -387,6 +387,7 @@ Transport is stdio by default. Optionally it serves local streamable HTTP on `12
 | `evaluate` | Evaluate an expression **in the scope of a position** in a notebook, or standalone. Returns value, unit, exactness, diagnostics | No |
 | `check_units` / `convert_units` | Dimension-check an expression; convert a quantity | No |
 | `solve` | Solve equations with units (same engine as solve blocks) | No |
+| `symbolic` | Simplify, expand, factor, diff, integrate or solve a formula with the symbolic backend; every result checked numerically | No |
 | `explain_steps` | Student-mode steps for a region or expression (verified steps only) | No |
 | `render` | PNG/SVG of a region, plot or page (for vision-capable clients) | No |
 | `region_insert` / `region_update` / `region_delete` | Edit math/text in linear syntax | **Yes** |
@@ -399,7 +400,7 @@ Transport is stdio by default. Optionally it serves local streamable HTTP on `12
 - **Resources:** `lemma://notebook/{id}`, `…/page/{n}`, `lemma://units` (unit DB), `lemma://functions` (built-ins).
 
 **Status (2026-12-03).** `lemma mcp [--read-only] [--root DIR]…` serves MCP (protocol 2025-06-18, also 2025-03-26 and 2024-11-05) over stdio. It is written as newline-delimited JSON-RPC directly on `serde_json` (crate `lemma-mcp`), synchronous, with no SDK or async runtime.
-- **Read tools:** `notebook_list`, `notebook_read`, `evaluate` (standalone, or in a notebook's scope up to `after_region`), `check_units`, `convert_units`, `solve`.
+- **Read tools:** `notebook_list`, `notebook_read`, `evaluate` (standalone, or in a notebook's scope up to `after_region`), `check_units`, `convert_units`, `solve`, `symbolic` (needs Python with SymPy).
 - **Write tools:** `notebook_create`, `region_insert` (below a region, or at the end of a page; what is below moves down), `region_update`, `region_delete` (needs `confirm: true`), `set_variable` (returns every changed result), `export` (tex/md/html; overwriting needs `confirm: true`).
 - **Results:** both `structuredContent` and the same JSON as text. Resources: `lemma://guide` (the calculation syntax, for the model), `lemma://functions`, `lemma://units`.
 - **Safety:** only `.lemma` files under the roots (canonicalized; the working directory by default), `--read-only` hides the write tools, and saves are atomic (temporary file, then rename). AI writes carry `origin: {type: "ai", client, accepted: false}`. The playground keeps that mark, shows such boxes as **AI draft** with an *Accept* button, and saves the acceptance.
@@ -722,6 +723,7 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
   - Per-call timeout (default 5 s) with "simplify further" retry.
   - Web uses Pyodide in a Worker (lazy ~10–20 MB download), or a server endpoint.
 - **Later:** benchmark Giac (needs a commercial license — GPL-3 otherwise) and Symbolica (source-available, commercial license) on our test corpus, then pick based on speed, coverage and license cost.
+- **Status (2026-12-10, stage 31): first version.** `lemma-symbolic` runs `sidecar/sympy/lemma_sympy.py` with the Python in `LEMMA_PYTHON` (else `python3`, `python`), started on first use and kept; the script is built into the binary and passed with `-c`. Requests and answers are JSON lines with expression trees (`["Add", a, b]`, `["Fn", "sin", a]`); the sidecar builds SymPy objects with constructors, so no text is ever parsed or evaluated there. 5 s per call (30 s for the first, which imports SymPy); a call that runs over kills the process and the next starts a new one. Operations: `simplify`, `expand`, `factor`, `diff`, `integrate` (antiderivative) and `solve` (real solutions). **Every result is checked by the engine's own evaluator** at up to 5 of 12 sample points (names set to plain numbers between 0.3 and 2.9): the same value for simplify/expand/factor, the engine's numeric derivative for diff, a numeric derivative equal to the integrand for integrate, the equation satisfied for each solution. One disagreement and the result is refused; fewer than 3 points where both are defined and it is refused too. Front ends: `lemma sym <op> "<formula>" [--var x]` and the MCP read tool `symbolic`. Tests: the trees both ways and the check (no Python needed), and the whole path with SymPy, which CI runs in a job of its own (`LEMMA_REQUIRE_SYMPY=1`). **Not yet:** units (a formula with units is refused; the plan above, stripping them after the dimension check, is next), symbolic lines in the sheet (`->`), `limit`/`series`, the bundled Python of the desktop app, and Pyodide on the web.
 
 #### Results display
 

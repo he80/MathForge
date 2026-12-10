@@ -1,5 +1,5 @@
 //! The `lemma` command-line tool (BLUEPRINT §1.6): `check`, `eval`, `set`, `sweep`, `export`,
-//! `calc`, `convert`, `diff` and `mcp`. Notebooks can be `.lemma` files or the `.lemma.md`
+//! `calc`, `sym`, `convert`, `diff` and `mcp`. Notebooks can be `.lemma` files or the `.lemma.md`
 //! text form.
 
 mod notebook;
@@ -30,6 +30,17 @@ enum ExportFormat {
     Tex,
     Md,
     Html,
+}
+
+/// A symbolic operation (`lemma sym`).
+#[derive(Clone, Copy, ValueEnum)]
+enum SymOp {
+    Simplify,
+    Expand,
+    Factor,
+    Diff,
+    Integrate,
+    Solve,
 }
 
 #[derive(Subcommand)]
@@ -78,6 +89,17 @@ enum Command {
     },
     /// Quick unit-aware calculation, e.g. `lemma calc "12 psi to kPa"`
     Calc { expression: String },
+    /// Symbolic algebra through SymPy, e.g. `lemma sym diff "x²·sin(x)"`; each result is
+    /// checked numerically before it is printed. Needs Python with SymPy (`LEMMA_PYTHON`)
+    Sym {
+        #[arg(value_enum)]
+        op: SymOp,
+        /// A formula without units; for solve, an equation `a = b` (or `a`, meaning `a = 0`)
+        expression: String,
+        /// The variable (diff, integrate, solve); by default the only name in the expression
+        #[arg(long)]
+        var: Option<String>,
+    },
     /// Convert between `.lemma` and the `.lemma.md` text form
     Convert {
         input: PathBuf,
@@ -98,6 +120,56 @@ enum Command {
         #[arg(long)]
         attach: bool,
     },
+}
+
+/// `lemma sym diff "x²·sin(x)"`: a symbolic operation, checked numerically (lemma-symbolic).
+fn sym(op: SymOp, expression: &str, var: Option<&str>) -> ExitCode {
+    use lemma_symbolic::Op;
+    let op = match op {
+        SymOp::Simplify => Op::Simplify,
+        SymOp::Expand => Op::Expand,
+        SymOp::Factor => Op::Factor,
+        SymOp::Diff => Op::Diff,
+        SymOp::Integrate => Op::Integrate,
+        SymOp::Solve => Op::Solve,
+    };
+    let e = match lemma_symbolic::parse(expression) {
+        Ok(e) => e,
+        Err(d) => {
+            eprintln!("{d}");
+            return ExitCode::from(1);
+        }
+    };
+    let var = var
+        .map(str::to_string)
+        .or_else(|| lemma_symbolic::default_var(&e));
+    if op.needs_var() && var.is_none() {
+        eprintln!("`{}` needs a variable: add --var NAME", op.name());
+        return ExitCode::from(2);
+    }
+    let answer = lemma_symbolic::Sympy::start()
+        .and_then(|mut s| lemma_symbolic::run(&mut s, op, &e, var.as_deref()));
+    match answer {
+        Ok(a) => {
+            match (op, var.as_deref()) {
+                (Op::Solve, _) if a.results.is_empty() => println!("no real solution"),
+                (Op::Solve, Some(v)) => {
+                    for r in &a.results {
+                        println!("{v} = {}", lemma_symbolic::text(r));
+                    }
+                }
+                _ => println!("{}", lemma_symbolic::text(&a.results[0])),
+            }
+            if a.checked > 0 && !a.results.is_empty() {
+                eprintln!("checked numerically at {} sample points", a.checked);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// `lemma calc "12 psi to kPa"`: evaluates one expression with the same conveniences as the
@@ -300,6 +372,11 @@ fn main() -> ExitCode {
             out,
             csv,
         } => tools::sweep(file, param, out, *csv),
+        Command::Sym {
+            op,
+            expression,
+            var,
+        } => sym(*op, expression, var.as_deref()),
         Command::Convert { input, output } => tools::convert(input, output),
         Command::Diff { a, b } => tools::diff(a, b),
     }

@@ -76,6 +76,23 @@ jobs:
       - name: The sign-off sheet is up to date
         run: git diff --exit-code docs/plans/reference-signoff.md
 
+  symbolic:
+    name: Symbolic backend (SymPy sidecar)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install "sympy==1.14.*"
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Every symbolic result is checked numerically; SymPy must be found
+        run: cargo test -p lemma-symbolic -p lemma-mcp
+        env:
+          LEMMA_PYTHON: python
+          LEMMA_REQUIRE_SYMPY: "1"
+
   app:
     name: App + single-file playground
     runs-on: ubuntu-latest
