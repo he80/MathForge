@@ -585,6 +585,8 @@ Further rules:
 - **Functions** use lexical capture: free variables in a function body bind to the SSA versions visible **at the definition position**. Parameters shadow outer names inside the body. Recursion → `E-RECURSION` in v0.
 - `ApplyOrMultiply(n, args)` becomes `Apply` if *n* resolves to a function value, and `Multiply` if it resolves to a non-function value. Multiple arguments with a non-function → `E-PARSE-ARGS`.
 
+- **Figures (SPEC-011 §2.2, as built in stage 36).** A `geometry` region's measures are local definitions at the figure's reading-order position, as if it were a sheet of lines `AB = 4[cm]`, `m∠ABC = 56.31°` (from `measures[].value`). `∠` is a letter in names, so `m∠ABC` is one name. A measure can't be set from outside (`lemma set`: "measured from a figure").
+
 ### 7.3 Dependency graph & recomputation
 
 - **Nodes:** regions. **Edges:** each resolved name use → the region defining that SSA version.

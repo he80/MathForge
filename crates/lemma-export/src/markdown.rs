@@ -87,6 +87,15 @@ pub fn write(doc: &Document, engine: &str) -> String {
                             Err(e) => out.push_str(&format!("{what}\n\n> ✕ {e}\n\n")),
                         }
                     }
+                    Block::Figure(f) => out.push_str(&format!(
+                        "*Figure: {}* (the HTML, LaTeX, PDF and Word exports draw it)\n\n",
+                        if f.description.is_empty() {
+                            "a geometry figure"
+                        } else {
+                            f.description.as_str()
+                        }
+                    )),
+                    Block::Proof(p) => proof(p, &mut out),
                 }
             }
         }
@@ -95,4 +104,25 @@ pub fn write(doc: &Document, engine: &str) -> String {
         "<sub>Calculated with MathForge (engine {engine}), free and open source.</sub>\n"
     ));
     out
+}
+
+/// A proof as Given / Prove lines and a numbered table (or its paragraph).
+fn proof(p: &crate::figures::ProofBlock, out: &mut String) {
+    let cell = |s: &str| s.replace('|', "\\|").replace('\n', " ");
+    if !p.given.is_empty() {
+        out.push_str(&format!("**Given:** {}\n\n", p.given.join("; ")));
+    }
+    if !p.prove.is_empty() {
+        out.push_str(&format!("**Prove:** {}\n\n", p.prove));
+    }
+    match &p.paragraph {
+        Some(text) => out.push_str(&format!("{text}\n\n")),
+        None => {
+            out.push_str("| # | Statement | Reason |\n|---|---|---|\n");
+            for (n, s, r) in crate::figures::rows(p) {
+                out.push_str(&format!("| {n} | {} | {} |\n", cell(s), cell(r)));
+            }
+            out.push('\n');
+        }
+    }
 }

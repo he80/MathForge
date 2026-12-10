@@ -600,12 +600,174 @@ fn drawing(parts: &mut Parts, chart: String, width_share: f64, name: &str) -> St
     )
 }
 
+// ---- figures and proofs (SPEC-011 §9) ----
+
+const WPG: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
+const WPS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+
+/// A figure as a group of DrawingML shapes: one for the lines and curves, one for the points,
+/// a text box per label. Vector and editable in Word; the description is its alt text.
+fn figure(f: &crate::figures::FigureBlock, share: f64, parts: &mut Parts) -> String {
+    use crate::figures::{Mark, circle_points};
+    parts.drawings += 1;
+    let id = parts.drawings;
+    let px = 9525.0; // EMU per CSS px
+    let k = ((TEXT_EMU as f64) * share.clamp(0.2, 1.0) / (f.w * px)).min(1.0) * px;
+    let (cx, cy) = ((f.w * k) as i64, (f.h * k) as i64);
+    let e = |v: f64| (v * k).round() as i64;
+    let pt = |p: [f64; 2]| {
+        format!(
+            "<a:pt x=\"{}\" y=\"{}\"/>",
+            e(p[0]).clamp(0, cx),
+            e(p[1]).clamp(0, cy)
+        )
+    };
+    let poly = |pts: &[[f64; 2]], close: bool| {
+        let mut s = String::new();
+        for (i, p) in pts.iter().enumerate() {
+            s.push_str(&if i == 0 {
+                format!("<a:moveTo>{}</a:moveTo>", pt(*p))
+            } else {
+                format!("<a:lnTo>{}</a:lnTo>", pt(*p))
+            });
+        }
+        if close {
+            s.push_str("<a:close/>");
+        }
+        s
+    };
+    let (mut lines, mut dots, mut labels) = (String::new(), String::new(), String::new());
+    let mut n = 1;
+    for m in &f.marks {
+        match m {
+            Mark::Seg { a, b, .. } => lines.push_str(&poly(&[*a, *b], false)),
+            Mark::Path { fill: true, .. } => {}
+            Mark::Path { pts, closed, .. } => lines.push_str(&poly(pts, *closed)),
+            Mark::Circle { c, r } => lines.push_str(&poly(&circle_points(*c, *r), true)),
+            Mark::Dot { p } => dots.push_str(&poly(&circle_points(*p, 3.5), true)),
+            Mark::Label { p, text } => {
+                n += 1;
+                let (w, h) = (e(10.0 * text.chars().count() as f64 + 6.0), e(20.0));
+                labels.push_str(&format!(
+                    "<wps:wsp><wps:cNvPr id=\"{}\" name=\"Label {n}\"/><wps:cNvSpPr txBox=\"1\"/>\
+                     <wps:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>\
+                     <wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:before=\"0\" w:after=\"0\"/></w:pPr>{}</w:p></w:txbxContent></wps:txbx>\
+                     <wps:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\"/></wps:wsp>",
+                    id * 100 + n,
+                    e(p[0]).clamp(0, (cx - w).max(0)),
+                    e(p[1] - 15.0).clamp(0, (cy - h).max(0)),
+                    run(text, "<w:i/><w:sz w:val=\"20\"/>")
+                ));
+            }
+        }
+    }
+    let shape = |name: &str, nid: i64, paths: &str, fill: &str, line: &str| {
+        format!(
+            "<wps:wsp><wps:cNvPr id=\"{nid}\" name=\"{name}\"/><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
+             <a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/>\
+             <a:pathLst><a:path w=\"{cx}\" h=\"{cy}\"{}>{paths}</a:path></a:pathLst></a:custGeom>{fill}{line}</wps:spPr><wps:bodyPr/></wps:wsp>",
+            if fill == "<a:noFill/>" {
+                " fill=\"none\""
+            } else {
+                ""
+            }
+        )
+    };
+    let ink = "<a:solidFill><a:srgbClr val=\"1B2330\"/></a:solidFill>";
+    let mut group = String::new();
+    if !lines.is_empty() {
+        group.push_str(&shape(
+            "Lines",
+            (id * 100) as i64,
+            &lines,
+            "<a:noFill/>",
+            &format!(
+                "<a:ln w=\"{}\">{ink}<a:round/></a:ln>",
+                (1.2 * 12700.0) as i64
+            ),
+        ));
+    }
+    if !dots.is_empty() {
+        group.push_str(&shape(
+            "Points",
+            (id * 100 + 1) as i64,
+            &dots,
+            ink,
+            "<a:ln><a:noFill/></a:ln>",
+        ));
+    }
+    group.push_str(&labels);
+    format!(
+        "<w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+         <wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+         <wp:docPr id=\"{id}\" name=\"Figure {id}\" descr=\"{}\"/><wp:cNvGraphicFramePr/>\
+         <a:graphic xmlns:a=\"{A}\"><a:graphicData uri=\"{WPG}\"><wpg:wgp><wpg:cNvGrpSpPr/>\
+         <wpg:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm></wpg:grpSpPr>\
+         {group}</wpg:wgp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>",
+        esc(&f.description)
+    )
+}
+
+/// A proof: Given and Prove, then a numbered table with a header row (or the paragraph).
+fn proof(p: &crate::figures::ProofBlock) -> String {
+    let mut out = String::new();
+    if !p.given.is_empty() {
+        out.push_str(&para(
+            None,
+            &format!(
+                "{}{}",
+                run("Given: ", "<w:b/>"),
+                run(&p.given.join("; "), "")
+            ),
+        ));
+    }
+    if !p.prove.is_empty() {
+        out.push_str(&para(
+            None,
+            &format!("{}{}", run("Prove: ", "<w:b/>"), run(&p.prove, "")),
+        ));
+    }
+    if let Some(t) = &p.paragraph {
+        out.push_str(&para(None, &run(t, "")));
+        return out;
+    }
+    let cell = |w: i64, body: &str| {
+        format!(
+            "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr><w:p>{body}</w:p></w:tc>"
+        )
+    };
+    let widths = [500, 4800, 3600];
+    let border = "w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"B8C0CC\"";
+    let mut rows = format!(
+        "<w:tr><w:trPr><w:tblHeader/></w:trPr>{}{}{}</w:tr>",
+        cell(widths[0], &run("#", "<w:b/>")),
+        cell(widths[1], &run("Statement", "<w:b/>")),
+        cell(widths[2], &run("Reason", "<w:b/>"))
+    );
+    for (n, s, r) in crate::figures::rows(p) {
+        rows.push_str(&format!(
+            "<w:tr>{}{}{}</w:tr>",
+            cell(widths[0], &run(&n.to_string(), "")),
+            cell(widths[1], &run(s, "")),
+            cell(widths[2], &run(r, ""))
+        ));
+    }
+    out.push_str(&format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders><w:top {border}/><w:left {border}/><w:bottom {border}/><w:right {border}/>\
+         <w:insideH {border}/><w:insideV {border}/></w:tblBorders></w:tblPr><w:tblGrid>{}</w:tblGrid>{rows}</w:tbl><w:p/>",
+        widths.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect::<String>()
+    ));
+    out
+}
+
 // ---- document ----
 
 fn block(b: &Block, share: f64, parts: &mut Parts) -> String {
     match b {
         Block::Text(md) => markdown(md, parts),
         Block::Calc(ls) => calc(ls),
+        Block::Figure(f) => figure(f, share, parts),
+        Block::Proof(p) => proof(p),
         Block::Plot(p) => match &p.result {
             Ok(plot) => drawing(
                 parts,
@@ -701,7 +863,7 @@ pub fn write(doc: &Document, source: &str, engine: &str) -> Vec<u8> {
     };
     let document = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
-         <w:document xmlns:w=\"{W}\" xmlns:m=\"{M}\" xmlns:r=\"{R}\" xmlns:wp=\"{WP}\" xmlns:a=\"{A}\" xmlns:c=\"{C}\">\
+         <w:document xmlns:w=\"{W}\" xmlns:m=\"{M}\" xmlns:r=\"{R}\" xmlns:wp=\"{WP}\" xmlns:a=\"{A}\" xmlns:c=\"{C}\" xmlns:wpg=\"{WPG}\" xmlns:wps=\"{WPS}\">\
          <w:body>{content}<w:sectPr><w:pgSz w:w=\"{paper_w}\" w:h=\"{paper_h}\"/>\
          <w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"567\" w:footer=\"567\" w:gutter=\"0\"/>\
          </w:sectPr></w:body></w:document>"

@@ -197,6 +197,10 @@ mi.v { font-style: italic; }
 svg.plot { display: block; width: 100%; max-width: 44rem; height: auto; break-inside: avoid; }
 svg.plot .tick { font: 11px 'Segoe UI', system-ui, sans-serif; fill: #6b7686; }
 svg.plot .axis { font: italic 13px Cambria, 'STIX Two Text', serif; fill: #1b2330; }
+svg.figure { display: block; width: 100%; height: auto; break-inside: avoid; font-family: Cambria, 'STIX Two Text', serif; }
+.proof table { border-collapse: collapse; width: 100%; break-inside: avoid; }
+.proof th, .proof td { border: 1px solid #d5dbe5; padding: 0.2rem 0.5rem; text-align: left; vertical-align: top; }
+.proof th { color: #6b7686; font-weight: 600; }
 .note { font-style: italic; color: #6b7686; margin: .3rem 0; }
 .gap { height: .5rem; }
 .md h2, .md h3, .md h4 { margin: .2rem 0 .4rem; }
@@ -235,6 +239,8 @@ pub fn write(doc: &Document, engine: &str) -> String {
                             Ok(p) => crate::plots::svg(p, &plot.spec),
                             Err(e) => format!("<p class=\"err\">Plot: {}</p>", esc(e)),
                         },
+                        Block::Figure(f) => crate::figures::svg(f),
+                        Block::Proof(p) => proof(p),
                     }
                 ));
             }
@@ -251,4 +257,34 @@ pub fn write(doc: &Document, engine: &str) -> String {
          </main>\n</body>\n</html>\n",
         esc(&doc.settings_line())
     )
+}
+
+/// A proof: Given and Prove, then a numbered two-column table (or the paragraph).
+fn proof(p: &crate::figures::ProofBlock) -> String {
+    let mut out = String::from("<div class=\"proof\">");
+    if !p.given.is_empty() {
+        out.push_str(&format!(
+            "<p><b>Given:</b> {}</p>",
+            esc(&p.given.join("; "))
+        ));
+    }
+    if !p.prove.is_empty() {
+        out.push_str(&format!("<p><b>Prove:</b> {}</p>", esc(&p.prove)));
+    }
+    match &p.paragraph {
+        Some(text) => out.push_str(&format!("<p>{}</p>", esc(text))),
+        None => {
+            out.push_str("<table><thead><tr><th scope=\"col\">#</th><th scope=\"col\">Statement</th><th scope=\"col\">Reason</th></tr></thead><tbody>");
+            for (n, s, r) in crate::figures::rows(p) {
+                out.push_str(&format!(
+                    "<tr><td>{n}</td><td>{}</td><td>{}</td></tr>",
+                    esc(s),
+                    esc(r)
+                ));
+            }
+            out.push_str("</tbody></table>");
+        }
+    }
+    out.push_str("</div>");
+    out
 }

@@ -482,6 +482,8 @@ A teacher can mark any math region or proof as an **answer box**:
 
 ---
 
+> **As built (stage 36, 2026-12-10).** Free mode only (§2.4 constrained mode not yet). Object types and `def` forms of §2.1 except `angleBisector`, `radius` circles and gliders' `t` on polygons; markup `ticks`, `arcs`, `right`, `parallel`. A `geometry` region also stores `measures: [{id, of, name, value}]` (the value as engine text: `4[cm]`, `56.31°`), `drawing: {w, h, shapes}` (px of the box, y down) and `description` (§10), so readers without the construction engine can use and draw it (ADR-0007). Measure names: `AB` (length), `m∠ABC` (angle, degrees; `∠` is a letter in names), `r_O`, `area_ABC`. Proof statements, Given items and Prove are stored as **text** (`given: [{id, text}]`, `prove: {text}`, `steps[].statement`), not math trees with `geo` references (§4.1): a label rename rewrites them (G1 holds for the user). Steps carry `reasonText`; `uses` is computed (the earliest earlier facts that match), not stored; `policy.validation` is `on-demand` or `live`. Conformance cases G2–G10 are tested (`app/scripts/geometry.test.mjs`, smoke step 37); G11–G18 wait for references and constrained mode.
+
 ## 9. Export (BLUEPRINT §1.4)
 
 | Element | PDF | DOCX | LaTeX |

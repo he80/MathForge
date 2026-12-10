@@ -49,7 +49,11 @@ pub fn report(boxes: &[BoxResult], errors_only: bool) -> String {
             out.push_str(&format!("Page {}\n", b.page));
             last_page = b.page;
         }
-        out.push_str(&format!("  Calculation {}\n", b.number));
+        if b.figure {
+            out.push_str("  Figure measures\n");
+        } else {
+            out.push_str(&format!("  Calculation {}\n", b.number));
+        }
         for (i, (src, r)) in shown {
             let src_text = if errors_only {
                 format!("line {}: {src}", i + 1)

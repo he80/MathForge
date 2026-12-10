@@ -165,6 +165,36 @@ pub struct Region {
     pub extra: Map<String, Value>,
 }
 
+impl Region {
+    /// The calculation lines this region adds to the sheet: a `sheet`'s text, or a `geometry`
+    /// figure's measures as `name = value` lines (SPEC-011 §2.2), from the values the app saved.
+    pub fn sheet_text(&self) -> Option<String> {
+        match self.kind.as_str() {
+            "sheet" => Some(self.text.clone().unwrap_or_default()),
+            "geometry" => {
+                let lines: Vec<String> = self
+                    .extra
+                    .get("measures")
+                    .and_then(Value::as_array)
+                    .map(|ms| {
+                        ms.iter()
+                            .filter_map(|m| {
+                                Some(format!(
+                                    "{} = {}",
+                                    m.get("name")?.as_str()?,
+                                    m.get("value")?.as_str()?
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (!lines.is_empty()).then(|| lines.join("\n"))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// `pages/<id>.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Page {
@@ -411,6 +441,16 @@ pub fn lu(px: f64) -> i64 {
 pub fn estimated_height(r: &Region) -> i64 {
     match r.kind.as_str() {
         "plot" => lu(250.0 + 80.0),
+        "geometry" => r
+            .extra
+            .get("size")
+            .and_then(|s| s.get("h"))
+            .and_then(Value::as_i64)
+            .map_or(lu(410.0), |h| h + lu(110.0)),
+        "proof" => {
+            let n = |k: &str| r.extra.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+            lu(170.0 + 34.0 * (n("given") + n("steps")) as f64)
+        }
         "sheet" => lu(r.text.as_deref().unwrap_or("").split('\n').count() as f64 * 34.0 + 52.0),
         _ => lu(r.markdown.as_deref().unwrap_or("").split('\n').count() as f64 * 24.0 + 60.0),
     }

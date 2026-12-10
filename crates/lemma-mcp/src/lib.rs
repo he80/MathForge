@@ -659,8 +659,8 @@ impl Server {
                 source.clear();
             }
             for r in lemma_format::reading_order(&page.regions, tolerance) {
-                if r.kind == "sheet" {
-                    source.push(r.text.clone().unwrap_or_default());
+                if let Some(text) = r.sheet_text() {
+                    source.push(text);
                 }
                 if Some(r.id.as_str()) == after {
                     return Ok(source.join("\n"));
@@ -1217,6 +1217,25 @@ fn describe(nb: &Notebook, shown: &str) -> Value {
                             o.insert(
                                 "markdown".into(),
                                 json!(r.markdown.clone().unwrap_or_default()),
+                            );
+                        }
+                        "geometry" => {
+                            let f = lemma_export::figures::figure(r);
+                            o.insert("description".into(), json!(f.description));
+                            o.insert(
+                                "measures".into(),
+                                json!(r.sheet_text().map(|t| t.split('\n').map(str::to_string).collect::<Vec<_>>()).unwrap_or_default()),
+                            );
+                        }
+                        "proof" => {
+                            let p = lemma_export::figures::proof(r);
+                            o.insert(
+                                "proof".into(),
+                                json!({
+                                    "given": p.given,
+                                    "prove": p.prove,
+                                    "steps": p.steps.iter().map(|(s, r)| json!({"statement": s, "reason": r})).collect::<Vec<_>>(),
+                                }),
                             );
                         }
                         "plot" => {

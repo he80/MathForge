@@ -14,6 +14,8 @@ pub struct BoxResult {
     pub id: String,
     /// Source lines with their results.
     pub lines: Vec<(String, Option<SheetLine>)>,
+    /// The lines are a figure's measures (SPEC-011 §2.2), not a calculation.
+    pub figure: bool,
 }
 
 /// Settings from the notebook (unit system and mode), defaulting like the app.
@@ -107,6 +109,7 @@ pub fn evaluate_with(nb: &Notebook, extra: &[(String, String)]) -> Vec<BoxResult
                 number,
                 id,
                 lines,
+                figure: number == 0,
             });
         }
     };
@@ -116,14 +119,11 @@ pub fn evaluate_with(nb: &Notebook, extra: &[(String, String)]) -> Vec<BoxResult
         }
         let mut number = 0;
         for r in reading_order(&page.regions, tolerance) {
-            if r.kind == "sheet" {
-                number += 1;
-                chunk.push((
-                    p + 1,
-                    number,
-                    r.id.clone(),
-                    r.text.clone().unwrap_or_default(),
-                ));
+            // A figure's measures join the sheet where the figure is (number 0: not a calculation).
+            if let Some(text) = r.sheet_text() {
+                let sheet = r.kind == "sheet";
+                number += usize::from(sheet);
+                chunk.push((p + 1, if sheet { number } else { 0 }, r.id.clone(), text));
             }
         }
     }
@@ -185,6 +185,10 @@ pub enum Block {
     Calc(Vec<Line>),
     /// A plot (BLUEPRINT §2.5) and what was computed for it.
     Plot(Box<PlotBlock>),
+    /// A geometry figure as the app drew it (SPEC-011 §2, §9).
+    Figure(Box<crate::figures::FigureBlock>),
+    /// A two-column or paragraph proof (SPEC-011 §5, §9).
+    Proof(Box<crate::figures::ProofBlock>),
 }
 
 /// See [`Block::Plot`].
@@ -511,7 +515,12 @@ pub fn document_with(nb: &Notebook, extra: &[(String, String)]) -> Document {
     };
     let tolerance = nb.row_tolerance();
     let settings = settings_with(nb, extra);
-    let shown_kind = |r: &Region| matches!(r.kind.as_str(), "sheet" | "text" | "plot");
+    let shown_kind = |r: &Region| {
+        matches!(
+            r.kind.as_str(),
+            "sheet" | "text" | "plot" | "geometry" | "proof"
+        )
+    };
     // Plots see the calculation lines before them in reading order (SPEC-001 §3, §7.2).
     let mut sheet_so_far: Vec<String> = Vec::new();
     let mut pages = Vec::new();
@@ -544,6 +553,13 @@ pub fn document_with(nb: &Notebook, extra: &[(String, String)]) -> Document {
                             sheet_so_far.push(r.text.clone().unwrap_or_default());
                             Block::Calc(lines_of(&r.id))
                         }
+                        "geometry" => {
+                            if let Some(text) = r.sheet_text() {
+                                sheet_so_far.push(text);
+                            }
+                            Block::Figure(Box::new(crate::figures::figure(r)))
+                        }
+                        "proof" => Block::Proof(Box::new(crate::figures::proof(r))),
                         "plot" => {
                             let spec = plot_spec(r);
                             let result =

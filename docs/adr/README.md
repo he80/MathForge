@@ -10,3 +10,4 @@ One file per decision: `NNNN-short-title.md`, copied from [0000-template.md](000
 | [0004](0004-answer-commitments-webcrypto.md) | Answer commitments and the Exam lock use PBKDF2-SHA-256 from WebCrypto, not Argon2id (for now) | accepted |
 | [0005](0005-symbolic-units-as-base-symbols.md) | Symbolic algebra with units: base units become positive symbols (`⟨m⟩`), not stripped | accepted |
 | [0006](0006-sealing-and-signing-webcrypto.md) | Guides sealed with AES-256-GCM, pages signed with Ed25519, keys from PBKDF2: all from WebCrypto (for now) | accepted |
+| [0007](0007-geometry-in-the-app-with-a-drawing-cache.md) | Figures and proofs are built in the app (TypeScript); the file keeps measure values and a drawing for the CLI and the exporters | accepted |

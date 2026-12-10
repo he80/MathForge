@@ -2,7 +2,11 @@
 // Calculation boxes are read top to bottom, then left to right, so a box can use names
 // defined in boxes above it or to its left.
 
-export type BoxKind = "math" | "text" | "plot";
+import type { Figure } from "./geometry/figure";
+import type { Proof } from "./geometry/proof";
+
+/** Calculation, text, plot, geometry figure (SPEC-011 §2), two-column proof (SPEC-011 §5). */
+export type BoxKind = "math" | "text" | "plot" | "geometry" | "proof";
 
 export interface BoxSeed {
   kind: BoxKind;
@@ -324,4 +328,80 @@ ln(10) ==
       },
     ],
   },
+  {
+    name: "Triangle proof",
+    boxes: [
+      {
+        kind: "text",
+        x: 40,
+        y: 30,
+        w: 560,
+        text: `## An isosceles triangle
+**AC = BC** and **M** is the midpoint of **AB**. Drag **A**, **B** or **C**: M stays the midpoint, and the measures below follow. Then finish the proof: pick a step's cell and click a part of the figure to write its name there.`,
+      },
+      { kind: "geometry", x: 40, y: 140, w: 560, text: JSON.stringify(triangle()) },
+      {
+        kind: "math",
+        x: 40,
+        y: 560,
+        w: 560,
+        text: `# From the figure
+h = CM
+γ = m∠ACB == °
+area = 1/2 · AB · CM`,
+      },
+      { kind: "proof", x: 40, y: 720, w: 620, text: JSON.stringify(triangleProof()) },
+    ],
+  },
 ];
+
+/** The figure of the "Triangle proof" example. */
+function triangle(): Figure {
+  const pt = (id: string, label: string, x: number, y: number) => ({ id, type: "point" as const, label, def: { free: [x, y] as [number, number] } });
+  const seg = (id: string, p: string, q: string) => ({ id, type: "segment" as const, def: { through: [p, q] as [string, string] } });
+  return {
+    view: { center: [0, 1.4], scale: 1000 },
+    units: { length: ["cm"] },
+    height: 300,
+    objects: [
+      pt("a", "A", -3, 0),
+      pt("b", "B", 3, 0),
+      pt("c", "C", 0, 4),
+      { id: "m", type: "point", label: "M", def: { midpoint: ["a", "b"] } },
+      seg("am", "a", "m"),
+      seg("mb", "m", "b"),
+      seg("bc", "b", "c"),
+      seg("ca", "c", "a"),
+      seg("cm", "c", "m"),
+      { id: "ab", type: "segment", def: { through: ["a", "b"] }, hidden: true },
+      { id: "acb", type: "angle", def: { vertex: "c", arms: ["a", "b"] } },
+    ],
+    markup: [
+      { id: "k1", type: "ticks", targets: ["bc", "ca"], count: 1 },
+      { id: "k2", type: "ticks", targets: ["am", "mb"], count: 2 },
+    ],
+    measures: [
+      { id: "q1", of: "cm", name: "CM" },
+      { id: "q2", of: "acb", name: "m∠ACB" },
+      { id: "q3", of: "ab", name: "AB" },
+    ],
+  };
+}
+
+/** The proof of the "Triangle proof" example: two steps done, the rest for the student. */
+function triangleProof(): Proof {
+  return {
+    diagram: null,
+    given: [
+      { id: "gv1", text: "M is the midpoint of AB" },
+      { id: "gv2", text: "AC ≅ BC" },
+    ],
+    prove: "△AMC ≅ △BMC",
+    steps: [
+      { id: "st1", statement: "M is the midpoint of AB", reason: { given: "gv1" } },
+      { id: "st2", statement: "AM ≅ MB", reason: { theorem: "def-midpoint" } },
+    ],
+    layout: "two-column",
+    validation: "on-demand",
+  };
+}

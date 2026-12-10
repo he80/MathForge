@@ -77,8 +77,12 @@ fn sup_digit(c: char) -> Option<i64> {
     "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|d| d == c).map(|p| p as i64)
 }
 
+/// `∠` is a letter in names, so a figure's angle measure `m∠ABC` is one name (SPEC-011 §4.2).
 fn is_ident_char(c: char) -> bool {
-    (c.is_alphabetic() && c != 'π') || c.is_ascii_digit() || c == '′' || ('₀'..='₉').contains(&c)
+    (c.is_alphabetic() && c != 'π')
+        || c.is_ascii_digit()
+        || matches!(c, '′' | '∠')
+        || ('₀'..='₉').contains(&c)
 }
 
 fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
@@ -117,7 +121,7 @@ fn lex(s: &str) -> Result<Vec<Tok>, ParseError> {
         } else if c == 'π' {
             out.push(Tok::Ident("π".into()));
             i += 1;
-        } else if c.is_alphabetic() {
+        } else if c.is_alphabetic() || c == '∠' {
             let start = i;
             while i < cs.len() && is_ident_char(cs[i]) {
                 i += 1;

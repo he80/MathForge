@@ -862,7 +862,11 @@ fn plot(fonts: &Fonts, block: &crate::ir::PlotBlock, width: f64) -> Vec<Chunk> {
             );
         }
     };
-    let d = crate::plots::draw(p, &block.spec);
+    drawn(fonts, &crate::plots::draw(p, &block.spec), width)
+}
+
+/// A drawing (a plot, a figure) scaled down to the width, never up.
+fn drawn(fonts: &Fonts, d: &crate::plots::Drawing, width: f64) -> Vec<Chunk> {
     let k = (width / d.w).min(1.0);
     let pt = |a: [f64; 2]| [a[0] * k, a[1] * k + 4.0];
     let mut ops = Vec::new();
@@ -969,7 +973,97 @@ fn block(fonts: &Fonts, b: &Block, width: f64) -> Vec<Chunk> {
         Block::Text(md) => markdown(fonts, md, width),
         Block::Calc(lines) => calc(fonts, lines, width),
         Block::Plot(p) => plot(fonts, p, width),
+        Block::Figure(f) => drawn(fonts, &crate::figures::drawing(f), width.min(f.w * 0.75)),
+        Block::Proof(p) => proof(fonts, p, width),
     }
+}
+
+/// A proof: Given and Prove, then numbered rows of statement and reason with rules between them
+/// (or the paragraph).
+fn proof(fonts: &Fonts, p: &crate::figures::ProofBlock, width: f64) -> Vec<Chunk> {
+    let mut out = Vec::new();
+    let labelled = |label: &str, body: &str| {
+        paragraph(
+            fonts,
+            &[
+                span(Style::Bold, TEXT_SIZE, INK, label),
+                span(Style::Regular, TEXT_SIZE, INK, body),
+            ],
+            0.0,
+            width,
+            1.45,
+        )
+    };
+    if !p.given.is_empty() {
+        out.extend(labelled("Given: ", &p.given.join("; ")));
+    }
+    if !p.prove.is_empty() {
+        out.extend(labelled("Prove: ", &p.prove));
+    }
+    if let Some(t) = &p.paragraph {
+        out.extend(paragraph(
+            fonts,
+            &[span(Style::Regular, TEXT_SIZE, INK, t)],
+            0.0,
+            width,
+            1.45,
+        ));
+        return out;
+    }
+    let (num_w, gap) = (18.0, 8.0);
+    let stmt_w = (width - num_w - 2.0 * gap) * 0.56;
+    let reason_x = num_w + gap + stmt_w + gap;
+    let lead = 1.4 * TEXT_SIZE;
+    let rule = |y: f64| Op::Rect {
+        x: 0.0,
+        y,
+        w: width,
+        h: 0.6,
+        fill: Some(RULE),
+        stroke: None,
+    };
+    let row = |cells: [(&str, Style, Rgb); 3]| {
+        let cols = [
+            (0.0, num_w),
+            (num_w + gap, stmt_w),
+            (reason_x, width - reason_x),
+        ];
+        let mut ops = Vec::new();
+        let mut lines = 1;
+        for ((t, style, c), (x, w)) in cells.into_iter().zip(cols) {
+            let wrapped = wrap(fonts, &[span(style, TEXT_SIZE, c, t)], w);
+            lines = lines.max(wrapped.len());
+            for (i, line) in wrapped.into_iter().enumerate() {
+                for (dx, s) in line {
+                    ops.push(text(
+                        [x + dx, 4.0 + 0.78 * TEXT_SIZE + i as f64 * lead],
+                        s.style,
+                        s.size,
+                        s.color,
+                        &s.text,
+                    ));
+                }
+            }
+        }
+        let h = lines as f64 * lead + 6.0;
+        ops.push(rule(h - 0.6));
+        Chunk { h, ops }
+    };
+    let mut head = row([
+        ("#", Style::Bold, MUTED),
+        ("Statement", Style::Bold, MUTED),
+        ("Reason", Style::Bold, MUTED),
+    ]);
+    head.ops.push(rule(0.0));
+    out.push(head);
+    for (n, s, r) in crate::figures::rows(p) {
+        out.push(row([
+            (&n.to_string(), Style::Regular, MUTED),
+            (s, Style::Regular, INK),
+            (r, Style::Regular, INK),
+        ]));
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1454,7 +1548,7 @@ mod tests {
     fn every_symbol_the_engine_writes_has_a_glyph() {
         let fonts = Fonts::new();
         let symbols = "abcxyzABCXYZ0123456789 .,;:()[]{}+−-·×÷/=≈≠≤≥<>⇔⇒→←√∫∑Σπσδεμµλθφωαβγ°′″\
-                       ⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉✓✗□•%Δ∞|‰€";
+                       ⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉✓✗□•%Δ∞|‰€≅∠△∥⊥ℓ⊙∼";
         let missing: String = symbols
             .chars()
             .filter(|c| {

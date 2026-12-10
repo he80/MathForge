@@ -6,6 +6,8 @@ import type { BoxKind } from "./examples";
 import { answerOf, lockOf, type Answer, type ExamLock } from "./answers";
 import { submissionsOf, teacherOf, type Submission, type Teacher } from "./teacher";
 import { viewOf, parseSpec, specText } from "./PlotBox";
+import { describe, draw, evaluate, figureOf, figureText, measureText, parseFigure, type Shape } from "./geometry/figure";
+import { paragraphOf, parseProof, proofOf, proofText, reasonText } from "./geometry/proof";
 
 export const MIME_TYPE = "application/vnd.lemma+zip";
 export const FORMAT_VERSION = "0.1.0";
@@ -216,7 +218,8 @@ export interface Carry {
   settingsExtra: Json;
   pageExtra: Json;
   otherRegions: unknown[];
-  /** Plot regions as read, so fields this app does not edit yet (markers, scale…) survive. */
+  /** Plot, figure and proof regions as read, so fields this app does not edit yet (markers,
+   *  scale, a figure's constraints, a proof's policy…) survive. */
   plotRegions: Map<string, Json>;
   otherParts: Map<string, Uint8Array>;
 }
@@ -309,6 +312,58 @@ function plotSpecOf(r: Json): string {
   });
 }
 
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const roundShape = (s: Shape): Shape => {
+  const P = (p: [number, number]): [number, number] => [r2(p[0]), r2(p[1])];
+  switch (s.t) {
+    case "seg":
+      return { ...s, a: P(s.a), b: P(s.b) };
+    case "path":
+      return { ...s, pts: s.pts.map(P) };
+    case "circle":
+      return { ...s, c: P(s.c), r: r2(s.r) };
+    case "dot":
+    case "label":
+      return { ...s, p: P(s.p) };
+  }
+};
+
+/**
+ * A figure box as a SPEC-011 `geometry` region. Besides the constructions it keeps what readers
+ * that don't run them need: each measure's value for the calculator, the drawing (in px of the
+ * box, y down) and a spoken description.
+ */
+function geometryRegion(text: string, width: number, orig: Json | undefined): Json {
+  const f = parseFigure(text);
+  const ev = evaluate(f);
+  return {
+    ...orig,
+    size: { w: toLu(width), h: toLu(f.height) },
+    view: f.view,
+    units: f.units,
+    objects: f.objects,
+    markup: f.markup,
+    measures: f.measures.map((m) => ({ ...m, value: measureText(f, ev, m) })),
+    drawing: { w: width, h: f.height, shapes: draw(f, ev, width).map(roundShape) },
+    description: describe(f),
+  };
+}
+
+/** A proof box as a SPEC-011 `proof` region; each step also carries its reason in words. */
+function proofRegion(text: string, orig: Json | undefined): Json {
+  const p = parseProof(text);
+  return {
+    ...orig,
+    diagram: p.diagram,
+    given: p.given,
+    prove: { text: p.prove },
+    steps: p.steps.map((s) => ({ ...s, reasonText: reasonText(p, s.reason) })),
+    layout: p.layout,
+    paragraph: p.layout === "paragraph" ? paragraphOf(p) : null,
+    policy: { ...((orig?.policy as Json | undefined) ?? {}), validation: p.validation },
+  };
+}
+
 const omit = (obj: Json | undefined, keys: string[]): Json =>
   Object.fromEntries(Object.entries(obj ?? {}).filter(([k]) => !keys.includes(k)));
 
@@ -355,6 +410,13 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
           const orig = carry.plotRegions.get(b.id);
           const props = { ...((orig?.props as Json | undefined) ?? {}), width: toLu(b.w) };
           return { ...plotRegion(b.text, orig), id: b.id, kind: "plot", anchor, props };
+        }
+        if (b.kind === "geometry" || b.kind === "proof") {
+          const orig = carry.plotRegions.get(b.id);
+          const props = { ...((orig?.props as Json | undefined) ?? {}), width: toLu(b.w), ...(b.locked ? { locked: true } : {}) };
+          if (!b.locked) delete props.locked;
+          const body = b.kind === "geometry" ? geometryRegion(b.text, b.w, orig) : proofRegion(b.text, orig);
+          return { ...body, id: b.id, kind: b.kind, anchor, props, ...(b.origin ? { origin: b.origin } : {}) };
         }
         return {
           id: b.id,
@@ -438,6 +500,23 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
         y: toPx(r.anchor!.y!),
         w: toPx(r.props?.width ?? toLu(560)),
         text: plotSpecOf(r as Json),
+      });
+    } else if (canvas && r.id && (r.kind === "geometry" || r.kind === "proof")) {
+      const raw = r as Json;
+      plotRegions.set(r.id, raw);
+      const size = (raw.size ?? {}) as Json;
+      boxes.push({
+        id: r.id,
+        kind: r.kind,
+        x: toPx(r.anchor!.x!),
+        y: toPx(r.anchor!.y!),
+        w: toPx(r.props?.width ?? (typeof size.w === "number" ? size.w : toLu(560))),
+        text:
+          r.kind === "geometry"
+            ? figureText(figureOf({ ...raw, height: typeof size.h === "number" ? Math.round(size.h / LU_PER_PX) : undefined }))
+            : proofText(proofOf(raw)),
+        ...(originOf(r) ? { origin: originOf(r) } : {}),
+        ...(r.props?.locked === true ? { locked: true } : {}),
       });
     } else {
       otherRegions.push(r); // kept untouched and written back on save

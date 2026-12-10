@@ -68,6 +68,15 @@ fn symbol(c: char) -> Option<&'static str> {
         '□' => "\\square",
         '±' => "\\pm",
         '√' => "\\surd",
+        '≅' => "\\cong",
+        '∠' => "\\angle",
+        '△' => "\\triangle",
+        '∥' => "\\parallel",
+        '⊥' => "\\perp",
+        'ℓ' => "\\ell",
+        '⊙' => "\\odot",
+        '∼' => "\\sim",
+        '↔' => "\\leftrightarrow",
         _ => return None,
     })
 }
@@ -467,6 +476,37 @@ fn has_plots(doc: &Document) -> bool {
         .any(|i| matches!(i.block, Block::Plot(_)))
 }
 
+fn has_figures(doc: &Document) -> bool {
+    doc.pages
+        .iter()
+        .flatten()
+        .flat_map(|r| &r.items)
+        .any(|i| matches!(i.block, Block::Figure(_)))
+}
+
+/// A proof: Given and Prove, then a numbered `tabular` (or the paragraph).
+fn proof(p: &crate::figures::ProofBlock, out: &mut String) {
+    if !p.given.is_empty() {
+        out.push_str(&format!(
+            "\\textbf{{Given:}} {}\\par\n",
+            text(&p.given.join("; "))
+        ));
+    }
+    if !p.prove.is_empty() {
+        out.push_str(&format!("\\textbf{{Prove:}} {}\\par\n", text(&p.prove)));
+    }
+    match &p.paragraph {
+        Some(t) => out.push_str(&format!("{}\\par\n", text(t))),
+        None => {
+            out.push_str("\\begin{tabular}{|r|p{0.5\\linewidth}|p{0.32\\linewidth}|}\n\\hline\n\\# & \\textbf{Statement} & \\textbf{Reason} \\\\ \\hline\n");
+            for (n, s, r) in crate::figures::rows(p) {
+                out.push_str(&format!("{n} & {} & {} \\\\ \\hline\n", text(s), text(r)));
+            }
+            out.push_str("\\end{tabular}\\par\n");
+        }
+    }
+}
+
 /// The whole document. `source` names the file it came from (for the header comment).
 pub fn write(doc: &Document, source: &str, engine: &str) -> String {
     let paper = if doc.unit_system == "US" {
@@ -495,6 +535,8 @@ pub fn write(doc: &Document, source: &str, engine: &str) -> String {
                 "\\usepackage{{pgfplots}}\n\\pgfplotsset{{compat=1.16}}\n{}",
                 crate::plots::latex_colors()
             )
+        } else if has_figures(doc) {
+            "\\usepackage{tikz}\n".to_string()
         } else {
             String::new()
         },
@@ -518,6 +560,8 @@ pub fn write(doc: &Document, source: &str, engine: &str) -> String {
                 match &item.block {
                     Block::Text(md) => markdown(md, &mut body),
                     Block::Calc(ls) => calc(ls, &mut body),
+                    Block::Figure(f) => body.push_str(&crate::figures::tikz(f)),
+                    Block::Proof(p) => proof(p, &mut body),
                     Block::Plot(plot) => match &plot.result {
                         Ok(p) => body.push_str(&crate::plots::pgfplots(p, &plot.spec)),
                         Err(e) => body.push_str(&format!(

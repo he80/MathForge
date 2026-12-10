@@ -1863,6 +1863,135 @@ try {
   check(teacher2.submitted.startsWith("Submitted") && teacher2.after.includes("changed after submission"), "Submit records a snapshot, and a later change shows");
   check(Object.entries(teacher2.reopened).every(([k, v]) => (k === "teacher" ? v === false : v === true || v === 1)), "saved and opened again: signature, locks, the opened guide, the pick and the submission come back; the teacher is signed out");
 
+  // 37. Geometry and proofs (SPEC-011 §2–§7): the "Triangle proof" example. Dragging C moves what
+  //     is built on it and the measures in the calculation below; the proof is finished with
+  //     click-to-insert and checked; renaming C renames it in the proof; a segment drawn with the
+  //     tool makes its points; all of it is saved and opened again.
+  const geo = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms = 15000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await wait(50); return f(); };
+    const setValue = (el, v) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    window.confirm = () => true;
+    const selectWith = (value) => [...document.querySelectorAll('select')].find(s => [...s.options].some(o => (o.value || o.textContent) === value));
+    setValue(selectWith('Triangle proof'), 'Triangle proof');
+    await until(() => document.querySelector('.geometry-box'));
+    [...document.querySelectorAll('[aria-label=Mode] button')].find(b => b.textContent === 'Student').click();
+    await wait(300);
+    const frame = () => document.querySelector('.frame.geometry');
+    const svg = () => frame().querySelector('.geo-input');
+    const at = (x, y) => {
+      const r = svg().getBoundingClientRect();
+      const k = 1000 / 26.458333;
+      return { clientX: r.left + r.width / 2 + x * k, clientY: r.top + r.height / 2 - (y - 1.4) * k };
+    };
+    const fire = (type, p) => svg().dispatchEvent(new PointerEvent(type, { ...p, bubbles: true, pointerId: 1, isPrimary: true, button: 0 }));
+    const click = async (x, y) => { fire('pointerdown', at(x, y)); fire('pointerup', at(x, y)); await wait(120); };
+    const calc = () => [...document.querySelectorAll('.frame.math')].find(f => f.querySelector('textarea').value.includes('CM'));
+    const results = () => [...calc().querySelectorAll('.res')].map(x => x.textContent);
+    await until(() => results().length >= 3);
+    const before = results();
+    const dots = frame().querySelectorAll('.g-dot').length;
+    const measures = [...frame().querySelectorAll('.geo-measure code')].map(m => m.textContent);
+    // Drag C from (0, 4) down to (0, 3).
+    fire('pointerdown', at(0, 4));
+    fire('pointermove', at(0, 3.5));
+    fire('pointermove', at(0, 3));
+    fire('pointerup', at(0, 3));
+    await until(() => results()[0] !== before[0]);
+    const after = results();
+    // M is still the midpoint: its dot halfway between A's and B's.
+    const dot = (label) => {
+      const t = [...frame().querySelectorAll('.g-label')].find(l => l.textContent === label);
+      return [Number(t.getAttribute('x')) - 6, Number(t.getAttribute('y')) + 7];
+    };
+    const [A, B, M] = [dot('A'), dot('B'), dot('M')];
+    const midpoint = Math.abs((A[0] + B[0]) / 2 - M[0]) < 0.01 && Math.abs((A[1] + B[1]) / 2 - M[1]) < 0.01;
+
+    // Finish the proof.
+    const proof = () => document.querySelector('.proof-box');
+    const rows = () => [...proof().querySelectorAll('tbody tr')];
+    const addStep = async (statement, reason) => {
+      proof().querySelector('.add-step').click();
+      await wait(100);
+      const row = rows().at(-1);
+      if (statement) setValue(row.querySelector('.step-cell'), statement);
+      await wait(50);
+      setValue(row.querySelector('.proof-reason'), reason);
+      await wait(80);
+      return row;
+    };
+    await addStep('AC ≅ BC', 'given:gv2');
+    proof().querySelector('.add-step').click();
+    await wait(100);
+    const cell = rows().at(-1).querySelector('.step-cell');
+    cell.focus();
+    await click(0, 1.5); // segment CM, with the caret kept in the cell
+    document.execCommand('insertText', false, ' ≅ ');
+    await click(0, 1.0);
+    const inserted = cell.value;
+    const stillFocused = document.activeElement === cell;
+    setValue(rows().at(-1).querySelector('.proof-reason'), 'theorem:reflexive');
+    await wait(80);
+    await addStep('△BMC ≅ △AMC', 'theorem:sss');
+    proof().querySelector('.proof-check').click();
+    await wait(200);
+    const badges = [...proof().querySelectorAll('.proof-badge')].map(b => b.textContent).join('');
+    const status = proof().querySelector('.proof-status').textContent;
+    // A wrong reason is ✗, with a hint one click away.
+    setValue(rows().at(-1).querySelector('.proof-reason'), 'theorem:vertical-angles');
+    proof().querySelector('.proof-check').click();
+    await wait(200);
+    const wrong = proof().querySelector('.proof-badge.bad');
+    wrong?.click();
+    await wait(80);
+    const feedback = proof().querySelector('.proof-feedback')?.textContent ?? '';
+    setValue(rows().at(-1).querySelector('.proof-reason'), 'theorem:sss');
+    await wait(80);
+
+    // Rename C to P: the proof follows.
+    cell.blur();
+    await click(0, 3);
+    const rename = frame().querySelector('.geo-rename');
+    setValue(rename, 'P');
+    rename.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await wait(200);
+    const renamed = { given: proof().querySelector('.given-cell:nth-of-type(1)') ? [...proof().querySelectorAll('.given-cell')].map(i => i.value) : [], prove: proof().querySelector('.prove-cell').value, step: rows()[3].querySelector('.step-cell').value };
+
+    // The segment tool makes its two points and the segment.
+    frame().querySelector('.tool-segment').click();
+    await wait(50);
+    await click(-4, 5.5);
+    await click(4, 5.5);
+    const labels = [...frame().querySelectorAll('.g-label')].map(l => l.textContent).join(',');
+    const segs = frame().querySelectorAll('.g-seg:not(.thin)').length;
+
+    // Saved and opened again.
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'triangle.lemma');
+    await until(() => document.querySelector('.geometry-box .g-label'));
+    await wait(300);
+    const reopened = {
+      labels: [...frame().querySelectorAll('.g-label')].map(l => l.textContent).join(','),
+      steps: rows().length,
+      prove: proof().querySelector('.prove-cell').value,
+      h: results()[0],
+    };
+    return { dots, measures, before, after, midpoint, inserted, stillFocused, badges, status, feedback, renamed, labels, segs, reopened };
+  }`);
+  console.log("geometry:", JSON.stringify(geo));
+  check(geo.dots === 4 && geo.measures.join() === "CM,m∠ACB,AB", "the example figure draws its points and lists its measures");
+  check(geo.before[0].startsWith("= 40 mm") && geo.after[0].startsWith("= 30 mm") && geo.after[1].startsWith("= 90°") && geo.midpoint, "dragging C moves what is built on it (M stays the midpoint) and the calculation using CM follows");
+  check(geo.inserted === "CM ≅ CM" && geo.stillFocused, "clicking the figure while a proof cell has the caret writes the part's name there, and the caret stays");
+  check(geo.badges === "✓✓✓✓✓" && geo.status.includes("Proof complete"), "the finished proof checks: every step ✓ and complete");
+  check(geo.feedback.includes("needs another look") || geo.feedback.includes("Vertical Angles"), "a wrong reason is ✗ with feedback on request");
+  check(geo.renamed.given[1] === "AP ≅ BP" && geo.renamed.prove === "△AMP ≅ △BMP" && geo.renamed.step === "PM ≅ PM", "renaming a point renames it in the proof");
+  check(geo.labels.split(",").length === 6 && geo.segs === 6, "the segment tool makes its two points and the segment");
+  check(geo.reopened.labels === geo.labels && geo.reopened.steps === 5 && geo.reopened.prove === "△AMP ≅ △BMP" && geo.reopened.h.startsWith("= 30 mm"), "saved and opened again: the figure, the proof and the measures come back");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

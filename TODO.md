@@ -20,7 +20,9 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 - [ ] Teacher tools, later: proof answers (with the proof region), required forms ("factored")
       and units, diagram highlights in guides, Argon2id / XChaCha20-Poly1305 and the teacher key in
       the desktop app's profile, checking answers from the CLI or MCP
-- [ ] Geometry sketch & proof module (SPEC-011)
+- [ ] Geometry, later: constrained (CAD) figures with dimensions (SPEC-011 §2.4, `lemma-geometry`),
+      `geo` references in math trees, "+ Given" chips and two-way markup sync, typed-name linking,
+      keyboard walking of a figure, notation and curriculum profiles, `proof` answers, V5
 - [ ] Handwriting recognition and handwrite-to-solve
 - [ ] Desktop app packaging (installer, auto-update), accessibility audit
 
@@ -138,3 +140,11 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       banner names what changed); the student version; Submit snapshots (ADR-0006). Engine fix:
       a function's parameters are names in its own line (`f(t) = 2t` is 2·t, not two tonnes).
       Engine 564.4 KB
+- [x] 36. Geometry sketch and proofs: **+ Figure** (constructions that follow a drag, crossings
+      that keep their side, labels, marks, pan and zoom) and **+ Proof** (Given, Prove, steps with
+      reasons from a library of 22 theorems, checked V1–V4 honestly: ✗ only when certain, ? when
+      it can't tell; complete up to symmetric forms; hints one level at a time). Measures go into
+      the calculator by name (`AB`, `m∠ABC`; `∠` is a letter in names); clicking the figure writes a
+      part into the calculation or proof cell with the caret. Built in the app in TypeScript; the
+      file keeps measure values and the drawing, so the CLI, MCP and every export (SVG, TikZ, PDF,
+      Word, tables) need no geometry code (ADR-0007). Example *Triangle proof*. Engine 564.5 KB

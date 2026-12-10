@@ -2,15 +2,16 @@
 //! LaTeX, Markdown, HTML, Word and PDF. All headless, offline and deterministic.
 //!
 //! ```text
-//! .lemma ─► evaluate ─► Document (pages → rows → Text | Calc lines with display trees)
+//! .lemma ─► evaluate ─► Document (pages → rows → Text | Calc | Plot | Figure | Proof)
 //!                              ├─► latex::write    (.tex, amsmath; pdflatex/xelatex/lualatex)
 //!                              ├─► markdown::write (.md, math as $$…$$)
 //!                              ├─► html::write     (.html, MathML, print-ready)
-//!                              ├─► docx::write     (.docx, Word equations and charts)
+//!                              ├─► docx::write     (.docx, Word equations, charts, shapes)
 //!                              └─► pdf::write      (.pdf, A4, fonts embedded; no browser or TeX)
 //! ```
 
 pub mod docx;
+pub mod figures;
 pub mod html;
 pub mod inputs;
 pub mod ir;

@@ -2387,3 +2387,283 @@ kbd {
     display: none;
   }
 }
+
+/* ---- Geometry figures and proofs (SPEC-011) ---- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.geometry-box {
+  position: relative;
+  padding: 4px 0 6px;
+}
+.geo-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px 6px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.geo-tool,
+.geo-zoom button {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--ink);
+  font: 13px var(--sans);
+  cursor: pointer;
+}
+.geo-tool:hover,
+.geo-zoom button:hover {
+  background: var(--accent-soft);
+}
+.geo-tool.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.geo-zoom {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+.geo-canvas {
+  position: relative;
+  overflow: hidden;
+  background: var(--paper);
+}
+.geo-canvas svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.geo-canvas .geo-input {
+  z-index: 1;
+  touch-action: none;
+}
+.geo-canvas.tool-move .geo-input {
+  cursor: grab;
+}
+.geo-canvas:not(.tool-move) .geo-input {
+  cursor: crosshair;
+}
+.figure-svg {
+  overflow: visible;
+}
+.figure-svg .g-seg,
+.figure-svg .g-circle,
+.figure-svg .g-mark {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.figure-svg .g-seg.thin,
+.figure-svg .g-mark {
+  stroke-width: 1.2;
+}
+.figure-svg .g-fill {
+  fill: rgba(47, 111, 219, 0.07);
+  stroke: none;
+}
+.figure-svg .g-dot {
+  fill: var(--ink);
+}
+.figure-svg .g-dot.free {
+  fill: var(--accent);
+}
+.figure-svg .g-label {
+  font: italic 14px "Cambria Math", "Times New Roman", serif;
+  fill: var(--ink);
+}
+.figure-svg .hot {
+  stroke: #e08a00;
+  fill: #e08a00;
+}
+.figure-svg .g-fill.hot {
+  fill: rgba(224, 138, 0, 0.16);
+}
+.figure-svg .picked {
+  stroke: var(--accent);
+  stroke-width: 2.6;
+  fill: var(--accent);
+}
+.figure-svg .g-fill.picked {
+  fill: rgba(47, 111, 219, 0.16);
+  stroke: none;
+}
+.geo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.geo-undefined {
+  color: var(--warn);
+}
+.geo-selected {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--ink);
+}
+.geo-rename {
+  width: 4em;
+  font: 13px var(--sans);
+}
+.geo-measures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 4px 8px 0;
+  font-size: 13px;
+}
+.geo-measure code {
+  color: var(--name);
+}
+.geo-resize {
+  height: 6px;
+  margin: 4px 0 -6px;
+  cursor: ns-resize;
+}
+.geo-resize:hover {
+  background: var(--accent-soft);
+}
+.proof-box {
+  padding: 6px 10px 10px;
+  font-size: 14px;
+}
+.proof-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.proof-layout button {
+  border: 1px solid var(--line);
+  background: none;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.proof-layout button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.proof-check {
+  margin-left: auto;
+}
+.proof-given,
+.proof-prove {
+  margin: 4px 0;
+}
+.proof-row,
+.proof-prove {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.proof-cell {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  font: 15px "Cambria Math", "Segoe UI", serif;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 6px;
+  background: var(--paper);
+}
+.proof-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 6px;
+}
+.proof-table th,
+.proof-table td {
+  border: 1px solid var(--line);
+  padding: 3px 5px;
+  text-align: left;
+  vertical-align: top;
+}
+.proof-table th {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.proof-num {
+  width: 2em;
+  color: var(--muted);
+}
+.proof-reason {
+  max-width: 15em;
+}
+.proof-badge {
+  min-width: 26px;
+  border-radius: 13px;
+  border: none;
+  font-weight: 700;
+  cursor: pointer;
+}
+.proof-badge.ok {
+  background: var(--unit-soft);
+  color: var(--unit);
+}
+.proof-badge.unknown {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.proof-badge.bad {
+  background: var(--error-soft);
+  color: var(--error);
+}
+.proof-uses {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.proof-feedback {
+  margin-top: 4px;
+  font-size: 12.5px;
+  max-width: 18em;
+}
+.proof-hint {
+  margin-top: 3px;
+  color: var(--ink);
+}
+.proof-edit {
+  white-space: nowrap;
+}
+.proof-status {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.proof-status.complete {
+  color: var(--unit);
+  font-weight: 600;
+}
+.proof-paragraph {
+  line-height: 1.6;
+}
+.proof-static table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.proof-static th,
+.proof-static td {
+  border: 1px solid #999;
+  padding: 3px 6px;
+  text-align: left;
+}

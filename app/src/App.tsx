@@ -74,6 +74,10 @@ import { HOLE, SHELVES, type Item, type Menu } from "./palette";
 import { MathView } from "./MathView";
 import { PrintView } from "./PrintView";
 import { DEFAULT_SPEC, PLOT_HEIGHT, PlotBox, parseSpec, specText } from "./PlotBox";
+import { GeometryBox } from "./GeometryBox";
+import { ProofBox } from "./ProofBox";
+import { emptyFigure, figureText, measureLines, parseFigure } from "./geometry/figure";
+import { emptyProof, parseProof, proofText, renameInProof } from "./geometry/proof";
 
 const STORAGE_KEY = "lemma.playground.v3";
 // Boxes whose tops are this close count as one row (SPEC-001 §3, same as the CLI).
@@ -131,7 +135,7 @@ const FILE_TYPES = [{ description: "MathForge notebook", accept: { "application/
 
 const newId = () => ulid();
 const fromSeeds = (seeds: BoxSeed[]): Box[] =>
-  seeds.map((s) => ({ id: newId(), kind: s.kind, x: s.x, y: s.y, w: s.w ?? (s.kind === "math" ? 480 : 320), text: s.text }));
+  seeds.map((s) => ({ id: newId(), kind: s.kind, x: s.x, y: s.y, w: s.w ?? defaultWidth(s.kind), text: s.text }));
 const snap = (v: number) => Math.max(0, Math.round(v / 10) * 10);
 
 function loadSaved(): Saved {
@@ -165,8 +169,31 @@ function readingRows(boxes: Box[]): Box[][] {
 
 const readingOrder = (boxes: Box[]): Box[] => readingRows(boxes).flat();
 
+/**
+ * The boxes the sheet is made of: calculations, and each figure as the lines of its measures
+ * (`AB = 5.25[cm]`, `m∠ABC = 37.5°`, SPEC-011 §2.2), so a calculation below can use them.
+ */
+function sheetBoxes(bs: Box[]): Box[] {
+  return bs.flatMap((b) => {
+    if (b.kind === "math") return [b];
+    if (b.kind !== "geometry") return [];
+    const lines = measureLines(parseFigure(b.text));
+    return lines.length ? [{ ...b, text: lines.join("\n") }] : [];
+  });
+}
+
+const kindLabel = (k: BoxKind) => ({ math: "Calculation", text: "Text", plot: "Plot", geometry: "Figure", proof: "Proof" })[k];
+
+/** Default width of a new box. */
+const defaultWidth = (kind: BoxKind) => (kind === "math" ? 480 : kind === "plot" || kind === "geometry" ? 560 : kind === "proof" ? 620 : 320);
+
 function estimateHeight(b: Box): number {
   if (b.kind === "plot") return PLOT_HEIGHT + 80;
+  if (b.kind === "geometry") return parseFigure(b.text).height + 110;
+  if (b.kind === "proof") {
+    const p = parseProof(b.text);
+    return 170 + 34 * (p.given.length + p.steps.length);
+  }
   const n = b.text.split("\n").length;
   return b.kind === "math" ? n * 34 + 52 : n * 24 + 60;
 }
@@ -737,9 +764,7 @@ export function App() {
     const all = readingOrder(plotBoxes);
     all.forEach((b, i) => {
       if (b.kind !== "plot") return;
-      const source = all
-        .slice(0, i)
-        .filter((o) => o.kind === "math")
+      const source = sheetBoxes(all.slice(0, i))
         .map((o) => o.text)
         .join("\n");
       out.set(b.id, source);
@@ -768,7 +793,9 @@ export function App() {
   }, [ready, plotSources, unitParam, mode]);
 
   // Evaluate all calculation boxes as one sheet, in reading order, then hand results back.
-  const order = useMemo(() => readingOrder(boxes.filter((b) => b.kind === "math")), [boxes]);
+  const order = useMemo(() => readingOrder(sheetBoxes(boxes)), [boxes]);
+  /** "Calculation n" counts calculation boxes only. */
+  const calcNumber = (id: string) => order.filter((o) => o.kind === "math").findIndex((o) => o.id === id) + 1;
   // Results first, without substitution lines, so a change repaints fast (BLUEPRINT §2.3)…
   const resultsFast = useMemo(() => {
     const out = new Map<string, LineResult[]>();
@@ -829,10 +856,37 @@ export function App() {
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
 
+  // ---- Figures and proofs (SPEC-011) ----
+  const [geoHighlight, setGeoHighlight] = useState<{ figure: string; ids: string[] } | null>(null);
+  const figures = useMemo(
+    () => readingOrder(boxes.filter((b) => b.kind === "geometry")).map((b, i) => ({ id: b.id, label: `Figure ${i + 1}` })),
+    [boxes],
+  );
+  const figureLabel = (id: string) => figures.find((f) => f.id === id)?.label ?? "Figure";
+  /** The figure nearest above a proof in reading order. */
+  const nearestFigure = (proof: Box) => {
+    const all = readingOrder(boxes);
+    return all
+      .slice(0, all.findIndex((b) => b.id === proof.id))
+      .filter((b) => b.kind === "geometry")
+      .at(-1);
+  };
+  /** The figure a proof is about: the one it names, else the nearest above. */
+  const figureOf = (proof: Box) => {
+    const named = parseProof(proof.text).diagram;
+    return (named && boxes.find((b) => b.id === named && b.kind === "geometry")) || nearestFigure(proof);
+  };
+  /** A figure label changed: the proofs about that figure follow (SPEC-011 G1). */
+  const renameInProofs = (figureId: string, from: string, to: string) => {
+    const about = new Set(boxes.filter((b) => b.kind === "proof" && figureOf(b)?.id === figureId).map((b) => b.id));
+    if (!about.size) return;
+    setBoxes((bs) => bs.map((b) => (about.has(b.id) ? { ...b, text: proofText(renameInProof(parseProof(b.text), from, to)) } : b)));
+  };
+
   // ---- Answer boxes (SPEC-011 §8.2) ----
   /** The calculations of the page up to and including box `id`, in reading order. */
   const sourceUpTo = (id: string) => {
-    const math = readingOrder(boxes.filter((b) => b.kind === "math"));
+    const math = readingOrder(sheetBoxes(boxes));
     return math
       .slice(0, math.findIndex((b) => b.id === id) + 1)
       .map((b) => b.text)
@@ -1018,10 +1072,11 @@ export function App() {
     setSubmissions((list) => [...(list ?? []), { at, hash }]);
     setToast({ text: `Submitted at ${new Date(at).toLocaleTimeString()}. Changes after this show as changes after submission. Save the file to hand it in.` });
   };
-  /** Sign and lock (SPEC-011 §8.4): every calculation and text box that is not an answer box is
-   *  locked, and the locked content, answer settings and Exam mode are signed. */
+  /** Sign and lock (SPEC-011 §8.4): every calculation, text box and figure that is not an answer
+   *  box is locked (proofs stay open: the student writes them), and the locked content, answer
+   *  settings and Exam mode are signed. */
   const signPage = async (s: Session, t: Teacher) => {
-    const locked = boxes.map((b) => (b.kind !== "plot" && !b.answer ? { ...b, locked: true } : b));
+    const locked = boxes.map((b) => (b.kind !== "plot" && b.kind !== "proof" && !b.answer ? { ...b, locked: true } : b));
     try {
       const signature = await sign(s, locked, { exam, examLock });
       setBoxesRaw(locked);
@@ -1097,7 +1152,11 @@ export function App() {
         ? `Calculation ${math.findIndex((x) => x.id === id) + 1}`
         : b.kind === "plot"
           ? "a plot"
-          : `the text “${text.slice(0, 24)}${text.length > 24 ? "…" : ""}”`;
+          : b.kind === "geometry"
+            ? "a figure"
+            : b.kind === "proof"
+              ? "a proof"
+              : `the text “${text.slice(0, 24)}${text.length > 24 ? "…" : ""}”`;
     return kind === "answer" ? `the answer of ${name}` : name;
   };
 
@@ -1108,7 +1167,7 @@ export function App() {
       .filter(isDraft)
       .map((b) => ({
         id: b.id,
-        label: b.kind === "math" ? `Calculation ${math.findIndex((o) => o.id === b.id) + 1}` : b.kind === "plot" ? "Plot" : "Text",
+        label: b.kind === "math" ? `Calculation ${math.findIndex((o) => o.id === b.id) + 1}` : kindLabel(b.kind),
         client: b.origin?.client ?? "an AI client",
         text: b.text,
         ...(typeof b.origin?.previous === "string" ? { previous: b.origin.previous } : {}),
@@ -1223,7 +1282,8 @@ export function App() {
   };
 
   // ---- What-if editing (BLUEPRINT §2.3 R1) ----
-  const flat = useMemo(() => flatten(order, resultsByBox), [order, resultsByBox]);
+  // A figure's measure lines are not inputs to scrub: the figure sets them.
+  const flat = useMemo(() => flatten(order.filter((b) => b.kind === "math"), resultsByBox), [order, resultsByBox]);
   const inputList = useMemo(() => findInputs(flat), [flat]);
   const marksByBox = useMemo(() => {
     const out = new Map<string, Map<number, "up" | "down">>();
@@ -1299,8 +1359,8 @@ export function App() {
       kind,
       x: at ? snap(at.x) : 40,
       y: at ? snap(at.y) : snap(bottom + 30),
-      w: kind === "math" ? 480 : kind === "plot" ? 560 : 320,
-      text: kind === "plot" ? specText(DEFAULT_SPEC) : "",
+      w: defaultWidth(kind),
+      text: kind === "plot" ? specText(DEFAULT_SPEC) : kind === "geometry" ? figureText(emptyFigure()) : kind === "proof" ? proofText(emptyProof()) : "",
     };
     setBoxes((bs) => [...bs, box]);
     setActiveId(box.id);
@@ -1317,9 +1377,7 @@ export function App() {
     const box = boxes.find((b) => b.id === boxId);
     if (!box) return null;
     const before = readingOrder(boxes);
-    const source = before
-      .slice(0, before.indexOf(box) + 1)
-      .filter((o) => o.kind === "math")
+    const source = sheetBoxes(before.slice(0, before.indexOf(box) + 1))
       .map((o) => o.text)
       .join("\n");
     const range = (ready && plotRange(source, unitParam, mode, name)) || { var: param, from: "-10", to: "10" };
@@ -1414,7 +1472,7 @@ export function App() {
       setToast({ text: "Add a calculation above the plot first: the definition goes there." });
       return;
     }
-    const taken = definedNames(boxes.filter((b) => b.kind === "math").map((b) => b.text).join("\n"));
+    const taken = definedNames(sheetBoxes(boxes).map((b) => b.text).join("\n"));
     let k = 1;
     while (taken.has(`${spec.var}${subscript(k)}`)) k++;
     const name = `${spec.var}${subscript(k)}`;
@@ -1454,7 +1512,7 @@ export function App() {
 
   /** Inserts a palette item into the last-used calculation box (or a new one). */
   const insertItem = (item: Item) => {
-    let target = boxes.find((b) => b.id === activeId && b.kind === "math") ?? order[0];
+    let target = boxes.find((b) => b.id === activeId && b.kind === "math") ?? order.find((b) => b.kind === "math");
     if (!target) target = addBox("math");
     const id = target.id;
     const text = target.text;
@@ -1582,6 +1640,8 @@ export function App() {
             <button onClick={() => addBox("math")} title="Add a calculation box">+ Calculation</button>
             <button onClick={() => addBox("text")} title="Add a text box (Markdown)">+ Text</button>
             <button onClick={() => addBox("plot")} title="Add a plot (graph of a function)">+ Plot</button>
+            <button onClick={() => addBox("geometry")} title="Add a geometry figure (points, segments, circles; drag them)">+ Figure</button>
+            <button onClick={() => addBox("proof")} title="Add a two-column proof about the figure above">+ Proof</button>
           </div>
           <label>
             Units
@@ -1835,7 +1895,7 @@ export function App() {
               const chars = isMath
                 ? Math.max(...b.text.split("\n").map((l, i) => lineWidth(l, results[i])), 20)
                 : 0;
-              const label = isMath ? `Calculation ${order.findIndex((o) => o.id === b.id) + 1}` : b.kind === "plot" ? "Plot" : "Text";
+              const label = isMath ? `Calculation ${calcNumber(b.id)}` : b.kind === "geometry" ? figureLabel(b.id) : kindLabel(b.kind);
               return (
                 <Frame
                   key={b.id}
@@ -1849,7 +1909,7 @@ export function App() {
                   onActivate={() => setActiveId(b.id)}
                   onAccept={() => acceptDraft(b.id)}
                   onReject={() => rejectDraft(b.id)}
-                  onSetAnswer={b.kind !== "plot" && !examLock && (!teacher || session) ? () => setAnswerFor(b.id) : undefined}
+                  onSetAnswer={(b.kind === "math" || b.kind === "text") && !examLock && (!teacher || session) ? () => setAnswerFor(b.id) : undefined}
                   locked={!!b.locked && !session}
                 >
                   {isMath ? (
@@ -1876,6 +1936,26 @@ export function App() {
                     />
                     {b.answer && strip(b)}
                     </>
+                  ) : b.kind === "geometry" ? (
+                    <GeometryBox
+                      figure={parseFigure(b.text)}
+                      width={b.w - 2}
+                      readOnly={!!b.locked && !session}
+                      highlight={geoHighlight?.figure === b.id ? geoHighlight.ids : undefined}
+                      onChange={(f) => update(b.id, { text: figureText(f) })}
+                      onRename={(from, to) => renameInProofs(b.id, from, to)}
+                    />
+                  ) : b.kind === "proof" ? (
+                    <ProofBox
+                      proof={parseProof(b.text)}
+                      figure={figureOf(b) ? parseFigure(figureOf(b)!.text) : null}
+                      figures={figures}
+                      defaultFigure={nearestFigure(b)?.id ?? null}
+                      checking={mode === "student" && !exam}
+                      readOnly={!!b.locked && !session}
+                      onChange={(p) => update(b.id, { text: proofText(p) })}
+                      onHighlight={(ids) => setGeoHighlight(ids && figureOf(b) ? { figure: figureOf(b)!.id, ids } : null)}
+                    />
                   ) : b.kind === "plot" ? (
                     <PlotBox
                       spec={parseSpec(b.text)}
@@ -2005,6 +2085,8 @@ export function App() {
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
+              <li><b>Figures:</b> <b>+ Figure</b> adds a sketch. Pick a tool: <b>•</b> point (on a line or circle it stays on it; on a crossing it is the intersection), segment, line, ray, circle, polygon (click the first point again to close it), midpoint, parallel, perpendicular, perpendicular bisector, <b>∠</b> angle (arm, vertex, arm), and marks: ticks and arcs for congruent parts (click again for more), the right-angle mark, parallel arrows. With <b>↖</b>, drag a point and what is built on it follows; drag the background to pan. Click a part to rename it or delete it. <b>📏</b> measures a segment, angle, circle or polygon into the calculator as <code>AB</code>, <code>m∠ABC</code> (in degrees), <code>r_O</code> or <code>area_ABC</code>: calculations below the figure use them and follow a drag (<code>m∠ABC == °</code> shows degrees).</li>
+              <li><b>Proofs:</b> <b>+ Proof</b> adds a two-column proof about the figure above it: Given, Prove, and numbered steps, each with a reason (a Given item, a theorem, a restated step, or your own words). While the caret is in a proof cell or a calculation, click a part of the figure to write its name there (<code>AB</code>, <code>∠ABC</code>, <code>△ABC</code>). Write statements like <code>AB ≅ CD</code> (or <code>~=</code>), <code>∠ABC ≅ ∠DEF</code>, <code>△ABC ≅ △DEF</code>, <code>AB ∥ CD</code> (or <code>||</code>), <code>AB ⊥ CD</code>, <code>M is the midpoint of AB</code>, <code>∠ABC is a right angle</code>. In Student mode <b>Check</b> marks each step: ✓ checks out, <b>?</b> can't be checked (own words, a name not in the figure, or a figure that only looks right), ✗ certainly wrong; click a mark for a hint, then <b>Why?</b>, then <b>Show me</b> on the figure. Exam mode checks nothing. <b>Paragraph</b> writes the proof as prose.</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>AI assistants:</b> run <code>lemma mcp --attach</code> and paste the address it prints into <b>File ▾ Connect AI client…</b>; the assistant then works on this page (it is <code>live.lemma</code> to it). What it writes appears at once as an <b>AI draft</b>, and each change is one step of Undo. <b>Review</b> lists the drafts: <b>Accept</b> keeps one, <b>Reject</b> removes a box it added or puts back the text it replaced.</li>
               <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show. <b>Lock…</b> sets a password: Exam mode then stays on, and answer boxes can't be changed, until it is given.</li>

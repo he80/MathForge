@@ -7,6 +7,10 @@ import { PlotChart, parseSpec } from "./PlotBox";
 import { Markdown } from "./markdown";
 import { MathView } from "./MathView";
 import { redundant } from "./MathEditor";
+import { FigureSvg } from "./GeometryBox";
+import { ProofTable } from "./ProofBox";
+import { describe, draw, evaluate, parseFigure } from "./geometry/figure";
+import { parseProof } from "./geometry/proof";
 
 export interface PrintBox {
   id: string;
@@ -75,6 +79,11 @@ function MathBox({ text, results, showSteps }: { text: string; results: LineResu
   );
 }
 
+function PrintFigure({ text, width }: { text: string; width: number }) {
+  const f = parseFigure(text);
+  return <FigureSvg shapes={draw(f, evaluate(f), width)} width={width} height={f.height} label={describe(f)} className="figure-svg p-figure" />;
+}
+
 function PrintPlot({ spec, result, width }: { spec: string; result: PlotResult | undefined; width: number }) {
   if (!result) return null;
   if ("error" in result) return <div className="p-error">{result.error.message}</div>;
@@ -111,6 +120,10 @@ export function PrintView(props: {
                 <MathBox text={b.text} results={results.get(b.id) ?? []} showSteps={mode === "student"} />
               ) : b.kind === "plot" ? (
                 <PrintPlot spec={b.text} result={plots.get(b.id)} width={b.w} />
+              ) : b.kind === "geometry" ? (
+                <PrintFigure text={b.text} width={b.w} />
+              ) : b.kind === "proof" ? (
+                <ProofTable proof={parseProof(b.text)} />
               ) : (
                 b.text.trim() && <Markdown source={b.text} />
               )}

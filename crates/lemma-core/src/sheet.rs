@@ -226,7 +226,7 @@ fn dependencies(r: &Region) -> (Vec<String>, Vec<String>, bool) {
 }
 
 fn is_ident_start(c: char) -> bool {
-    c.is_alphabetic() && c != 'π'
+    (c.is_alphabetic() && c != 'π') || c == '∠'
 }
 
 fn is_ident_char(c: char) -> bool {
@@ -978,6 +978,20 @@ mod tests {
 
     fn run(text: &str) -> Vec<SheetLine> {
         evaluate_sheet(text, &settings())
+    }
+
+    /// A figure's measures come in as lines like these (SPEC-011 §2.2): `m∠ABC` is one name.
+    #[test]
+    fn figure_measures() {
+        let lines = run("AB = 5.25[cm]\nm∠ABC = 37.5°\n∠1 = 30°\nd = 2 AB\nm∠ABC + ∠1 =");
+        assert_eq!(lines[1].defines, ["m∠ABC"]);
+        assert_eq!(lines[3].result.display.as_deref(), Some("105 mm"));
+        assert_eq!(lines[4].uses, ["m∠ABC", "∠1"]);
+        assert!(
+            lines[4].result.diagnostics.is_empty(),
+            "{:?}",
+            lines[4].result
+        );
     }
 
     /// `… ->` lines ask a symbolic backend: the engine marks them and gives each request with

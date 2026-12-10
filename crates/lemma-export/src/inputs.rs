@@ -66,6 +66,11 @@ pub fn set_input(nb: &mut Notebook, name: &str, value: &str) -> Result<SetOutcom
     let mut found = None;
     'outer: for b in &before {
         for (k, (src, _)) in b.lines.iter().enumerate() {
+            if defines(src, name) && b.figure {
+                return Err(format!(
+                    "`{name}` is measured from a figure: change the figure to change it"
+                ));
+            }
             if defines(src, name) {
                 found = Some((b.id.clone(), k, src.clone()));
                 break 'outer;
