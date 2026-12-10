@@ -2238,3 +2238,152 @@ kbd {
     display: none;
   }
 }
+
+/* Teacher tools, second part (SPEC-011 §8.2–8.4): kinds of answer, guides, locks, signatures. */
+.modal {
+  max-height: 92vh;
+  overflow: auto;
+}
+
+.modal textarea {
+  font: 13px var(--mono);
+  padding: 4px 6px;
+  resize: vertical;
+}
+
+.modal select {
+  font: 13px var(--sans);
+}
+
+.modal .check-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.answer-kind {
+  align-self: flex-start;
+}
+
+.guide-edit summary {
+  cursor: pointer;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+
+.guide-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.release-code-shown {
+  display: block;
+  margin-top: 8px;
+  font: 600 18px var(--mono);
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  user-select: all;
+}
+
+.answer-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-basis: 100%;
+}
+
+.answer-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.answer-later {
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.guide {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px dotted var(--line);
+}
+
+.guide-title {
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+}
+
+.guide-step {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.guide-step p {
+  margin: 0;
+}
+
+.guide-n {
+  font: 600 11px var(--sans);
+  color: var(--accent);
+  min-width: 1.2em;
+}
+
+.guide-next,
+.guide-code,
+.guide-show-code {
+  align-self: flex-start;
+  font: 12px var(--sans);
+  padding: 1px 10px;
+  cursor: pointer;
+}
+
+.frame.locked .frame-bar {
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+
+.lock-badge {
+  font-size: 11px;
+  margin-right: 4px;
+}
+
+.sign-banner,
+.submit-banner {
+  padding: 4px 16px;
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sign-banner.ok {
+  color: #1a7f37;
+}
+
+.sign-banner.changed,
+.sign-banner.invalid,
+.submit-banner.changed {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.sign-again {
+  margin-left: 10px;
+  font: 12px var(--sans);
+}
+
+@media print {
+  .sign-banner,
+  .submit-banner,
+  .guide-next,
+  .guide-code,
+  .guide-show-code,
+  .submit-answers,
+  .teacher-menu {
+    display: none;
+  }
+}

@@ -275,6 +275,23 @@ fn is_lhs(s: &str) -> bool {
     }
 }
 
+/// The parameters of a function definition line (`f(t, L) = …` → `t`, `L`), which are names in
+/// its formula even where they are also units (`2t` is 2·t, not two tonnes).
+fn line_params(line: &str) -> Vec<String> {
+    let lhs = line
+        .split([':', '≔', '≡', '='])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    match lhs.split_once('(') {
+        Some((_, rest)) if is_lhs(lhs) => rest[..rest.len() - 1]
+            .split(',')
+            .map(|p| p.trim().to_string())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Splits a trailing result unit: `σ == kPa`, `σ == [kPa]`, `σ = [MPa]` or `σ to MPa`.
 /// `expr == <quantity>` becomes a check (`expr ⩵ quantity`).
 fn split_result_unit(line: &str, settings: &Settings) -> (String, Option<String>) {
@@ -697,7 +714,16 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             lines.push(entry);
             continue;
         }
-        entry.unit_spans = scan_quantities(raw, &defined, settings).1;
+        // A function's parameters are names in its own line.
+        let params = line_params(line);
+        let with_params;
+        let known = if params.is_empty() {
+            &defined
+        } else {
+            with_params = defined.iter().cloned().chain(params).collect();
+            &with_params
+        };
+        entry.unit_spans = scan_quantities(raw, known, settings).1;
         if let Some((unknowns, first)) = solve_header(line, &defined, settings) {
             // The block: an equation after the colon, then the indented lines below.
             let mut equations: Vec<(Option<usize>, String)> = Vec::new();
@@ -868,7 +894,7 @@ fn prepare(text: &str, settings: &Settings) -> Prepared {
             continue;
         }
         let (body, mut unit) = split_result_unit(line, settings);
-        let body = bracket_quantities(&to_definition(&body), &defined, settings);
+        let body = bracket_quantities(&to_definition(&body), known, settings);
         // `2x + 3 = 7`: `=` after something that is not a name is an equation.
         let (body, parsed, equation) = match parse_region(&body) {
             Err(e) if e.code == "E-PARSE-NESTED-ASSIGN" => {
@@ -1025,6 +1051,14 @@ mod tests {
         let out = shown("m = 1500 kg\nr = 50 m\nv = 20 m/s\nF = m·v²/r ==");
         assert_eq!(out[3].as_deref(), Some("12 kN"));
         assert_eq!(shown("L = 4 m\nA = 3L ==")[1].as_deref(), Some("12 m"));
+        // A function's parameters are names in its formula: `2t` is 2·t, `3L` is 3·L.
+        let out = shown("f(t) = t² + 2t + 1\nf(3) ==\ng(L) = 3L\ng(2 m) ==");
+        assert_eq!(
+            (out[1].as_deref(), out[3].as_deref()),
+            (Some("16"), Some("6 m"))
+        );
+        // With a space it is still the unit: two tonnes.
+        assert_eq!(shown("h(x) = 2 t\nh(1) ==")[1].as_deref(), Some("2000 kg"));
         // In a compound the unit wins: a mass `m` and `9.81 m/s²` in one sheet.
         assert_eq!(run("m = 3 kg\nd = 2 m/s")[1].rewritten, "d := 2[m/s]=");
         assert_eq!(

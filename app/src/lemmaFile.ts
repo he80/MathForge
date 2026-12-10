@@ -4,6 +4,7 @@
 
 import type { BoxKind } from "./examples";
 import { answerOf, lockOf, type Answer, type ExamLock } from "./answers";
+import { submissionsOf, teacherOf, type Submission, type Teacher } from "./teacher";
 import { viewOf, parseSpec, specText } from "./PlotBox";
 
 export const MIME_TYPE = "application/vnd.lemma+zip";
@@ -22,8 +23,11 @@ export interface PageBox {
   text: string;
   /** SPEC-001 §2.4 provenance: `{type: "ai", client, accepted: false}` for an AI-drafted region. */
   origin?: { type: string; client?: string; accepted?: boolean; previous?: string };
-  /** SPEC-011 §8.2: a calculation box that is an answer box (`props.answer`). */
+  /** SPEC-011 §8.2: an answer box (`props.answer`): a calculation (value, expression) or a text
+   *  box (choice). */
   answer?: Answer;
+  /** SPEC-011 §8.1: the teacher locked it (`props.locked`); the app keeps it read-only. */
+  locked?: boolean;
 }
 
 export interface PageState {
@@ -39,6 +43,10 @@ export interface PageState {
   autoPlot?: boolean;
   /** Exam mode locked with a teacher's password (setting `examLock`, SPEC-011 §8.4). */
   examLock?: ExamLock;
+  /** The teacher's keys and signature (setting `teacher`, SPEC-011 §8.4). */
+  teacher?: Teacher;
+  /** The student's Submit snapshots (setting `submissions`). */
+  submissions?: Submission[];
   page: PageStyle;
 }
 
@@ -325,6 +333,8 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
         ...(state.exam ? { examMode: true } : {}),
         ...(state.autoPlot === false ? { autoPlot: false } : {}),
         ...(state.examLock ? { examLock: state.examLock } : {}),
+        ...(state.teacher ? { teacher: state.teacher } : {}),
+        ...(state.submissions?.length ? { submissions: state.submissions } : {}),
         rowTolerance: ROW_TOLERANCE_LU,
       },
     },
@@ -350,7 +360,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
           id: b.id,
           kind: b.kind === "math" ? "sheet" : "text",
           anchor,
-          props: { width: toLu(b.w), ...(b.kind === "math" && b.answer ? { answer: b.answer } : {}) },
+          props: { width: toLu(b.w), ...(b.answer ? { answer: b.answer } : {}), ...(b.locked ? { locked: true } : {}) },
           ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
           ...(b.origin ? { origin: b.origin } : {}),
         };
@@ -370,7 +380,7 @@ interface RawRegion {
   id?: string;
   kind?: string;
   anchor?: { x?: number; y?: number; z?: number; flow?: string };
-  props?: { width?: number; answer?: unknown };
+  props?: { width?: number; answer?: unknown; locked?: unknown };
   text?: string;
   markdown?: string;
   origin?: { type?: unknown; client?: unknown; accepted?: unknown; previous?: unknown };
@@ -416,7 +426,8 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
         w: toPx(r.props?.width ?? toLu(r.kind === "sheet" ? 480 : 320)),
         text: (r.kind === "sheet" ? r.text : r.markdown) ?? "",
         ...(originOf(r) ? { origin: originOf(r) } : {}),
-        ...(r.kind === "sheet" && answerOf(r.props?.answer) ? { answer: answerOf(r.props?.answer) } : {}),
+        ...(answerOf(r.props?.answer) ? { answer: answerOf(r.props?.answer) } : {}),
+        ...(r.props?.locked === true ? { locked: true } : {}),
       });
     } else if (canvas && r.id && r.kind === "plot") {
       plotRegions.set(r.id, r as Json);
@@ -446,6 +457,8 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       exam: settings.examMode === true || settings.examMode === "true",
       autoPlot: !(settings.autoPlot === false || settings.autoPlot === "false"),
       ...(lockOf(settings.examLock) ? { examLock: lockOf(settings.examLock) } : {}),
+      ...(teacherOf(settings.teacher) ? { teacher: teacherOf(settings.teacher) } : {}),
+      ...(submissionsOf(settings.submissions) ? { submissions: submissionsOf(settings.submissions) } : {}),
       page: t === "blank" ? "blank" : t === "lined" ? "lines" : "grid",
     },
     carry: {
@@ -454,7 +467,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       pageRefs: manifest.pages,
       manifestExtra: omit(manifest, ["format", "formatVersion", "parserVersion", "app", "notebook", "pages", "requires"]),
       notebookExtra: omit(notebook, ["id", "title", "settings"]),
-      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "autoPlot", "examLock", "rowTolerance"]),
+      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "autoPlot", "examLock", "teacher", "submissions", "rowTolerance"]),
       pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
       otherRegions,
       plotRegions,

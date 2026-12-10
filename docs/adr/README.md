@@ -9,3 +9,4 @@ One file per decision: `NNNN-short-title.md`, copied from [0000-template.md](000
 | [0003](0003-pdf-writer.md) | PDF from the Export IR with an own small writer and STIX Two fonts, not embedded Typst (for now) | accepted |
 | [0004](0004-answer-commitments-webcrypto.md) | Answer commitments and the Exam lock use PBKDF2-SHA-256 from WebCrypto, not Argon2id (for now) | accepted |
 | [0005](0005-symbolic-units-as-base-symbols.md) | Symbolic algebra with units: base units become positive symbols (`⟨m⟩`), not stripped | accepted |
+| [0006](0006-sealing-and-signing-webcrypto.md) | Guides sealed with AES-256-GCM, pages signed with Ed25519, keys from PBKDF2: all from WebCrypto (for now) | accepted |

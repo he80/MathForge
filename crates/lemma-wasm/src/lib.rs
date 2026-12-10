@@ -47,6 +47,47 @@ pub fn evaluate(expression: &str, result_unit: Option<String>) -> String {
     r.display.clone().unwrap_or_else(|| r.messages.join("\n"))
 }
 
+/// An expression answer's canonical form (SPEC-011 §8.2): the function `name` defined at the end
+/// of `source`, at fixed sample points with its parameters in `units` (comma-separated, empty for
+/// a plain number): `{"form": "1|…", "quantity": "a length", "params": ["x"]}`, or
+/// `{"error": "…"}`.
+#[wasm_bindgen]
+pub fn answer_function_probe(source: &str, unit_system: &str, name: &str, units: &str) -> String {
+    let units: Vec<String> = units.split(',').map(|u| u.trim().to_string()).collect();
+    let mut out = String::from("{");
+    match lemma_core::answer::function_probe(
+        source,
+        &settings(unit_system, "student"),
+        name,
+        &units,
+    ) {
+        Ok(p) => {
+            json_str(&mut out, "form");
+            out.push(':');
+            json_str(&mut out, &p.form);
+            out.push(',');
+            json_str(&mut out, "quantity");
+            out.push(':');
+            json_str(&mut out, &p.quantity);
+            out.push_str(",\"params\":[");
+            for (i, x) in p.params.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_str(&mut out, x);
+            }
+            out.push(']');
+        }
+        Err(e) => {
+            json_str(&mut out, "error");
+            out.push(':');
+            json_str(&mut out, &e);
+        }
+    }
+    out.push('}');
+    out
+}
+
 /// An answer box's canonical forms (SPEC-011 §8.4): `name` as defined at the end of `source`,
 /// in coherent SI rounded to `sig` significant figures, with its dimension:
 /// `{"nearest": "125e2|1,1,-2,0,0,0,0,0", "down": …, "up": …, "quantity": "a force"}`, or

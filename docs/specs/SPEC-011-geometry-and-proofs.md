@@ -441,6 +441,10 @@ A teacher can mark any math region or proof as an **answer box**:
 | `proof` | SPEC-011 §7: last step matches Prove and every step ✓ | ✓ · list of steps to revisit |
 
 - **As built (stage 33, `value` only):** `{"id", "kind": "value", "name": <the name the student defines>, "sig": 3, "attempts"?, "used"?, "last"?: "correct" | "close" | "wrong" | "dimension", "check": {"kdf": "pbkdf2-sha256", "iterations", "salt", "commit", "near", "quantity": "a force", "dim": "1,1,-2,0,0,0,0,0"}}`. `commit` is the commitment of the canonical form at `sig` figures, `near` at `sig − 1` (for "≈ check the rounding"); the canonical form is `<mantissa>e<exponent>|<dimension exponents>` of the value in coherent SI (`125e2|1,1,-2,0,0,0,0,0` for 12.5 kN at 3 s.f.). See ADR-0004 for the hash.
+- **As built (stage 35), more kinds:**
+  - `{"kind": "expression", "name": "f", "params": 1, "units": "m", "check": {"kdf", "iterations", "salt", "commit", "quantity"}}`: the canonical form is `<number of parameters>|<value>;<value>;…`, the function's values at five fixed sample points (0.37, 0.81, 1.23, 1.69, 2.41, with further parameters shifted along the list), each parameter in its unit, each value in coherent SI at 6 significant figures with its dimension (`-` where the function has no value).
+  - `{"kind": "choice", "options": ["4", "6", "7"], "picked"?: 2, "check": {"kdf", "iterations", "salt", "commit"}}`: the canonical form is `choice|<index>`. A choice may be on a text region.
+  - `feedback: "on-submit"` and `guide` (§8.3) apply to every kind.
 - `feedback`: `immediate`, or `on-submit` (checked only when the student presses Submit).
 - `attempts`: an optional limit; attempts are counted in the file.
 - Auto-check works offline, **without the answer being stored in readable form** (§8.4).
@@ -456,6 +460,7 @@ A teacher can mark any math region or proof as an **answer box**:
   - `never`: teacher copy only.
 - **Students reveal one step at a time** ("Show next hint"). Revealed step IDs are recorded (`revealed`), so the teacher can see how much help was used.
 - **Date-based release is not offered.** Offline devices' clocks can be changed, so release codes are used instead.
+- **As built (stage 35):** `answer.guide = {"policy", "after"?, "steps"?: [markdown…], "sealed"?: {"iv", "data"}, "keys"?: {"teacher"?: {"iv", "data"}, "code"?: {"salt", "iterations", "iv", "data"}, "answer"?: {…}}, "code"?: {"iv", "data"}, "revealed"?: n}`. `always` and `after-attempts` keep `steps` in clear. `after-correct`, `on-code` and `never` keep them only `sealed` (AES-256-GCM, a random content key); the content key is sealed under the teacher's key, under a key from the release code (PBKDF2-SHA-256, 300 000 iterations; the code is 16 Crockford base-32 characters, 80 bits, case, dashes and O/0, I/L/1 ignored), or under a key from the right answer's canonical form. Once a code or a right answer opens a guide, its `steps` are written into that student's file. No diagram highlights yet (no diagrams yet). See ADR-0006.
 
 ### 8.4 Protection model (normative)
 
@@ -473,6 +478,7 @@ A teacher can mark any math region or proof as an **answer box**:
 - **Strongest option:** **Export → Student version** can drop sealed regions entirely, so the answers simply aren't in the student's file. Auto-check then relies on commitments only.
 - **No accounts, no server:** keys live on the teacher's device. Losing the password means sealed content can't be recovered, so the app offers a printable recovery key when the first lock is created.
 - **Crypto libraries:** RustCrypto `argon2`, `chacha20poly1305`, `ed25519-dalek`, `blake3` (MIT / Apache / BSD / CC0; all pass the license policy).
+- **As built (stage 35), in the browser (ADR-0006):** PBKDF2-SHA-256 instead of Argon2id, AES-256-GCM instead of XChaCha20-Poly1305, SHA-256 instead of BLAKE3, and Ed25519, all from WebCrypto. The setting `teacher` = `{"kdf": "pbkdf2-sha256", "iterations": 600000, "salt", "verifier", "keySalt", "publicKey": <Ed25519 raw, base64>, "signingKey"?: {"iv", "data"}, "signature"?: {"at", "parts": [["box:<id>" | "answer:<id>" | "exam", <SHA-256 hex>]…], "sig"}}`. A box part hashes `{kind, text}` of a region with `props.locked: true`; an answer part hashes the answer without `used`, `last`, `picked`, the guide's `revealed`, `keys.teacher`, `code`, released steps, or a `never` guide; the exam part hashes `{exam, examLock}`. The signature is Ed25519 over the canonical JSON (sorted keys) of `parts`. The Exam lock is the teacher verifier. `submissions` = `[{"at", "hash"}]`, the hash being SHA-256 of the canonical JSON of the answer regions' `{id, text, picked}` sorted by id. No recovery key yet: the dialog says the password can't be recovered.
 
 ---
 

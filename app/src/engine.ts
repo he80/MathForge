@@ -1,5 +1,5 @@
 // Loads the Rust engine (WebAssembly) and exposes typed calls.
-import init, { answer_probe, diagnostic_catalog, engine_version, evaluate_sheet_with, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
+import init, { answer_function_probe, answer_probe, diagnostic_catalog, engine_version, evaluate_sheet_with, plot, plot_range } from "./engine/pkg/lemma_wasm.js";
 // In the single-file build this becomes a base64 data URL (vite.config.ts assetsInlineLimit).
 import wasmUrl from "./engine/pkg/lemma_wasm_bg.wasm?url";
 
@@ -118,6 +118,12 @@ export function diagnosticCatalog(): CatalogEntry[] {
 /** An answer box's canonical forms of `name` at the end of `source` (SPEC-011 §8.4). */
 export function answerProbe(source: string, units: UnitSystem | string, name: string, sig: number): { nearest: string; down: string; up: string; quantity: string } | { error: string } {
   return JSON.parse(answer_probe(source, units, name, sig)) as { nearest: string; down: string; up: string; quantity: string } | { error: string };
+}
+
+/** An expression answer's canonical form: the function `name` at fixed sample points, its
+ *  parameters in `units` (comma-separated; empty for plain numbers). */
+export function answerFunctionProbe(source: string, units: UnitSystem | string, name: string, paramUnits: string): { form: string; quantity: string; params: string[] } | { error: string } {
+  return JSON.parse(answer_function_probe(source, units, name, paramUnits)) as { form: string; quantity: string; params: string[] } | { error: string };
 }
 
 export function engineVersion(): string {

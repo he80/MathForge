@@ -1720,6 +1720,149 @@ try {
   );
   check(symbolic.results.some((t) => t.includes("6 m")), "the line after a symbolic line is evaluated");
 
+  // 36. Teacher tools, second part (SPEC-011 §8.2–8.4): a formula answer (any equal formula) with a
+  //     guided answer opened by a release code, a multiple-choice answer on a text box, Sign and
+  //     lock (locked boxes refuse edits; the banner says signed), Submit, and all of it saved.
+  const teacher2 = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms = 15000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await wait(50); return f(); };
+    const setValue = (el, v) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    const modal = () => document.querySelector('.modal');
+    const primary = () => document.querySelector('.modal .primary').click();
+    const menu = async (label) => {
+      document.querySelector('.teacher-menu > button').click();
+      await wait(50);
+      [...document.querySelectorAll('.teacher-menu .file-pop button')].find(b => b.textContent.includes(label)).click();
+    };
+    const signedIn = document.querySelector('.teacher-menu > button').textContent.includes('✓');
+    const newFrame = async (kind, label) => {
+      const before = new Set([...document.querySelectorAll('.frame')].map(f => f.dataset.box));
+      [...document.querySelectorAll('.add button')].find(b => b.textContent.includes(label)).click();
+      await wait(200);
+      return [...document.querySelectorAll('.frame.' + kind)].find(f => !before.has(f.dataset.box));
+    };
+    const verdictAfter = async (q) => {
+      const old = q('.answer-verdict')?.textContent;
+      q('.answer-check').click();
+      await until(() => q('.answer-verdict') && q('.answer-verdict').textContent !== old && !q('.answer-check').disabled);
+      return q('.answer-verdict').textContent;
+    };
+    // 1. A formula answer, with a guided answer released by a code.
+    const frame = await newFrame('math', 'Calculation');
+    const box = frame.dataset.box;
+    const q = (s) => document.querySelector('[data-box="' + box + '"] ' + s);
+    const qa = (s) => document.querySelectorAll('[data-box="' + box + '"] ' + s);
+    const typeIn = async (text) => { setValue(q('textarea'), text); await wait(300); };
+    await typeIn('f(t) = t² + 2t + 1');
+    frame.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await wait(100);
+    q('.set-answer').click();
+    await until(modal);
+    [...document.querySelectorAll('.answer-kind button')].find(b => b.textContent === 'A formula').click();
+    await wait(50);
+    const fname = document.querySelector('.answer-name').value;
+    setValue(document.querySelector('.answer-params'), 'x');
+    setValue(document.querySelector('.answer-expected'), '(x + 1)²');
+    setValue(document.querySelector('.guide-steps'), 'Expand the square.\\n\\nCollect the terms.');
+    setValue(document.querySelector('.guide-policy'), 'on-code');
+    await wait(50);
+    primary();
+    await until(() => document.querySelector('.release-code-shown'));
+    const code = document.querySelector('.release-code-shown').textContent;
+    primary();
+    await until(() => !modal());
+    const formula = [await verdictAfter(q)];
+    await typeIn('f(t) = t² + 1');
+    formula.push(await verdictAfter(q));
+    await typeIn('f(t) = t² + 2t + 1');
+    // 2. Multiple choice on a text box.
+    const tframe = await newFrame('text', 'Text');
+    const tbox = tframe.dataset.box;
+    const tq = (s) => document.querySelector('[data-box="' + tbox + '"] ' + s);
+    setValue(tq('textarea'), 'Which number is prime?');
+    tframe.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await wait(100);
+    tq('.set-answer').click();
+    await until(modal);
+    const onlyChoice = !document.querySelector('.answer-kind');
+    setValue(document.querySelector('.answer-options'), '4\\n6\\n7');
+    setValue(document.querySelector('.answer-correct'), '3');
+    setValue(document.querySelector('.answer-attempts'), '3');
+    primary();
+    await until(() => tq('.answer-strip'));
+    const radios = () => document.querySelectorAll('[data-box="' + tbox + '"] input[type=radio]');
+    radios()[0].click();
+    await wait(50);
+    const choice = [await verdictAfter(tq)];
+    radios()[2].click();
+    await wait(50);
+    choice.push(await verdictAfter(tq));
+    // 3. Sign and lock, then sign out.
+    await menu('Sign and lock');
+    await until(() => modal()?.querySelector('h2')?.textContent === 'Signed and locked');
+    primary();
+    await until(() => document.querySelector('.sign-banner.ok'));
+    const signed = document.querySelector('.sign-banner').textContent;
+    await menu('Sign out');
+    await wait(200);
+    const lockedFrame = document.querySelector('.frame.math.locked');
+    const lockedText = lockedFrame.querySelector('textarea').value;
+    const locked = { badge: !!lockedFrame.querySelector('.lock-badge'), close: !!lockedFrame.querySelector('.frame-close'), readOnly: lockedFrame.querySelector('textarea').readOnly, answerBtn: !!q('.set-answer') };
+    setValue(lockedFrame.querySelector('textarea'), 'L = 999 m');
+    await wait(500);
+    const stillSigned = !!document.querySelector('.sign-banner.ok');
+    // 4. The student opens the guided answer with the code.
+    const sealedBefore = !q('.guide-step') && !!q('.guide-code');
+    q('.guide-code').click();
+    await until(() => document.querySelector('.release-code'));
+    setValue(document.querySelector('.release-code'), 'AAAA-BBBB-CCCC-DDDD');
+    primary();
+    await until(() => document.querySelector('.modal-error'));
+    const wrongCode = document.querySelector('.modal-error').textContent;
+    setValue(document.querySelector('.release-code'), code.toLowerCase());
+    primary();
+    await until(() => !modal() && q('.guide-next'));
+    const firstHint = q('.guide-next').textContent;
+    q('.guide-next').click();
+    await wait(100);
+    const shown = qa('.guide-step').length;
+    // 5. Submit; a later change shows.
+    document.querySelector('.submit-answers').click();
+    await until(() => document.querySelector('.submit-banner'));
+    const submitted = document.querySelector('.submit-banner').textContent;
+    await typeIn('f(t) = (t + 1)²');
+    await until(() => document.querySelector('.submit-banner.changed'));
+    const after = document.querySelector('.submit-banner').textContent;
+    // 6. Saved and opened again.
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'worksheet.lemma');
+    await until(() => document.querySelector('.sign-banner.ok'));
+    const reopened = {
+      signed: !!document.querySelector('.sign-banner.ok'),
+      locked: !!document.querySelector('.frame.math.locked .lock-badge'),
+      lockedText: document.querySelector('.frame.math.locked textarea').value === lockedText,
+      steps: qa('.guide-step').length,
+      choice: tq('input[type=radio]:checked') === radios()[2],
+      changedAfterSubmit: !!document.querySelector('.submit-banner.changed'),
+      teacher: document.querySelector('.teacher-menu > button').textContent.includes('✓'),
+    };
+    return { signedIn, fname, code, formula, onlyChoice, choice, signed, locked, stillSigned, sealedBefore, wrongCode, firstHint, shown, submitted, after, reopened };
+  }`);
+  console.log("teacher tools 2:", JSON.stringify(teacher2));
+  check(teacher2.signedIn, "unlocking Exam mode with the teacher password signs the teacher in");
+  check(teacher2.fname === "f" && teacher2.formula[0] === "✓ Correct" && teacher2.formula[1] === "✗ Not equivalent to the expected formula", "a formula answer accepts an equal formula (t² + 2t + 1 for (x + 1)²) and refuses another");
+  check(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/.test(teacher2.code), "a guide released by code shows its code once saved");
+  check(teacher2.onlyChoice && teacher2.choice[0] === "✗ Not right yet" && teacher2.choice[1] === "✓ Correct", "a text box holds a multiple-choice answer");
+  check(teacher2.signed.includes("Signed by the teacher (your key)"), "Sign and lock: the banner says signed, with the teacher's own key");
+  check(teacher2.locked.badge && !teacher2.locked.close && teacher2.locked.readOnly && !teacher2.locked.answerBtn && teacher2.stillSigned, "signed out: locked boxes can't be edited or deleted, answers can't be set, and typing changes nothing");
+  check(teacher2.sealedBefore && teacher2.wrongCode === "That code does not open this guided answer." && teacher2.firstHint.startsWith("Show the first hint (2 left)") && teacher2.shown === 1, "the guide is sealed until the right code, then shows one step at a time");
+  check(teacher2.submitted.startsWith("Submitted") && teacher2.after.includes("changed after submission"), "Submit records a snapshot, and a later change shows");
+  check(Object.entries(teacher2.reopened).every(([k, v]) => (k === "teacher" ? v === false : v === true || v === 1)), "saved and opened again: signature, locks, the opened guide, the pick and the submission come back; the teacher is signed out");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

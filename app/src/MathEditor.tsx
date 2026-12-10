@@ -278,9 +278,14 @@ export function MathEditor(props: {
   why?: (line: number) => WhyRow[];
   /** Student mode: solved equations offer their steps next to the answer. */
   showSteps?: boolean;
+  /** Locked by the teacher (SPEC-011 §8.1): shown and selectable, not editable. */
+  readOnly?: boolean;
 }) {
-  const { view, text, results, onChange, onFocus, onPlot, register, marks, flashing, onActiveLine, why, showSteps } =
+  const { view, text, results, onChange: change, onFocus, onPlot, register, marks, flashing, onActiveLine, why, showSteps, readOnly } =
     props;
+  const onChange = (t: string) => {
+    if (!readOnly) change(t);
+  };
   const [menuLine, setMenuLine] = useState<number | null>(null);
   const [activeLine, setActiveLine] = useState<number | null>(null);
   const textarea = useRef<HTMLTextAreaElement | null>(null);
@@ -471,6 +476,7 @@ export function MathEditor(props: {
           register(el);
         }}
         value={text}
+        readOnly={readOnly}
         spellCheck={false}
         wrap="off"
         aria-label="Calculation"

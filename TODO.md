@@ -17,9 +17,9 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 - [ ] Symbolic backend, later: `limit` and `series`, answers shown in the app itself (it has no
       Python: the bundled Python of the desktop app, or Pyodide in a Worker on the web), display
       units chosen for symbolic answers
-- [ ] Teacher tools, next (BLUEPRINT G8–G10, SPEC-011 §8): expression, choice and proof answers,
-      guided answers with release codes, sealed keys and signatures (Argon2id, XChaCha20-Poly1305,
-      Ed25519), Student-version export, Submit snapshots
+- [ ] Teacher tools, later: proof answers (with the proof region), required forms ("factored")
+      and units, diagram highlights in guides, Argon2id / XChaCha20-Poly1305 and the teacher key in
+      the desktop app's profile, checking answers from the CLI or MCP
 - [ ] Geometry sketch & proof module (SPEC-011)
 - [ ] Handwriting recognition and handwrite-to-solve
 - [ ] Desktop app packaging (installer, auto-update), accessibility audit
@@ -131,3 +131,10 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       answer (`diff(w(x), x) ->`, `solve(P·s = 20 kN·m, s) ->`) with the functions above put in;
       the command line, the MCP server and the exports (PDF, Word, LaTeX, Markdown, HTML) answer
       it, the app marks it `I-SYMBOLIC`; Exam mode answers none. Engine 559.6 KB
+- [x] 35. Teacher tools, second part: formula answers (values at sample points, with units) and
+      choices (on text boxes too); check on Submit; guided answers released always, after n tries,
+      after a correct answer, by a release code, or never (sealed with AES-256-GCM); a teacher
+      password with an Ed25519 key that signs and locks the page (locked boxes refuse edits, and a
+      banner names what changed); the student version; Submit snapshots (ADR-0006). Engine fix:
+      a function's parameters are names in its own line (`f(t) = 2t` is 2·t, not two tonnes).
+      Engine 564.4 KB

@@ -2,10 +2,11 @@
 // engine live, with results inline; text boxes take Markdown. Calculation boxes are read top to
 // bottom, then left to right (SPEC-001 §3), so a box can use names defined above or to its left.
 // This is a preview of the calculation engine, not the notebook app (BLUEPRINT §3, M1–M3).
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type SetStateAction } from "react";
 import {
   computePlot,
   diagnosticCatalog,
+  answerFunctionProbe,
   answerProbe,
   engineVersion,
   evaluateSheet,
@@ -34,8 +35,38 @@ import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
 import { ReviewPanel, type Draft } from "./ReviewPanel";
-import { AnswerDialog, PasswordDialog, type AnswerSpec } from "./TeacherDialogs";
-import { checkAnswer, easyToGuess, makeAnswer, makeLock, opensLock, verdictText, type Answer, type ExamLock, type Probe } from "./answers";
+import { AnswerDialog, CodeDialog, NoticeDialog, PasswordDialog, type AnswerSpec } from "./TeacherDialogs";
+import {
+  choiceForm,
+  easyToGuess,
+  findAnswer,
+  findChoice,
+  findExpression,
+  makeAnswer,
+  makeChoiceAnswer,
+  makeExpressionAnswer,
+  opensLock,
+  verdictText,
+  type Answer,
+  type ExamLock,
+  type Found,
+  type Probe,
+} from "./answers";
+import { AnswerStrip } from "./AnswerStrip";
+import { guideCode, makeGuide, openGuide, releasedNow, sealedPolicy } from "./guides";
+import {
+  createTeacher,
+  lockFrom,
+  sign,
+  studentVersion,
+  submissionHash,
+  unlockTeacher,
+  verify,
+  type Session,
+  type Submission,
+  type Teacher,
+  type Verification,
+} from "./teacher";
 import { accepted, connectAi, isDraft, mergeAi, rejected, toBase64, type LinkStatus } from "./aiLink";
 import { emptyHistory, firstDifference, nextLabel, record, redo as redoStep, undo as undoStep, type History } from "./history";
 import { dependencyMarks, flatten, inputs as findInputs, lineKey, replaceInLine, upstream } from "./whatIf";
@@ -63,6 +94,9 @@ interface Saved {
   autoPlot?: boolean;
   /** Exam mode locked with a teacher's password (SPEC-011 §8.4). */
   examLock?: ExamLock;
+  /** The teacher's keys and signature, and the student's submissions (SPEC-011 §8.4). */
+  teacher?: Teacher;
+  submissions?: Submission[];
   /** The Inputs panel is open. */
   inputs?: boolean;
   /** Dual units: `auto` (on in Engineer mode), a unit system, or `none`. */
@@ -137,6 +171,33 @@ function estimateHeight(b: Box): number {
   return b.kind === "math" ? n * 34 + 52 : n * 24 + 60;
 }
 
+/**
+ * Boxes the teacher locked (SPEC-011 §8.1) stay as they were unless a teacher is signed in: their
+ * text, kind and answer can't change, and they can't be deleted, whatever tries (typing, the
+ * Inputs panel, undo, an AI client). A file edited elsewhere is caught by the signature instead.
+ */
+function keepLocks(prev: Box[], next: Box[]): Box[] {
+  const locked = new Map(prev.filter((b) => b.locked).map((b) => [b.id, b]));
+  if (locked.size === 0) return next;
+  let changed = false;
+  const out = next.map((b) => {
+    const was = locked.get(b.id);
+    if (was && (b.text !== was.text || b.kind !== was.kind || b.answer !== was.answer || !b.locked)) {
+      changed = true;
+      return { ...b, text: was.text, kind: was.kind, answer: was.answer, locked: true };
+    }
+    return b;
+  });
+  const kept = new Set(next.map((b) => b.id));
+  for (const was of locked.values()) {
+    if (!kept.has(was.id)) {
+      out.push(was);
+      changed = true;
+    }
+  }
+  return changed ? out : next;
+}
+
 function Frame(props: {
   box: Box;
   label: string;
@@ -152,9 +213,11 @@ function Frame(props: {
   onReject: () => void;
   /** Makes it an answer box, or changes that (a teacher; absent when Exam mode is locked). */
   onSetAnswer?: () => void;
+  /** Locked by the teacher, and no teacher is signed in: it can't be edited or deleted. */
+  locked?: boolean;
   children: ReactNode;
 }) {
-  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, onSetAnswer, children } = props;
+  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, onSetAnswer, locked, children } = props;
   const draft = box.origin?.type === "ai" && box.origin.accepted === false;
   const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; x0: number; y0: number; w0: number } | null>(null);
   const start = (kind: "move" | "resize") => (e: PointerEvent<HTMLDivElement>) => {
@@ -181,7 +244,7 @@ function Frame(props: {
   };
   return (
     <div
-      className={`frame ${box.kind}${active ? " active" : ""}${draft ? " ai-draft" : ""}`}
+      className={`frame ${box.kind}${active ? " active" : ""}${draft ? " ai-draft" : ""}${box.locked ? " locked" : ""}`}
       style={{ left: box.x, top: box.y, width }}
       data-box={box.id}
       onMouseDown={onActivate}
@@ -189,6 +252,11 @@ function Frame(props: {
       <div className="frame-bar" onPointerDown={start("move")} onPointerMove={move} onPointerUp={end} title="Drag to move">
         <span className="grip">⠿</span>
         <span className="frame-label">{label}</span>
+        {box.locked && (
+          <span className="lock-badge" title={locked ? "Locked by the teacher: it can't be changed" : "Locked for students (you are signed in as the teacher)"}>
+            🔒
+          </span>
+        )}
         {draft && (
           <>
             <span
@@ -229,14 +297,16 @@ function Frame(props: {
             {box.answer ? "Answer ✎" : "Answer…"}
           </button>
         )}
-        <button
-          className="frame-close"
-          title="Delete box"
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={onDelete}
-        >
-          ×
-        </button>
+        {!locked && (
+          <button
+            className="frame-close"
+            title="Delete box"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onDelete}
+          >
+            ×
+          </button>
+        )}
       </div>
       <div className="frame-body">{children}</div>
       <div className="frame-resize" title="Drag to resize" onPointerDown={start("resize")} onPointerMove={move} onPointerUp={end} />
@@ -247,12 +317,13 @@ function Frame(props: {
 function TextBox(props: {
   text: string;
   editing: boolean;
+  locked?: boolean;
   onEdit: () => void;
   onDone: () => void;
   onChange: (t: string) => void;
 }) {
   const { text, editing, onEdit, onDone, onChange } = props;
-  if (editing) {
+  if (editing && !props.locked) {
     return (
       <textarea
         className="md-input"
@@ -269,7 +340,7 @@ function TextBox(props: {
     );
   }
   return (
-    <div className="md-view" onClick={onEdit} title="Click to edit">
+    <div className="md-view" onClick={props.locked ? undefined : onEdit} title={props.locked ? "Locked by the teacher" : "Click to edit"}>
       {text.trim() ? <Markdown source={text} /> : <span className="md-placeholder">Click to type text…</span>}
     </div>
   );
@@ -324,17 +395,42 @@ function PaletteMenu({ menu, onInsert }: { menu: Menu; onInsert: (item: Item) =>
 
 export function App() {
   const saved = useMemo(loadSaved, []);
-  const [boxes, setBoxes] = useState<Box[]>(saved.boxes ?? fromSeeds(EXAMPLES[0]!.boxes));
+  const [boxes, setBoxesRaw] = useState<Box[]>(saved.boxes ?? fromSeeds(EXAMPLES[0]!.boxes));
+  // The teacher signed in for this session (SPEC-011 §8.4): never saved.
+  const [session, setSession] = useState<Session | null>(null);
+  const sessionRef = useRef<Session | null>(null);
+  sessionRef.current = session;
+  /** Every change of the boxes goes through here: locked boxes stay as they are (`keepLocks`). */
+  const setBoxes = useCallback(
+    (u: SetStateAction<Box[]>) =>
+      setBoxesRaw((prev) => {
+        const next = typeof u === "function" ? u(prev) : u;
+        return sessionRef.current ? next : keepLocks(prev, next);
+      }),
+    [],
+  );
   const [units, setUnits] = useState<UnitSystem>(saved.units ?? "SI");
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
   const [secondary, setSecondary] = useState(saved.secondary ?? "auto");
   const [exam, setExam] = useState(saved.exam ?? false);
   // Teacher tools (SPEC-011 §8): the Exam lock, the answer-box dialog, and what Check said.
   const [examLock, setExamLock] = useState<ExamLock | undefined>(saved.examLock);
-  const [lockDialog, setLockDialog] = useState<"set" | "unlock" | null>(null);
+  const [lockDialog, setLockDialog] = useState<"unlock" | null>(null);
   const [answerFor, setAnswerFor] = useState<string | null>(null);
   const [answerNotes, setAnswerNotes] = useState<Map<string, string>>(new Map());
   const [checking, setChecking] = useState<string | null>(null);
+  const [teacher, setTeacher] = useState<Teacher | undefined>(saved.teacher);
+  const [submissions, setSubmissions] = useState<Submission[] | undefined>(saved.submissions);
+  /** Asks for the teacher password (or a new one), then does `then` as the teacher. */
+  const [passwordAsk, setPasswordAsk] = useState<{ hint: string; then: (s: Session, t: Teacher) => void | Promise<void> } | null>(null);
+  const [teacherMenu, setTeacherMenu] = useState(false);
+  /** The answer box whose release code a student is typing. */
+  const [codeFor, setCodeFor] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ title: string; body: ReactNode } | null>(null);
+  /** Guides opened with the teacher's key, by box (memory only). */
+  const [guideSteps, setGuideSteps] = useState<Map<string, string[]>>(new Map());
+  const [verification, setVerification] = useState<Verification>({ state: "unsigned" });
+  const [changedAfterSubmit, setChangedAfterSubmit] = useState(false);
   /** The mode as the engine takes it: `student`, or with exam mode, `student+exam`. */
   const modeParam: Mode | `${Mode}+exam` = exam ? `${mode}+exam` : mode;
   /** Units as the engine takes them: `SI`, or with the dual-units choice, `SI+US`. */
@@ -372,7 +468,7 @@ export function App() {
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Unsaved-changes tracking: compare with the state at the last save / open / new.
-  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock });
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const dirty = savedSnapshot !== snapshot;
   // State when the page was last opened, created, loaded or saved: replacing the page asks for
@@ -405,8 +501,8 @@ export function App() {
   }, [help, helpCode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam, examLock }));
-  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam, examLock]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam, examLock, teacher, submissions }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam, examLock, teacher, submissions]);
 
   useEffect(() => {
     if (!toast) return;
@@ -420,6 +516,55 @@ export function App() {
     window.addEventListener("mousedown", close);
     return () => window.removeEventListener("mousedown", close);
   }, [fileMenu]);
+  useEffect(() => {
+    if (!teacherMenu) return;
+    const close = () => setTeacherMenu(false);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [teacherMenu]);
+
+  // The teacher's signature, checked again whenever the page changes (SPEC-011 §8.4).
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(() => {
+      void verify(teacher, boxes, { exam, examLock }).then((v) => live && setVerification(v));
+    }, 150);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [teacher, boxes, exam, examLock]);
+  // Changed since the last Submit?
+  useEffect(() => {
+    const last = submissions?.[submissions.length - 1];
+    if (!last) return setChangedAfterSubmit(false);
+    let live = true;
+    void submissionHash(boxes).then((h) => live && setChangedAfterSubmit(h !== last.hash));
+    return () => {
+      live = false;
+    };
+  }, [boxes, submissions]);
+  // A teacher signed in sees every guided answer: open the sealed ones with the teacher's key.
+  const boxesRef = useRef(boxes);
+  boxesRef.current = boxes;
+  useEffect(() => {
+    if (!session) return setGuideSteps(new Map());
+    let live = true;
+    void (async () => {
+      const opened = new Map<string, string[]>();
+      for (const b of boxesRef.current) {
+        const g = b.answer?.guide;
+        if (g?.sealed && !g.steps) {
+          const steps = await openGuide(g, { teacherKey: session.key });
+          if (steps) opened.set(b.id, steps);
+        }
+      }
+      if (live) setGuideSteps(opened);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [session]);
 
   // ------------------------------------------------------------ files
 
@@ -429,11 +574,14 @@ export function App() {
     window.confirm("This page has changes that are not saved to a file. Continue anyway?");
 
   const replacePage = (
-    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock },
+    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock; teacher?: Teacher; submissions?: Submission[] },
     handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
     pageReplaced.current = true; // a new page starts a new history
-    setBoxes(next.boxes);
+    setBoxesRaw(next.boxes); // another page: its own locks
+    setSession(null);
+    setTeacher(next.teacher);
+    setSubmissions(next.submissions);
     const u = (next.units ?? units) as UnitSystem;
     const m = (next.mode ?? mode) as Mode;
     const p = next.page ?? page;
@@ -453,7 +601,7 @@ export function App() {
     setAutoPlot(ap);
     setExamLock(next.examLock);
     setAnswerNotes(new Map());
-    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap, examLock: next.examLock });
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap, examLock: next.examLock, teacher: next.teacher, submissions: next.submissions });
     setBaseSnapshot(base);
     setSavedSnapshot(markSaved ? base : null);
   };
@@ -466,7 +614,7 @@ export function App() {
   const loadFile = async (file: File, handle: FileHandle | null) => {
     try {
       const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
-      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock }, handle, c, true);
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock; teacher?: Teacher; submissions?: Submission[] }, handle, c, true);
       setToast({
         text: skipped
           ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
@@ -492,7 +640,7 @@ export function App() {
     fileInput.current?.click();
   };
 
-  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock }, carry.current, ready ? engineVersion() : "0");
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions }, carry.current, ready ? engineVersion() : "0");
   latestBytes.current = fileBytes;
 
   const saveFile = async (as: boolean) => {
@@ -512,7 +660,7 @@ export function App() {
         setFileHandle(handle);
         const name = handle.name.replace(/\.lemma$/i, "");
         if (name !== title) setTitle(name);
-        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam, autoPlot, examLock });
+        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions });
         setSavedSnapshot(saved);
         setBaseSnapshot(saved);
         setToast({ text: `Saved ${handle.name}` });
@@ -694,42 +842,263 @@ export function App() {
   /** The name the student defines: the box's answer, or the last name its lines define. */
   const answerNameFor = (id: string) => {
     const b = boxes.find((x) => x.id === id);
-    if (b?.answer) return b.answer.name;
+    if (b?.answer && b.answer.kind !== "choice") return b.answer.name;
     const defined = (resultsByBox.get(id) ?? []).flatMap((r) => r.defines);
     return defined[defined.length - 1] ?? "";
   };
-  const saveAnswer = async (id: string, spec: AnswerSpec, confirmed: boolean) => {
-    const source = `${sourceUpTo(id)}\n${spec.name} = ${spec.expected}`;
-    const exact = probe(source, spec.name, spec.sig);
-    if ("error" in exact) return { error: `The expected value can't be evaluated: ${exact.error}` };
-    if (easyToGuess(exact) && !confirmed) {
-      return { warning: "A small whole number can be found by trying values, even though it is not stored readably. Consider asking for a quantity with a unit." };
+  /** Does `then` as the teacher: at once when signed in, else after asking for the password (or
+   *  for a new one, when the page has no teacher yet). */
+  const asTeacher = (hint: string, then: (s: Session, t: Teacher) => void | Promise<void>) => {
+    if (session && teacher) return void then(session, teacher);
+    setPasswordAsk({ hint, then });
+  };
+  /** The teacher session for a password typed in a dialog, or an error. */
+  const teacherWith = async (password: string): Promise<{ s: Session; t: Teacher } | string> => {
+    if (session && teacher) return { s: session, t: teacher };
+    if (!teacher) {
+      const made = await createTeacher(password);
+      setTeacher(made.teacher);
+      setSession(made.session);
+      return { s: made.session, t: made.teacher };
     }
-    const rougher = probe(source, spec.name, Math.max(1, spec.sig - 1)) as Probe;
-    const answer = await makeAnswer(spec.name, spec.sig, exact, rougher, spec.attempts);
+    const s = await unlockTeacher(teacher, password);
+    if (!s) return "That is not the teacher password.";
+    setSession(s);
+    return { s, t: teacher };
+  };
+  const saveAnswer = async (id: string, spec: AnswerSpec, confirmed: boolean) => {
+    let answer: Answer;
+    let secret: string;
+    if (spec.kind === "value") {
+      const source = `${sourceUpTo(id)}\n${spec.name} = ${spec.expected}`;
+      const exact = probe(source, spec.name, spec.sig);
+      if ("error" in exact) return { error: `The expected value can't be evaluated: ${exact.error}` };
+      if (easyToGuess(exact) && !confirmed) {
+        return { warning: "A small whole number can be found by trying values, even though it is not stored readably. Consider asking for a quantity with a unit." };
+      }
+      const rougher = probe(source, spec.name, Math.max(1, spec.sig - 1)) as Probe;
+      answer = await makeAnswer(spec.name, spec.sig, exact, rougher, spec.attempts);
+      secret = exact.nearest;
+    } else if (spec.kind === "expression") {
+      const source = `${sourceUpTo(id)}\n${spec.name}(${spec.params}) = ${spec.expected}`;
+      const f = answerFunctionProbe(source, units, spec.name, spec.units);
+      if ("error" in f) return { error: `The expected formula can't be evaluated: ${f.error}` };
+      answer = await makeExpressionAnswer(spec.name, f, spec.units, spec.attempts);
+      secret = f.form;
+    } else {
+      answer = await makeChoiceAnswer(spec.options, spec.correct, spec.attempts);
+      secret = choiceForm(spec.correct);
+    }
+    if (spec.onSubmit) answer.feedback = "on-submit";
+    let code: string | undefined;
+    if (spec.guide) {
+      let key: CryptoKey | undefined;
+      if (sealedPolicy(spec.guide.policy)) {
+        const who = await teacherWith(spec.password ?? "");
+        if (typeof who === "string") return { error: who };
+        key = who.s.key;
+        const steps = spec.guide.steps;
+        setGuideSteps((m) => new Map(m).set(id, steps));
+      }
+      const made = await makeGuide(spec.guide.steps, spec.guide.policy, { after: spec.guide.after, teacherKey: key, answerSecret: secret });
+      answer.guide = made.guide;
+      code = made.code;
+    }
     update(id, { answer });
     setAnswerNotes((m) => new Map([...m].filter(([k]) => k !== id)));
     setAnswerFor(null);
-    setToast({ text: `Answer box: the student defines ${spec.name}, checked to ${spec.sig} significant figures` });
+    if (code) {
+      setNotice({
+        title: "Release code",
+        body: (
+          <p className="modal-hint">
+            Students type this code under the answer box to open the guided answer. You can read it again from the box (<b>Release code…</b>) when signed in as the
+            teacher.
+            <code className="release-code-shown">{code}</code>
+          </p>
+        ),
+      });
+    }
+    const what =
+      answer.kind === "value"
+        ? `the student defines ${answer.name}, checked to ${answer.sig} significant figures`
+        : answer.kind === "expression"
+          ? `the student defines the function ${answer.name}`
+          : `${answer.options.length} options`;
+    setToast({ text: `Answer box: ${what}` });
     return null;
   };
-  const checkBox = async (id: string) => {
+  /** Checks one answer box: the verdict, and the secret that opens an "after correct" guide. */
+  const runCheck = async (b: Box): Promise<(Found & { text: string }) | { error: string }> => {
+    const a = b.answer!;
+    if (a.kind === "choice") {
+      if (a.picked === undefined) return { error: "Pick an option first." };
+      const f = await findChoice(a, a.picked);
+      return { ...f, text: verdictText(f.verdict, a) };
+    }
+    const source = sourceUpTo(b.id);
+    if (a.kind === "expression") {
+      const fp = answerFunctionProbe(source, units, a.name, a.units);
+      if ("error" in fp) return { error: fp.error };
+      const f = await findExpression(a, fp);
+      const text =
+        fp.params.length !== a.params ? `✗ ${a.name} should have ${a.params === 1 ? "one parameter" : `${a.params} parameters`}` : verdictText(f.verdict, a, fp.quantity);
+      return { ...f, text };
+    }
+    const value = probe(source, a.name, a.sig);
+    if ("error" in value) return { error: value.error };
+    const f = await findAnswer(a, value, probe(source, a.name, Math.max(1, a.sig - 1)) as Probe);
+    return { ...f, text: verdictText(f.verdict, a, value.quantity) };
+  };
+  const checkBox = async (id: string, submitting = false) => {
     const b = boxes.find((x) => x.id === id);
     const a = b?.answer;
-    if (!a || checking) return;
+    if (!a || (checking && !submitting)) return;
+    if (a.feedback === "on-submit" && !submitting) return;
     if (a.attempts && (a.used ?? 0) >= a.attempts) return;
     const note = (text: string) => setAnswerNotes((m) => new Map(m).set(id, text));
-    const source = sourceUpTo(id);
-    const value = probe(source, a.name, a.sig);
-    if ("error" in value) return note(value.error);
     setChecking(id);
     try {
-      const verdict = await checkAnswer(a, value, probe(source, a.name, Math.max(1, a.sig - 1)) as Probe);
-      note(verdictText(verdict, a, value.quantity));
-      setBoxes((bs) => bs.map((x) => (x.id === id && x.answer ? { ...x, answer: { ...x.answer, used: (x.answer.used ?? 0) + 1, last: verdict } } : x)));
+      const r = await runCheck(b);
+      if ("error" in r) return note(r.error);
+      note(r.text);
+      // A guide released by a correct answer: the answer opens it, and it stays open in this file.
+      const g = a.guide;
+      const opened = r.secret && g?.policy === "after-correct" && !g.steps ? await openGuide(g, { answerSecret: r.secret }) : null;
+      setBoxes((bs) =>
+        bs.map((x) =>
+          x.id === id && x.answer
+            ? {
+                ...x,
+                answer: {
+                  ...x.answer,
+                  used: (x.answer.used ?? 0) + 1,
+                  last: r.verdict,
+                  ...(opened && x.answer.guide ? { guide: { ...x.answer.guide, steps: opened } } : {}),
+                },
+              }
+            : x,
+        ),
+      );
     } finally {
       setChecking(null);
     }
+  };
+  const updateAnswer = (id: string, change: (a: Answer) => Answer) =>
+    setBoxes((bs) => bs.map((x) => (x.id === id && x.answer ? { ...x, answer: change(x.answer) } : x)));
+  const pick = (id: string, i: number) => updateAnswer(id, (a) => (a.kind === "choice" ? { ...a, picked: i } : a));
+  const nextHint = (id: string) => updateAnswer(id, (a) => (a.guide ? { ...a, guide: { ...a.guide, revealed: (a.guide.revealed ?? 0) + 1 } } : a));
+  /** The guide's steps this reader may see now. */
+  const stepsFor = (b: Box): string[] | null => {
+    const g = b.answer?.guide;
+    if (!g) return null;
+    if (session) return g.steps ?? guideSteps.get(b.id) ?? null;
+    return releasedNow(g, b.answer!.used ?? 0) ? (g.steps ?? null) : null;
+  };
+  const showCode = async (id: string) => {
+    const g = boxes.find((b) => b.id === id)?.answer?.guide;
+    const code = g && session ? await guideCode(g, session.key) : null;
+    setNotice({
+      title: "Release code",
+      body: code ? (
+        <p className="modal-hint">
+          Students type this code under the answer box to open the guided answer.
+          <code className="release-code-shown">{code}</code>
+        </p>
+      ) : (
+        <p className="modal-error">The code can't be read: sign in as the teacher of this page.</p>
+      ),
+    });
+  };
+  /** Submit (SPEC-011 §8.4): checks the answers kept for Submit, and records a snapshot. */
+  const submit = async () => {
+    for (const b of boxes.filter((x) => x.answer?.feedback === "on-submit")) await checkBox(b.id, true);
+    const at = new Date().toISOString();
+    const hash = await submissionHash(boxes);
+    setSubmissions((list) => [...(list ?? []), { at, hash }]);
+    setToast({ text: `Submitted at ${new Date(at).toLocaleTimeString()}. Changes after this show as changes after submission. Save the file to hand it in.` });
+  };
+  /** Sign and lock (SPEC-011 §8.4): every calculation and text box that is not an answer box is
+   *  locked, and the locked content, answer settings and Exam mode are signed. */
+  const signPage = async (s: Session, t: Teacher) => {
+    const locked = boxes.map((b) => (b.kind !== "plot" && !b.answer ? { ...b, locked: true } : b));
+    try {
+      const signature = await sign(s, locked, { exam, examLock });
+      setBoxesRaw(locked);
+      setTeacher({ ...t, signature });
+      setNotice({
+        title: "Signed and locked",
+        body: (
+          <p className="modal-hint">
+            {locked.filter((b) => b.locked).length} boxes are locked for students, and the page is signed with your key. Changes made outside the app will show as
+            <i> changed since the teacher locked it</i>. Sign again after you change anything. <b>Teacher ▾ Export student version…</b> writes the copy to hand out.
+          </p>
+        ),
+      });
+    } catch (e) {
+      setNotice({ title: "Not signed", body: <p className="modal-error">{e instanceof Error ? e.message : String(e)}</p> });
+    }
+  };
+  /** The student version (SPEC-011 §8.4): commitments and sealed guides stay, teacher-only material goes. */
+  const exportStudent = async () => {
+    setTeacherMenu(false);
+    const sv = studentVersion(boxes, teacher);
+    const bytes = await saveLemma(
+      { title: `${title} (student)`, boxes: sv.boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher: sv.teacher },
+      carry.current,
+      ready ? engineVersion() : "0",
+    );
+    const name = `${title} (student).lemma`;
+    const unsigned = teacher?.signature ? "" : " (not signed: Teacher ▾ Sign and lock the page first, so changes can be detected)";
+    if (picker.showSaveFilePicker) {
+      try {
+        const handle = await picker.showSaveFilePicker({ suggestedName: name, types: FILE_TYPES });
+        const w = await handle.createWritable();
+        await w.write(bytes as BufferSource);
+        await w.close();
+        setToast({ text: `Wrote the student version ${handle.name}${unsigned}` });
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === "AbortError") return;
+      }
+    }
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/vnd.lemma+zip" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    setToast({ text: `Downloaded the student version ${name}${unsigned}` });
+  };
+  const strip = (b: Box) => (
+    <AnswerStrip
+      answer={b.answer!}
+      note={answerNotes.get(b.id) ?? (b.answer!.last ? verdictText(b.answer!.last, b.answer!) : null)}
+      busy={checking === b.id}
+      onCheck={() => void checkBox(b.id)}
+      onPick={(i) => pick(b.id, i)}
+      steps={stepsFor(b)}
+      teacher={!!session}
+      onNextHint={() => nextHint(b.id)}
+      onEnterCode={() => setCodeFor(b.id)}
+      onShowCode={() => void showCode(b.id)}
+    />
+  );
+  /** "box:<id>" → "Calculation 2", for the signature banner. */
+  const partLabel = (key: string) => {
+    if (key === "exam") return "Exam mode";
+    const [kind, id] = key.split(":");
+    const b = boxes.find((x) => x.id === id);
+    const math = readingOrder(boxes.filter((x) => x.kind === "math"));
+    const text = b?.text.trim() ?? "";
+    const name = !b
+      ? "a box that was removed"
+      : b.kind === "math"
+        ? `Calculation ${math.findIndex((x) => x.id === id) + 1}`
+        : b.kind === "plot"
+          ? "a plot"
+          : `the text “${text.slice(0, 24)}${text.length > 24 ? "…" : ""}”`;
+    return kind === "answer" ? `the answer of ${name}` : name;
   };
 
   // ---- Attached mode and the review queue (BLUEPRINT §1.6) ----
@@ -1237,13 +1606,78 @@ export function App() {
                 ? "Exam mode is locked by a teacher: click to unlock it with the password"
                 : "Exam mode (for a teacher): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page"
             }
-            onClick={() => (examLock ? setLockDialog("unlock") : setExam(!exam))}
+            onClick={() => (examLock && !session ? setLockDialog("unlock") : examLock ? (setExamLock(undefined), setToast({ text: "Exam mode is unlocked" })) : setExam(!exam))}
           >
             Exam{examLock ? " 🔒" : ""}
           </button>
           {exam && !examLock && (
-            <button className="ghost lock-exam" title="Lock Exam mode with a password, so students can't turn it off or change answer boxes" onClick={() => setLockDialog("set")}>
+            <button
+              className="ghost lock-exam"
+              title="Lock Exam mode with the teacher password, so students can't turn it off or change answer boxes"
+              onClick={() =>
+                asTeacher("Locking Exam mode uses the teacher password: students can't turn Exam mode off or change answer boxes without it.", (_s, t) => {
+                  setExamLock(lockFrom(t));
+                  // Handing the device to a student comes next: the teacher is signed out.
+                  setSession(null);
+                  setToast({ text: "Exam mode is locked: the teacher password is needed to turn it off. You are signed out as the teacher." });
+                })
+              }
+            >
               Lock…
+            </button>
+          )}
+          <div className="file teacher-menu" onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              className={`ghost${session ? " on" : ""}`}
+              title="Teacher tools: sign in, sign and lock the page, export the student version"
+              onClick={() => setTeacherMenu(!teacherMenu)}
+            >
+              Teacher{session ? " ✓" : ""} <span className="caret">▾</span>
+            </button>
+            {teacherMenu && (
+              <div className="file-pop" role="menu">
+                {session ? (
+                  <button
+                    onClick={() => {
+                      setTeacherMenu(false);
+                      setSession(null);
+                      setToast({ text: "Signed out: answer settings, locked boxes and sealed guides are closed again" });
+                    }}
+                  >
+                    Sign out as teacher
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setTeacherMenu(false);
+                      asTeacher(
+                        teacher
+                          ? "Sign in to change answers and locked boxes, read guided answers and sign the page."
+                          : "Set the teacher password for this page. It locks Exam mode, seals guided answers and signs the page.",
+                        () => setToast({ text: "Signed in as the teacher" }),
+                      );
+                    }}
+                  >
+                    {teacher ? "Sign in as teacher…" : "Set a teacher password…"}
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setTeacherMenu(false);
+                    asTeacher("Signing locks the problem boxes and records what you set, so changes made outside the app show.", signPage);
+                  }}
+                >
+                  Sign and lock the page…
+                </button>
+                <button disabled={!boxes.some((b) => b.answer) && !teacher} onClick={() => void exportStudent()}>
+                  Export student version…
+                </button>
+              </div>
+            )}
+          </div>
+          {!session && boxes.some((b) => b.answer) && (
+            <button className="ghost submit-answers" title="Hand in: checks the answers kept for Submit, and records when (later changes show)" onClick={() => void submit()}>
+              Submit
             </button>
           )}
           {(mode === "engineer" || secondary !== "auto") && (
@@ -1329,6 +1763,33 @@ export function App() {
         </div>
       )}
 
+      {verification.state !== "unsigned" && (
+        <div className={`sign-banner ${verification.state}`} role="status">
+          {verification.state === "ok" && (
+            <>
+              ✓ Signed by the teacher{verification.mine ? " (your key)" : ""} · key {verification.fingerprint}
+            </>
+          )}
+          {verification.state === "changed" && (
+            <>
+              ⚠ <b>Changed since the teacher locked it:</b> {verification.changed.map(partLabel).join(", ")}.
+              {session && teacher && (
+                <button className="sign-again" onClick={() => void signPage(session, teacher)}>
+                  Sign again
+                </button>
+              )}
+            </>
+          )}
+          {verification.state === "invalid" && <>⚠ The teacher's signature does not match: this file was edited outside the app.</>}
+        </div>
+      )}
+      {submissions?.length ? (
+        <div className={`submit-banner${changedAfterSubmit ? " changed" : ""}`} role="status">
+          Submitted {new Date(submissions[submissions.length - 1]!.at).toLocaleString()}
+          {changedAfterSubmit ? " · ⚠ changed after submission" : ""}
+        </div>
+      ) : null}
+
       <nav className="palette" aria-label="Insert">
         {SHELVES.map((shelf) => (
           <div className="shelf" key={shelf.label}>
@@ -1388,12 +1849,14 @@ export function App() {
                   onActivate={() => setActiveId(b.id)}
                   onAccept={() => acceptDraft(b.id)}
                   onReject={() => rejectDraft(b.id)}
-                  onSetAnswer={isMath && !examLock ? () => setAnswerFor(b.id) : undefined}
+                  onSetAnswer={b.kind !== "plot" && !examLock && (!teacher || session) ? () => setAnswerFor(b.id) : undefined}
+                  locked={!!b.locked && !session}
                 >
                   {isMath ? (
                     <>
                     <MathEditor
                       view={view}
+                      readOnly={!!b.locked && !session}
                       text={b.text}
                       results={results}
                       onChange={(text) => update(b.id, { text })}
@@ -1411,14 +1874,7 @@ export function App() {
                         else editors.current.delete(b.id);
                       }}
                     />
-                    {b.answer && (
-                      <AnswerStrip
-                        answer={b.answer}
-                        note={answerNotes.get(b.id) ?? (b.answer.last ? verdictText(b.answer.last, b.answer) : null)}
-                        busy={checking === b.id}
-                        onCheck={() => void checkBox(b.id)}
-                      />
-                    )}
+                    {b.answer && strip(b)}
                     </>
                   ) : b.kind === "plot" ? (
                     <PlotBox
@@ -1430,13 +1886,17 @@ export function App() {
                       onDefine={(i) => defineMarker(b.id, i)}
                     />
                   ) : (
-                    <TextBox
-                      text={b.text}
-                      editing={editingText === b.id}
-                      onEdit={() => setEditingText(b.id)}
-                      onDone={() => setEditingText(null)}
-                      onChange={(text) => update(b.id, { text })}
-                    />
+                    <>
+                      <TextBox
+                        text={b.text}
+                        editing={editingText === b.id}
+                        locked={!!b.locked && !session}
+                        onEdit={() => setEditingText(b.id)}
+                        onDone={() => setEditingText(null)}
+                        onChange={(text) => update(b.id, { text })}
+                      />
+                      {b.answer && strip(b)}
+                    </>
                   )}
                 </Frame>
               );
@@ -1446,8 +1906,14 @@ export function App() {
 
         {answerFor && (
           <AnswerDialog
+            boxKind={boxes.find((b) => b.id === answerFor)?.kind === "text" ? "text" : "math"}
             name={answerNameFor(answerFor)}
-            existing={!!boxes.find((b) => b.id === answerFor)?.answer}
+            existing={boxes.find((b) => b.id === answerFor)?.answer}
+            guideSteps={(() => {
+              const g = boxes.find((b) => b.id === answerFor)?.answer?.guide;
+              return g ? (g.steps ?? guideSteps.get(answerFor) ?? null) : null;
+            })()}
+            teacher={!teacher ? "none" : session ? "open" : "locked"}
             onSave={(spec, confirmed) => saveAnswer(answerFor, spec, confirmed)}
             onRemove={() => {
               update(answerFor, { answer: undefined });
@@ -1458,21 +1924,55 @@ export function App() {
         )}
         {lockDialog && (
           <PasswordDialog
-            mode={lockDialog}
+            mode="unlock"
             onCancel={() => setLockDialog(null)}
             onDone={async (pw) => {
-              if (lockDialog === "set") {
-                setExamLock(await makeLock(pw));
-                setToast({ text: "Exam mode is locked: the password is needed to turn it off" });
-              } else {
-                if (!examLock || !(await opensLock(examLock, pw))) return "That is not the password.";
-                setExamLock(undefined);
-                setToast({ text: "Exam mode is unlocked" });
+              if (!examLock || !(await opensLock(examLock, pw))) return "That is not the password.";
+              setExamLock(undefined);
+              // The Exam lock and the teacher password are the same: the teacher is signed in too.
+              if (teacher) {
+                const s = await unlockTeacher(teacher, pw);
+                if (s) setSession(s);
               }
+              setToast({ text: "Exam mode is unlocked" });
               setLockDialog(null);
               return null;
             }}
           />
+        )}
+        {passwordAsk && (
+          <PasswordDialog
+            mode={teacher ? "unlock" : "set"}
+            title={teacher ? "Teacher password" : "Set a teacher password"}
+            hint={`${passwordAsk.hint}${teacher ? "" : " There is no way to recover it."}`}
+            submit={teacher ? "Sign in" : "Set password"}
+            onCancel={() => setPasswordAsk(null)}
+            onDone={async (pw) => {
+              const who = await teacherWith(pw);
+              if (typeof who === "string") return who;
+              setPasswordAsk(null);
+              await passwordAsk.then(who.s, who.t);
+              return null;
+            }}
+          />
+        )}
+        {codeFor && (
+          <CodeDialog
+            onCancel={() => setCodeFor(null)}
+            onDone={async (code) => {
+              const g = boxes.find((b) => b.id === codeFor)?.answer?.guide;
+              const steps = g ? await openGuide(g, { code }) : null;
+              if (!steps) return "That code does not open this guided answer.";
+              updateAnswer(codeFor, (a) => (a.guide ? { ...a, guide: { ...a.guide, steps } } : a));
+              setCodeFor(null);
+              return null;
+            }}
+          />
+        )}
+        {notice && (
+          <NoticeDialog title={notice.title} onClose={() => setNotice(null)}>
+            {notice.body}
+          </NoticeDialog>
         )}
         {showReview && (
           <ReviewPanel
@@ -1508,7 +2008,9 @@ export function App() {
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>AI assistants:</b> run <code>lemma mcp --attach</code> and paste the address it prints into <b>File ▾ Connect AI client…</b>; the assistant then works on this page (it is <code>live.lemma</code> to it). What it writes appears at once as an <b>AI draft</b>, and each change is one step of Undo. <b>Review</b> lists the drafts: <b>Accept</b> keeps one, <b>Reject</b> removes a box it added or puts back the text it replaced.</li>
               <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show. <b>Lock…</b> sets a password: Exam mode then stays on, and answer boxes can't be changed, until it is given.</li>
-              <li><b>Answer boxes</b> (for a teacher): on a calculation box, <b>Answer…</b> sets the name the student defines and the expected value, e.g. <code>12.5 kN</code>, checked to 3 significant figures in any unit of the right kind, with an optional number of tries. The student presses <b>Check</b> under the box. The answer is kept only as a slow hash, so it can't be read from the file.</li>
+              <li><b>Answer boxes</b> (for a teacher): on a calculation box, <b>Answer…</b> sets the name the student defines and the expected value, e.g. <code>12.5 kN</code>, checked to 3 significant figures in any unit of the right kind, with an optional number of tries. The student presses <b>Check</b> under the box. The answer is kept only as a slow hash, so it can't be read from the file. <i>A formula</i>: the student defines a function (<code>f(x) = …</code>) and any equal formula is right, units included. <i>A choice</i> (also on a text box): the student picks an option. <b>Check only when the student presses Submit</b> keeps the verdicts until <b>Submit</b>.</li>
+              <li><b>Guided answers</b>: steps written in the answer dialog, which the student opens one at a time, always, after some tries, after a correct answer, or with a release code you give out (then they are sealed in the file and can't be read without the code, the right answer or the teacher password).</li>
+              <li><b>Teacher ▾</b>: sign in with the teacher password (or set one); <b>Sign and lock the page</b> makes every box that is not an answer box read-only for students and signs the page, so a change made with another program shows as <i>changed since the teacher locked it</i>; <b>Export student version…</b> writes the copy to hand out, without your keys and hidden guides. Students press <b>Submit</b> to hand in: later changes show.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units. A derivative has <b>▸ steps</b> too: the definition of <code>w</code> put in, then the sum, product, quotient, power and chain rules one at a time, each checked against the value.</li>
             </ul>
@@ -1612,25 +2114,6 @@ export function App() {
         mode={modeParam}
         version={ready ? engineVersion() : ""}
       />
-    </div>
-  );
-}
-
-/** Under an answer box: what to define, Check, tries left and the verdict (SPEC-011 §8.2). */
-function AnswerStrip(props: { answer: Answer; note: string | null; busy: boolean; onCheck: () => void }) {
-  const { answer: a, note, busy, onCheck } = props;
-  const left = a.attempts ? Math.max(0, a.attempts - (a.used ?? 0)) : null;
-  const tone = note?.startsWith("✓") ? " right" : note?.startsWith("≈") ? " close" : note?.startsWith("✗") ? " wrong" : "";
-  return (
-    <div className="answer-strip" data-answer={a.id}>
-      <span className="answer-ask">
-        Answer: define <i>{a.name}</i> <span className="answer-sig">({a.sig} significant figures)</span>
-      </span>
-      <button className="answer-check" disabled={busy || left === 0} onClick={onCheck}>
-        {busy ? "Checking…" : "Check"}
-      </button>
-      {left !== null && <span className="answer-left">{left === 0 ? "no tries left" : `${left} ${left === 1 ? "try" : "tries"} left`}</span>}
-      {note && <span className={`answer-verdict${tone}`} role="status">{note}</span>}
     </div>
   );
 }
