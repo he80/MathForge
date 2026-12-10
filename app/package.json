@@ -8,7 +8,7 @@
     "engine": "node scripts/build-engine.mjs",
     "dev": "npm run engine && vite",
     "typecheck": "tsc --noEmit",
-    "test": "node --test scripts/history.test.mjs",
+    "test": "node --test scripts/history.test.mjs scripts/aiLink.test.mjs",
     "build": "npm run engine && tsc --noEmit && vite build",
     "playground": "npm run build && node scripts/inline.mjs",
     "preview": "vite preview"

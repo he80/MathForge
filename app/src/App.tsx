@@ -32,6 +32,8 @@ import {
 import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
+import { ReviewPanel, type Draft } from "./ReviewPanel";
+import { accepted, connectAi, isDraft, mergeAi, rejected, toBase64, type LinkStatus } from "./aiLink";
 import { emptyHistory, firstDifference, nextLabel, record, redo as redoStep, undo as undoStep, type History } from "./history";
 import { dependencyMarks, flatten, inputs as findInputs, lineKey, replaceInLine, upstream } from "./whatIf";
 import { HOLE, SHELVES, type Item, type Menu } from "./palette";
@@ -141,9 +143,11 @@ function Frame(props: {
   onActivate: () => void;
   /** Accepts an AI-drafted box (BLUEPRINT §1.6 "Safety"). */
   onAccept: () => void;
+  /** Rejects it: removes a box the AI added, or puts back the text it replaced. */
+  onReject: () => void;
   children: ReactNode;
 }) {
-  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, children } = props;
+  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, children } = props;
   const draft = box.origin?.type === "ai" && box.origin.accepted === false;
   const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; x0: number; y0: number; w0: number } | null>(null);
   const start = (kind: "move" | "resize") => (e: PointerEvent<HTMLDivElement>) => {
@@ -180,7 +184,14 @@ function Frame(props: {
         <span className="frame-label">{label}</span>
         {draft && (
           <>
-            <span className="ai-badge" title={`Written by an AI assistant (${box.origin?.client ?? "MCP client"}) and not reviewed yet`}>
+            <span
+              className="ai-badge"
+              title={
+                typeof box.origin?.previous === "string"
+                  ? `Changed by an AI assistant (${box.origin?.client ?? "MCP client"}) and not reviewed yet. Before:\n${box.origin.previous}`
+                  : `Written by an AI assistant (${box.origin?.client ?? "MCP client"}) and not reviewed yet`
+              }
+            >
               AI draft
             </span>
             <button
@@ -190,6 +201,14 @@ function Frame(props: {
               onClick={onAccept}
             >
               Accept
+            </button>
+            <button
+              className="ai-reject"
+              title={typeof box.origin?.previous === "string" ? "Put back the text the AI replaced" : "Remove this box"}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onReject}
+            >
+              Reject
             </button>
           </>
         )}
@@ -302,6 +321,16 @@ export function App() {
   const [view, setView] = useState<"math" | "text">(saved.view ?? "math");
   const [autoPlot, setAutoPlot] = useState(saved.autoPlot ?? true);
   const [showInputs, setShowInputs] = useState(saved.inputs ?? false);
+  // Attached mode (BLUEPRINT §1.6): the link to `lemma mcp --attach` and the review queue.
+  const [showReview, setShowReview] = useState(false);
+  const [aiStatus, setAiStatus] = useState<LinkStatus>("closed");
+  const aiClose = useRef<(() => void) | null>(null);
+  /** The page as the AI client last read it, to apply only what it changed. */
+  const aiBase = useRef<Uint8Array | null>(null);
+  /** The next change of the page came from the AI client. */
+  const aiChange = useRef(false);
+  // The link's callbacks run later: they read the page through a ref.
+  const latestBytes = useRef(async (): Promise<Uint8Array> => new Uint8Array());
   // The line holding the caret, for dependency highlighting (BLUEPRINT §2.3 R1).
   const [focusLine, setFocusLine] = useState<{ box: string; line: number } | null>(null);
   // Results that just changed because something they depend on did: flashed, and counted.
@@ -439,6 +468,7 @@ export function App() {
   };
 
   const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot }, carry.current, ready ? engineVersion() : "0");
+  latestBytes.current = fileBytes;
 
   const saveFile = async (as: boolean) => {
     setFileMenu(false);
@@ -518,6 +548,8 @@ export function App() {
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         await loadFile(new File([bytes], name), null);
       },
+      connectAi: (url: string) => linkAi(url),
+      toBase64,
     };
   });
 
@@ -624,6 +656,71 @@ export function App() {
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
 
+  // ---- Attached mode and the review queue (BLUEPRINT §1.6) ----
+  const drafts: Draft[] = useMemo(() => {
+    const math = readingOrder(boxes.filter((b) => b.kind === "math"));
+    return readingOrder(boxes)
+      .filter(isDraft)
+      .map((b) => ({
+        id: b.id,
+        label: b.kind === "math" ? `Calculation ${math.findIndex((o) => o.id === b.id) + 1}` : b.kind === "plot" ? "Plot" : "Text",
+        client: b.origin?.client ?? "an AI client",
+        text: b.text,
+        ...(typeof b.origin?.previous === "string" ? { previous: b.origin.previous } : {}),
+      }));
+  }, [boxes]);
+  const acceptDraft = (id: string) => setBoxes((bs) => bs.map((b) => (b.id === id && isDraft(b) ? accepted(b) : b)));
+  const rejectDraft = (id: string) =>
+    setBoxes((bs) =>
+      bs.flatMap((b) => {
+        if (b.id !== id || !isDraft(b)) return [b];
+        const back = rejected(b);
+        return back ? [back] : [];
+      }),
+    );
+  const showBox = (id: string) => {
+    setActiveId(id);
+    const el = document.querySelector<HTMLElement>(`[data-box="${id}"]`);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+  const linkAi = (url: string): Promise<void> =>
+    new Promise((resolve, reject) => {
+      aiClose.current?.();
+      aiBase.current = null;
+      const close = connectAi(
+        url,
+        {
+          get: async () => {
+            const bytes = await latestBytes.current();
+            aiBase.current = bytes;
+            return bytes;
+          },
+          set: async (bytes) => {
+            if (!aiBase.current) throw new Error("the page was not read first");
+            const [was, now] = await Promise.all([openLemma(aiBase.current, "page"), openLemma(bytes, "page")]);
+            aiBase.current = bytes;
+            aiChange.current = true;
+            setBoxes((bs) => mergeAi(bs, was.state.boxes as Box[], now.state.boxes as Box[]));
+            setShowReview(true);
+            setShowInputs(false);
+          },
+        },
+        (status, why) => {
+          setAiStatus(status);
+          if (status === "connected") {
+            setToast({ text: "AI client connected: what it writes appears as drafts to review" });
+            resolve();
+          } else if (status === "closed") {
+            if (aiClose.current === close) aiClose.current = null;
+            setToast({ text: `AI client disconnected${why ? `: ${why}` : ""}` });
+            reject(new Error(why ?? "closed"));
+          }
+        },
+      );
+      aiClose.current = close;
+    });
+  useEffect(() => () => aiClose.current?.(), []);
+
   // ---- Undo / redo for the whole page: an op log of transactions (SPEC-001 §9) ----
   const history = useRef<History<Box>>(emptyHistory());
   const [historySize, setHistorySize] = useState<{ past: number; future: number; undo: string | null; redo: string | null }>({
@@ -646,7 +743,8 @@ export function App() {
     } else if (restoring.current) {
       restoring.current = false;
     } else {
-      record(h, before, boxes, Date.now());
+      record(h, before, boxes, Date.now(), aiChange.current ? "ai" : undefined);
+      aiChange.current = false;
     }
     const { past, future } = history.current;
     setHistorySize({ past: past.length, future: future.length, undo: nextLabel(past), redo: nextLabel(future) });
@@ -979,6 +1077,27 @@ export function App() {
                 >
                   {autoPlot ? "✓ " : ""}Auto-plot new functions
                 </button>
+                {aiStatus === "closed" ? (
+                  <button
+                    title="Let an AI assistant work on this page: run lemma mcp --attach and paste the address it prints"
+                    onClick={() => {
+                      setFileMenu(false);
+                      const url = window.prompt("Paste the address that lemma mcp --attach printed (ws://127.0.0.1:…):");
+                      if (url) linkAi(url);
+                    }}
+                  >
+                    Connect AI client…
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => {
+                      setFileMenu(false);
+                      aiClose.current?.();
+                    }}
+                  >
+                    Disconnect AI client
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setFileMenu(false);
@@ -1094,10 +1213,26 @@ export function App() {
           <button
             className={`ghost${showInputs ? " on" : ""}`}
             title="Every input of the page (L = 2.5 m) as a field with a slider"
-            onClick={() => setShowInputs(!showInputs)}
+            onClick={() => {
+              setShowInputs(!showInputs);
+              setShowReview(false);
+            }}
           >
             Inputs
           </button>
+          {(drafts.length > 0 || aiStatus !== "closed") && (
+            <button
+              className={`ghost review-toggle${showReview ? " on" : ""}${drafts.length > 0 ? " pending" : ""}`}
+              title={`Boxes an AI assistant wrote, to accept or reject${aiStatus === "connected" ? " (an AI client is connected)" : ""}`}
+              onClick={() => {
+                setShowReview(!showReview);
+                setShowInputs(false);
+              }}
+            >
+              {aiStatus === "connected" && <span className="ai-dot" aria-label="AI client connected" />}
+              Review{drafts.length > 0 ? ` (${drafts.length})` : ""}
+            </button>
+          )}
           <button className="ghost" onClick={() => setHelp(!help)}>
             {help ? "Hide help" : "Help"}
           </button>
@@ -1123,7 +1258,7 @@ export function App() {
       {failure && <div className="banner error">Engine failed to load: {failure}</div>}
       {!ready && !failure && <div className="banner">Loading engine…</div>}
 
-      <main className={[help ? "with-help" : "", showInputs ? "with-inputs" : ""].join(" ").trim()}>
+      <main className={[help ? "with-help" : "", showInputs || showReview ? "with-inputs" : ""].join(" ").trim()}>
         <div
           className="scroller"
           onDragOver={(e) => {
@@ -1166,7 +1301,8 @@ export function App() {
                   onResize={(w) => update(b.id, { w })}
                   onDelete={() => removeBox(b.id)}
                   onActivate={() => setActiveId(b.id)}
-                  onAccept={() => update(b.id, { origin: { ...b.origin!, accepted: true } })}
+                  onAccept={() => acceptDraft(b.id)}
+                  onReject={() => rejectDraft(b.id)}
                 >
                   {isMath ? (
                     <MathEditor
@@ -1212,6 +1348,17 @@ export function App() {
           </div>
         </div>
 
+        {showReview && (
+          <ReviewPanel
+            drafts={drafts}
+            linked={aiStatus === "connected"}
+            onShow={showBox}
+            onAccept={acceptDraft}
+            onReject={rejectDraft}
+            onAcceptAll={() => setBoxes((bs) => bs.map((b) => (isDraft(b) ? accepted(b) : b)))}
+            onClose={() => setShowReview(false)}
+          />
+        )}
         {showInputs && (
           <InputsPanel
             inputs={inputList}
@@ -1233,6 +1380,7 @@ export function App() {
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
+              <li><b>AI assistants:</b> run <code>lemma mcp --attach</code> and paste the address it prints into <b>File ▾ Connect AI client…</b>; the assistant then works on this page (it is <code>live.lemma</code> to it). What it writes appears at once as an <b>AI draft</b>, and each change is one step of Undo. <b>Review</b> lists the drafts: <b>Accept</b> keeps one, <b>Reject</b> removes a box it added or puts back the text it replaced.</li>
               <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units. A derivative has <b>▸ steps</b> too: the definition of <code>w</code> put in, then the sum, product, quotient, power and chain rules one at a time, each checked against the value.</li>

@@ -16,7 +16,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 - [ ] Symbolic backend, next: units stripped and put back (§2.3), symbolic results in the sheet
       (`->`), the bundled Python of the desktop app, Pyodide on the web
-- [ ] MCP: attach to the running app, with a review queue
 - [ ] Teacher tools: lock exam mode with a password, answer boxes and auto-check (SPEC-011 G8–G10)
 - [ ] Geometry sketch & proof module (SPEC-011)
 - [ ] Handwriting recognition and handwrite-to-solve
@@ -113,3 +112,8 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       evaluated from text, 5 s per call). Every result is checked numerically by the engine before
       it is shown (a wrong one is refused). `lemma sym diff "x²·sin(x)"` and the MCP tool
       `symbolic`; needs Python with SymPy (`LEMMA_PYTHON`). Formulas without units for now
+- [x] 32. MCP attached to the open page: `lemma mcp --attach` prints a loopback address with a
+      token; *File ▾ Connect AI client…* links the page (WebSocket, no new dependencies). The page
+      is the notebook `live.lemma`; a client's change arrives as what it changed, on top of the page
+      as it is now, and is one undo step (*AI edit*). The review queue lists the drafts with before
+      and after; Accept keeps one, Reject removes an added box or puts back the replaced text

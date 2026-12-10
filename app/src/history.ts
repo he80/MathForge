@@ -225,10 +225,11 @@ const txId = (now: number) => `${now.toString(36)}-${(counter++).toString(36)}`;
 
 /** Records that the page changed from `before` to `after` at `now`: a transaction, or more ops
  *  in the one being extended. Returns false if nothing changed. */
-export function record<T extends BoxLike>(h: History<T>, before: T[], after: T[], now: number): boolean {
+export function record<T extends BoxLike>(h: History<T>, before: T[], after: T[], now: number, by?: "ai"): boolean {
   const ops = diff(before, after);
   if (ops.length === 0) return false;
-  const key = changeKey(ops);
+  // A change an AI client sent (attached mode) is one step of its own.
+  const key = by === "ai" ? `ai:${txId(now)}` : changeKey(ops);
   const last = h.past[h.past.length - 1];
   const merge =
     last !== undefined &&
@@ -237,13 +238,13 @@ export function record<T extends BoxLike>(h: History<T>, before: T[], after: T[]
     (key.startsWith("move:") || now - h.firstAt < STEP_MS);
   h.future = [];
   h.lastAt = now;
-  const actor = ops.some((o) => o.op === "create" && isAi(o.box)) ? "ai" : "user";
+  const actor = by === "ai" || ops.some((o) => o.op === "create" && isAi(o.box)) ? "ai" : "user";
   if (merge) {
     last.ops.push(...ops);
     if (actor === "ai") last.actor = "ai";
     return true;
   }
-  h.past.push({ txId: txId(now), actor, time: now, label: labelOf(ops), ops });
+  h.past.push({ txId: txId(now), actor, time: now, label: by === "ai" ? "AI edit" : labelOf(ops), ops });
   if (h.past.length > LIMIT) h.past.shift();
   h.key = key;
   h.firstAt = now;

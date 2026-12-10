@@ -1500,6 +1500,93 @@ try {
     console.log("skip: no built lemma binary for the MCP check");
   }
 
+  // 33. Attached mode (BLUEPRINT §1.6): an AI client edits the open page through `lemma mcp
+  //     --attach`; its changes appear at once, are one undo step each, and wait in the review
+  //     queue, where Reject puts back the text it replaced and Accept keeps a box it added.
+  if (lemmaExe) {
+    const child = spawn(lemmaExe, ["mcp", "--attach"], { stdio: ["pipe", "pipe", "pipe"] });
+    const url = await new Promise((resolve, reject) => {
+      let err = "";
+      child.stderr.on("data", (d) => {
+        err += d;
+        const m = err.match(/ws:\/\/\S+/);
+        if (m) resolve(m[0]);
+      });
+      setTimeout(() => reject(new Error(`lemma mcp --attach printed no address: ${err}`)), 10000);
+    });
+    let pending = "";
+    const waiters = new Map();
+    child.stdout.on("data", (d) => {
+      pending += d;
+      let i;
+      while ((i = pending.indexOf("\n")) >= 0) {
+        const msg = JSON.parse(pending.slice(0, i));
+        pending = pending.slice(i + 1);
+        waiters.get(msg.id)?.(msg);
+      }
+    });
+    let nextId = 1;
+    const rpc = (method, params) =>
+      new Promise((resolve) => {
+        const id = nextId++;
+        waiters.set(id, resolve);
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+      });
+    const tool = async (name, args) => (await rpc("tools/call", { name, arguments: args })).result;
+    const sources = (region) => region.lines.map((l) => l.source).join("\n");
+
+    const connected = await run(`async () => {
+      try { await window.lemmaPlayground.connectAi(${JSON.stringify(url)}); return true; } catch (e) { return String(e); }
+    }`);
+    await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke-ai", version: "1" } });
+    const read0 = (await tool("notebook_read", { path: "live.lemma" })).structuredContent;
+    const target = read0?.pages?.[0]?.regions?.find((r) => r.kind === "calculation");
+    const original = target ? sources(target) : "";
+    const inserted = (await tool("region_insert", { path: "live.lemma", kind: "calculation", text: "z_ai = 6 m · 7 ==" })).structuredContent;
+    const updated = await tool("region_update", { path: "live.lemma", region_id: target?.id ?? "", text: `${original}\n# checked by smoke-ai` });
+    const onPage = await run(`async () => {
+      await new Promise(r => setTimeout(r, 400));
+      const panel = document.querySelector('.review-panel');
+      return {
+        panel: !!panel,
+        drafts: [...document.querySelectorAll('.review-panel li.draft')].map(li => li.dataset.draft),
+        framed: document.querySelectorAll('.frame.ai-draft').length,
+        undo: document.querySelector('[aria-label="Undo"]')?.title ?? null,
+        dot: !!document.querySelector('.review-toggle .ai-dot'),
+        value: [...document.querySelectorAll('.frame.ai-draft .res .value')].map(e => e.textContent),
+      };
+    }`);
+    const reviewed = await run(`async () => {
+      document.querySelector('.review-panel li[data-draft="${target?.id}"] .ai-reject')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      document.querySelector('.review-panel li[data-draft="${inserted?.region_id}"] .ai-accept')?.click();
+      await new Promise(r => setTimeout(r, 200));
+      return { left: document.querySelectorAll('.review-panel li.draft').length, framed: document.querySelectorAll('.frame.ai-draft').length };
+    }`);
+    const read1 = (await tool("notebook_read", { path: "live.lemma" })).structuredContent;
+    const regions1 = read1?.pages?.[0]?.regions ?? [];
+    const back = regions1.find((r) => r.id === target?.id);
+    const kept = regions1.find((r) => r.id === inserted?.region_id);
+    child.stdin.end();
+    await new Promise((r) => child.once("exit", r));
+    const after = await run(`async () => {
+      await new Promise(r => setTimeout(r, 300));
+      return { dot: !!document.querySelector('.review-toggle .ai-dot') };
+    }`);
+    console.log("attached:", JSON.stringify({ connected, onPage, reviewed, updated: updated?.isError, back: back && sources(back), kept: kept?.origin }));
+    check(connected === true && onPage.dot, "the page connects to lemma mcp --attach with the address it prints");
+    check(inserted?.results?.[0]?.result === "42 m" && updated?.isError === false, "the AI client inserts and edits regions of the open page");
+    check(
+      onPage.panel && onPage.drafts.length === 2 && onPage.drafts.includes(target?.id) && onPage.framed === 2 && onPage.value.includes("= 42 m"),
+      "its changes appear at once, as drafts in the review queue",
+    );
+    check(onPage.undo === "Undo AI edit (Ctrl+Z)", "an AI change is an undo step of its own");
+    check(reviewed.left === 0 && reviewed.framed === 0, "Accept and Reject clear the queue");
+    check(back && sources(back) === original && !back.origin, "Reject puts back the text the AI replaced");
+    check(kept?.origin?.type === "ai" && kept?.origin?.accepted === true && regions1.length === read0.pages[0].regions.length + 1, "Accept keeps the box it added, marked reviewed");
+    check(!after.dot, "the page notices when the AI client stops");
+  }
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

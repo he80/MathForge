@@ -116,9 +116,13 @@ enum Command {
         /// Folders the server may read and write (repeatable)
         #[arg(long = "root")]
         roots: Vec<PathBuf>,
-        /// Attach to the running desktop app instead of working on files
+        /// Work on the page open in the app: prints an address to paste into File ▾ Connect AI
+        /// client…; the page is the notebook `live.lemma`
         #[arg(long)]
         attach: bool,
+        /// The port for --attach (default: any free port)
+        #[arg(long, default_value_t = 0, requires = "attach")]
+        port: u16,
     },
 }
 
@@ -322,19 +326,31 @@ fn export_file(
     ExitCode::SUCCESS
 }
 
-/// `lemma mcp [--read-only] [--root DIR]…`: the MCP server on stdin/stdout.
-fn mcp(read_only: bool, roots: &[PathBuf], attach: bool) -> ExitCode {
-    if attach {
-        eprintln!(
-            "lemma mcp --attach: attaching to the desktop app is not available yet; serving files instead"
-        );
-    }
+/// `lemma mcp [--read-only] [--root DIR]… [--attach [--port N]]`: the MCP server on
+/// stdin/stdout; attached, it works on the page open in the app.
+fn mcp(read_only: bool, roots: &[PathBuf], attach: bool, port: u16) -> ExitCode {
     let config = lemma_mcp::Config {
         roots: roots.to_vec(),
         read_only,
     };
     let stdin = std::io::stdin();
-    match lemma_mcp::serve(config, stdin.lock(), std::io::stdout()) {
+    let served = if attach {
+        let link = match lemma_mcp::attach::Link::listen(port) {
+            Ok(link) => link,
+            Err(e) => {
+                eprintln!("lemma mcp --attach: cannot listen on 127.0.0.1:{port}: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        eprintln!(
+            "MathForge: in the app, choose File ▾ Connect AI client… and paste\n  {}",
+            link.url()
+        );
+        lemma_mcp::serve_attached(config, link, stdin.lock(), std::io::stdout())
+    } else {
+        lemma_mcp::serve(config, stdin.lock(), std::io::stdout())
+    };
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("lemma mcp: {e}");
@@ -359,7 +375,8 @@ fn main() -> ExitCode {
             read_only,
             roots,
             attach,
-        } => mcp(*read_only, roots, *attach),
+            port,
+        } => mcp(*read_only, roots, *attach, *port),
         Command::Set {
             file,
             assignments,

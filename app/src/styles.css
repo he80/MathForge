@@ -655,11 +655,91 @@ main.with-help.with-inputs {
   cursor: pointer;
 }
 
+.ai-reject {
+  font: 11px var(--sans);
+  color: #9b1c1c;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 6px;
+  margin-right: 6px;
+  cursor: pointer;
+}
+
 @media print {
   .ai-badge,
-  .ai-accept {
+  .ai-accept,
+  .ai-reject {
     display: none;
   }
+}
+
+/* The review queue (BLUEPRINT §1.6) */
+.review-toggle.pending {
+  color: #8a5300;
+  font-weight: 600;
+}
+
+.ai-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1a7f37;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+.review-panel li.draft {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.draft-label {
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.draft-kind {
+  font-weight: 400;
+  color: var(--muted, #6b7280);
+  font-size: 12px;
+}
+
+.draft-old,
+.draft-new {
+  font: 12px var(--mono);
+  padding: 1px 4px;
+  border-radius: 3px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.draft-old {
+  background: #fde8e8;
+  text-decoration: line-through;
+}
+
+.draft-new {
+  background: #e3f5e8;
+}
+
+.draft-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.accept-all {
+  margin-top: 10px;
+  font: 12px var(--sans);
+  cursor: pointer;
 }
 
 .frame-close {

@@ -112,7 +112,7 @@ All regions share:
 | `kind` | `math` \| `text` \| `solve` \| `image` \| `plot` \| `table` \| `ink-block` \| `geometry` \| `proof` \| `sheet` | `geometry` and `proof` are defined in SPEC-011; `sheet` is transitional (§2.6) |
 | `anchor` | `{"flow": "<orderKey>"}` (flow pages) or `{"x": lu, "y": lu, "z": int}` (canvas pages) | For canvas regions the anchor is the **top-left of the region's box** |
 | `props` | object | Kind-specific (display settings, result unit, disabled flag, …) |
-| `origin` | optional `{type: "typed" \| "ink" \| "paste" \| "import" \| "ai", strokeGroup?, confidence?, client?, accepted?}` | Provenance, used by UI and QA. `type: "ai"` regions carry the client name and `accepted: false` until a human accepts them; the flag is cleared by an ordinary `SetRegionProps` op |
+| `origin` | optional `{type: "typed" \| "ink" \| "paste" \| "import" \| "ai", strokeGroup?, confidence?, client?, accepted?, previous?}` | Provenance, used by UI and QA. `type: "ai"` regions carry the client name and `accepted: false` until a human accepts them; the flag is cleared by an ordinary `SetRegionProps` op. When an AI client changed an existing region, `previous` holds its text before the first unreviewed AI edit, so rejecting the change puts it back (a region the AI added has none, and rejecting it removes it); accepting drops it |
 
 A **math region** additionally has:
 

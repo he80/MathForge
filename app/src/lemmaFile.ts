@@ -20,7 +20,7 @@ export interface PageBox {
   w: number; // px
   text: string;
   /** SPEC-001 §2.4 provenance: `{type: "ai", client, accepted: false}` for an AI-drafted region. */
-  origin?: { type: string; client?: string; accepted?: boolean };
+  origin?: { type: string; client?: string; accepted?: boolean; previous?: string };
 }
 
 export interface PageState {
@@ -367,7 +367,7 @@ interface RawRegion {
   props?: { width?: number };
   text?: string;
   markdown?: string;
-  origin?: { type?: unknown; client?: unknown; accepted?: unknown };
+  origin?: { type?: unknown; client?: unknown; accepted?: unknown; previous?: unknown };
 }
 
 /** A region's provenance, if it says where it came from. */
@@ -378,6 +378,7 @@ function originOf(r: RawRegion): PageBox["origin"] {
     type: o.type,
     ...(typeof o.client === "string" ? { client: o.client } : {}),
     ...(typeof o.accepted === "boolean" ? { accepted: o.accepted } : {}),
+    ...(typeof o.previous === "string" ? { previous: o.previous } : {}),
   };
 }
 
