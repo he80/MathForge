@@ -788,7 +788,7 @@ Before any numbers exist, a **type-check pass** infers dimensions over the AST:
 **Status (2026-12-04): exam mode.**
 - **Setting `examMode`** (`true`/`false`, saved in the notebook). It turns off the substitution lines, unit chains and "check my work", whatever `showWorking`, `checkWork` or an export profile say: an exam exported as a calc report still has no working. Steps (`=`, `⇔`) show nothing, and the formula they continue keeps its result hidden. Other results show as usual, so numeric evaluation and units stay available.
 - **Where:** the playground's **Exam** button (with a banner while it is on; the print view and exports say "exam" in their header), `lemma eval` / `export` / `check`, and MCP, which all read the notebook's setting.
-- **Not yet:** locking it. A student can turn Exam off again; sealing the setting with a teacher's password is part of the teacher tools (G8–G10). Symbolic features have nothing to turn off yet.
+- **Locking it (stage 33, 2026-12-10):** with Exam on, **Lock…** sets a teacher's password (12 characters or 4 words). Exam mode then can't be turned off, and answer boxes can't be changed, until the password is given; the lock is the notebook setting `examLock` (a PBKDF2-SHA-256 verifier, ADR-0004). It is a setting in an open file: the dialog says that editing the file elsewhere can remove it (signatures that detect this are not built yet). Symbolic features have nothing to turn off yet.
 
 **Status (2026-12-05): Engineer-mode severities and messages.**
 - **Severity comes from the engine, per mode** (SPEC-001 §7.8). Each result carries `severities`, parallel to its diagnostic codes. Engineer mode turns `W-AFFINE-SCALE`, `W-ANGLE-HZ`, `W-AMBIGUOUS-SLASH`, `W-UNIT-DEPRECATED` and `W-SOLVE-DEFAULT-GUESS` into errors (value withheld, dependents get `E-UPSTREAM`), and `I-ANGLE-RAD-ASSUMED` and `I-UNIT-VARIANT` into warnings. The code itself never changes, so it always leads to the same explanation. The playground, print view, CLI (exit codes, `--json`), exports and MCP read the severity instead of the code prefix.
@@ -1029,6 +1029,12 @@ The full data model, validation rules and conformance cases are in [SPEC-011](sp
     - "Multiple-choice and small whole-number answers can be found by trial and error."
 - **Student version export** can leave the key out entirely; checking then works from the commitments alone.
 - **Submit** freezes the student's answers with a snapshot, and later changes show up as post-submission edits.
+
+**Status (2026-12-10): first teacher tools (stage 33).**
+- **Answer boxes, kind `value`:** on the active calculation box, **Answer…** asks for the name the student defines (suggested: the last name the box defines), the expected value (it may use names above, so `P·L/4` works), significant figures (3) and an optional number of tries. The region gets `props.answer` (SPEC-011 §8.2) with two commitments and no readable answer. Under the box, **Check** evaluates the page up to the box and asks the engine (`answer_probe`) for the student's value in coherent SI rounded down, to nearest and up, with its dimension; the verdict is ✓, "≈ right to n − 1 significant figures, check your rounding", "your answer is a length, expected a force" (the expected kind is stored in clear) or ✗. Any unit of the right kind is accepted. Tries used and the last verdict are saved in the file.
+- **Protection:** PBKDF2-SHA-256 from WebCrypto, 300 000 iterations (~50 ms a guess) for commitments and 600 000 for the Exam lock (ADR-0004, instead of Argon2id for now). A plain whole number as the answer asks for confirmation, since it can be found by trying values; the dialog says a script could find any answer the same way.
+- **Tests:** `lemma-core::answer` (canonical forms, carries at a power of ten, rounding boundaries); `app/scripts/answers.test.mjs` (commitments, verdicts, the lock); the smoke test sets an answer, checks four values, locks Exam mode, saves and reopens, and unlocks.
+- **Not yet:** kinds `expression`, `choice` and `proof`; a required unit; `feedback: on-submit`; guided answers; sealing (XChaCha20-Poly1305) and signatures (Ed25519); Student-version export; Submit snapshots; checking answers from the CLI or MCP.
 
 #### Given markup (G2)
 

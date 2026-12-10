@@ -5,6 +5,7 @@
 //! the full units engine, fed by a **temporary** linear-notation parser ([`linear`]) until the
 //! math-tree parser lands.
 
+pub mod answer;
 pub mod ast;
 pub mod diag;
 pub mod eval;

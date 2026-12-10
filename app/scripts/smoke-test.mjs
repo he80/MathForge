@@ -1587,6 +1587,95 @@ try {
     check(!after.dot, "the page notices when the AI client stops");
   }
 
+  // 34. Teacher tools (SPEC-011 §8): an answer box checks the student's value against a hashed
+  //     answer (any unit of the right kind; a wrong kind is named; rounding is told apart), tries
+  //     are counted, and Exam mode locked with a password stays on and hides the answer settings.
+  const teacher = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms = 5000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await wait(50); return f(); };
+    const setValue = (el, v) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const before = new Set([...document.querySelectorAll('.frame.math')].map(f => f.dataset.box));
+    [...document.querySelectorAll('.add button')].find(b => b.textContent.includes('Calculation')).click();
+    await wait(200);
+    const frame = [...document.querySelectorAll('.frame.math')].find(f => !before.has(f.dataset.box));
+    const box = frame.dataset.box;
+    const q = (s) => document.querySelector('[data-box="' + box + '"] ' + s);
+    const typeIn = async (text) => { setValue(q('textarea'), text); await wait(300); };
+    await typeIn('F_r = 2 kN · 5');
+    frame.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await wait(100);
+    q('.set-answer').click();
+    await until(() => document.querySelector('.modal'));
+    const nameGuess = document.querySelector('.answer-name').value;
+    setValue(document.querySelector('.answer-expected'), '10 kN');
+    setValue(document.querySelector('.answer-attempts'), '5');
+    document.querySelector('.modal .primary').click();
+    await until(() => q('.answer-strip'));
+    const verdicts = [];
+    for (const t of ['F_r = 2 kN · 4', 'F_r = 10 m', 'F_r = 10.4 kN', 'F_r = 10000 N']) {
+      await typeIn(t);
+      const old = q('.answer-verdict')?.textContent;
+      q('.answer-check').click();
+      await until(() => q('.answer-check') && !q('.answer-check').disabled && q('.answer-verdict')?.textContent !== old);
+      verdicts.push(q('.answer-verdict').textContent);
+    }
+    const left = q('.answer-left')?.textContent;
+    // Lock Exam mode.
+    const examBtn = () => document.querySelector('.exam-toggle');
+    if (examBtn().getAttribute('aria-pressed') !== 'true') examBtn().click();
+    await wait(100);
+    document.querySelector('.lock-exam').click();
+    await until(() => document.querySelector('.lock-password'));
+    setValue(document.querySelector('.lock-password'), 'short');
+    setValue(document.querySelector('.lock-again'), 'short');
+    document.querySelector('.modal .primary').click();
+    await wait(100);
+    const weak = document.querySelector('.modal-error')?.textContent ?? null;
+    setValue(document.querySelector('.lock-password'), 'correct horse battery staple');
+    setValue(document.querySelector('.lock-again'), 'correct horse battery staple');
+    document.querySelector('.modal .primary').click();
+    await until(() => !document.querySelector('.modal'));
+    const locked = { label: examBtn().textContent, answerEdit: !!q('.set-answer'), lockBtn: !!document.querySelector('.lock-exam') };
+    // Saved and opened again: the answer box and the lock come back.
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'exam.lemma');
+    await wait(400);
+    const reopened = { strip: !!q('.answer-strip'), left: q('.answer-left')?.textContent, verdict: q('.answer-verdict')?.textContent, label: examBtn().textContent };
+    // Unlocking needs the password.
+    examBtn().click();
+    await until(() => document.querySelector('.lock-password'));
+    setValue(document.querySelector('.lock-password'), 'wrong password here');
+    document.querySelector('.modal .primary').click();
+    await until(() => document.querySelector('.modal-error'));
+    const wrong = { error: document.querySelector('.modal-error')?.textContent, stillOn: examBtn().getAttribute('aria-pressed') };
+    setValue(document.querySelector('.lock-password'), 'correct horse battery staple');
+    document.querySelector('.modal .primary').click();
+    await until(() => !document.querySelector('.modal'));
+    const unlocked = { label: examBtn().textContent, on: examBtn().getAttribute('aria-pressed') };
+    examBtn().click();
+    await wait(100);
+    return { nameGuess, verdicts, left, weak, locked, reopened, wrong, unlocked, exam: examBtn().getAttribute('aria-pressed') };
+  }`);
+  console.log("teacher tools:", JSON.stringify(teacher));
+  check(teacher.nameGuess === "F_r", "the answer dialog suggests the name the box defines");
+  check(
+    teacher.verdicts[0] === "✗ Not right yet" &&
+      teacher.verdicts[1] === "✗ Your answer is a length, expected a force" &&
+      teacher.verdicts[2]?.startsWith("≈ Nearly") &&
+      teacher.verdicts[3] === "✓ Correct",
+    "Check marks a wrong value, names a wrong kind of quantity, tells rounding apart, and accepts any unit",
+  );
+  check(teacher.left === "1 try left", "tries are counted");
+  check(teacher.weak === "Use at least 12 characters, or 4 words.", "a weak lock password is refused");
+  check(teacher.locked.label === "Exam 🔒" && !teacher.locked.answerEdit && !teacher.locked.lockBtn, "locked: Exam mode shows the lock, and answer settings are hidden");
+  check(teacher.reopened.strip && teacher.reopened.left === "1 try left" && teacher.reopened.verdict === "✓ Correct" && teacher.reopened.label === "Exam 🔒", "the answer box, its tries and the lock are saved in the file");
+  check(teacher.wrong.error === "That is not the password." && teacher.wrong.stillOn === "true", "a wrong password does not unlock");
+  check(teacher.unlocked.label === "Exam" && teacher.unlocked.on === "true" && teacher.exam === "false", "the password unlocks; Exam mode then turns off as usual");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

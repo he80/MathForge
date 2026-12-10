@@ -3,6 +3,7 @@
 // engine bundle doesn't grow; the CLI reads the same files with the Rust `lemma-format` crate.
 
 import type { BoxKind } from "./examples";
+import { answerOf, lockOf, type Answer, type ExamLock } from "./answers";
 import { viewOf, parseSpec, specText } from "./PlotBox";
 
 export const MIME_TYPE = "application/vnd.lemma+zip";
@@ -21,6 +22,8 @@ export interface PageBox {
   text: string;
   /** SPEC-001 §2.4 provenance: `{type: "ai", client, accepted: false}` for an AI-drafted region. */
   origin?: { type: string; client?: string; accepted?: boolean; previous?: string };
+  /** SPEC-011 §8.2: a calculation box that is an answer box (`props.answer`). */
+  answer?: Answer;
 }
 
 export interface PageState {
@@ -34,6 +37,8 @@ export interface PageState {
   exam?: boolean;
   /** Plot a new one-variable function under its box (setting `autoPlot`, default on). */
   autoPlot?: boolean;
+  /** Exam mode locked with a teacher's password (setting `examLock`, SPEC-011 §8.4). */
+  examLock?: ExamLock;
   page: PageStyle;
 }
 
@@ -319,6 +324,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
         ...(state.secondary && state.secondary !== "auto" ? { secondaryUnitSystem: state.secondary } : {}),
         ...(state.exam ? { examMode: true } : {}),
         ...(state.autoPlot === false ? { autoPlot: false } : {}),
+        ...(state.examLock ? { examLock: state.examLock } : {}),
         rowTolerance: ROW_TOLERANCE_LU,
       },
     },
@@ -344,7 +350,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
           id: b.id,
           kind: b.kind === "math" ? "sheet" : "text",
           anchor,
-          props: { width: toLu(b.w) },
+          props: { width: toLu(b.w), ...(b.kind === "math" && b.answer ? { answer: b.answer } : {}) },
           ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
           ...(b.origin ? { origin: b.origin } : {}),
         };
@@ -364,7 +370,7 @@ interface RawRegion {
   id?: string;
   kind?: string;
   anchor?: { x?: number; y?: number; z?: number; flow?: string };
-  props?: { width?: number };
+  props?: { width?: number; answer?: unknown };
   text?: string;
   markdown?: string;
   origin?: { type?: unknown; client?: unknown; accepted?: unknown; previous?: unknown };
@@ -410,6 +416,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
         w: toPx(r.props?.width ?? toLu(r.kind === "sheet" ? 480 : 320)),
         text: (r.kind === "sheet" ? r.text : r.markdown) ?? "",
         ...(originOf(r) ? { origin: originOf(r) } : {}),
+        ...(r.kind === "sheet" && answerOf(r.props?.answer) ? { answer: answerOf(r.props?.answer) } : {}),
       });
     } else if (canvas && r.id && r.kind === "plot") {
       plotRegions.set(r.id, r as Json);
@@ -438,6 +445,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       secondary: typeof settings.secondaryUnitSystem === "string" ? settings.secondaryUnitSystem : "auto",
       exam: settings.examMode === true || settings.examMode === "true",
       autoPlot: !(settings.autoPlot === false || settings.autoPlot === "false"),
+      ...(lockOf(settings.examLock) ? { examLock: lockOf(settings.examLock) } : {}),
       page: t === "blank" ? "blank" : t === "lined" ? "lines" : "grid",
     },
     carry: {
@@ -446,7 +454,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       pageRefs: manifest.pages,
       manifestExtra: omit(manifest, ["format", "formatVersion", "parserVersion", "app", "notebook", "pages", "requires"]),
       notebookExtra: omit(notebook, ["id", "title", "settings"]),
-      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "autoPlot", "rowTolerance"]),
+      settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "autoPlot", "examLock", "rowTolerance"]),
       pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
       otherRegions,
       plotRegions,

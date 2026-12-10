@@ -47,6 +47,42 @@ pub fn evaluate(expression: &str, result_unit: Option<String>) -> String {
     r.display.clone().unwrap_or_else(|| r.messages.join("\n"))
 }
 
+/// An answer box's canonical forms (SPEC-011 §8.4): `name` as defined at the end of `source`,
+/// in coherent SI rounded to `sig` significant figures, with its dimension:
+/// `{"nearest": "125e2|1,1,-2,0,0,0,0,0", "down": …, "up": …, "quantity": "a force"}`, or
+/// `{"error": "…"}`.
+#[wasm_bindgen]
+pub fn answer_probe(source: &str, unit_system: &str, name: &str, sig: u32) -> String {
+    let mut out = String::from("{");
+    match lemma_core::answer::probe(source, &settings(unit_system, "student"), name, sig) {
+        Ok(p) => {
+            for (i, (k, v)) in [
+                ("nearest", &p.nearest),
+                ("down", &p.down),
+                ("up", &p.up),
+                ("quantity", &p.quantity),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_str(&mut out, k);
+                out.push(':');
+                json_str(&mut out, v);
+            }
+        }
+        Err(e) => {
+            json_str(&mut out, "error");
+            out.push(':');
+            json_str(&mut out, &e);
+        }
+    }
+    out.push('}');
+    out
+}
+
 fn json_str(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {

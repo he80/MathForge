@@ -790,6 +790,7 @@ The container layout is in [BLUEPRINT §1.3](../BLUEPRINT.md#13-file-format-lemm
 ```
 
 - Numeric settings are **strings** so that exact values survive JSON.
+- `examLock` (optional): Exam mode locked by a teacher's password, `{"kdf": "pbkdf2-sha256", "iterations": 600000, "salt": "<base64>", "verifier": "<base64>"}` (SPEC-011 §8.4, ADR-0004). An editor MUST NOT turn Exam mode off while it is present, until the password matches the verifier.
 - `requires` lists optional plugins whose regions appear in the file (e.g. `"symbolic.giac"`). A reader without a plugin MUST still open the file, show cached output, and mark those regions read-only.
 
 ### 10.2 Page file `pages/<id>.json`

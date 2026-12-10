@@ -440,6 +440,7 @@ A teacher can mark any math region or proof as an **answer box**:
 | `choice` | Multiple choice / true–false | ✓ · ✗ |
 | `proof` | SPEC-011 §7: last step matches Prove and every step ✓ | ✓ · list of steps to revisit |
 
+- **As built (stage 33, `value` only):** `{"id", "kind": "value", "name": <the name the student defines>, "sig": 3, "attempts"?, "used"?, "last"?: "correct" | "close" | "wrong" | "dimension", "check": {"kdf": "pbkdf2-sha256", "iterations", "salt", "commit", "near", "quantity": "a force", "dim": "1,1,-2,0,0,0,0,0"}}`. `commit` is the commitment of the canonical form at `sig` figures, `near` at `sig − 1` (for "≈ check the rounding"); the canonical form is `<mantissa>e<exponent>|<dimension exponents>` of the value in coherent SI (`125e2|1,1,-2,0,0,0,0,0` for 12.5 kN at 3 s.f.). See ADR-0004 for the hash.
 - `feedback`: `immediate`, or `on-submit` (checked only when the student presses Submit).
 - `attempts`: an optional limit; attempts are counted in the file.
 - Auto-check works offline, **without the answer being stored in readable form** (§8.4).

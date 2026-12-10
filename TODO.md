@@ -16,7 +16,9 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 
 - [ ] Symbolic backend, next: units stripped and put back (§2.3), symbolic results in the sheet
       (`->`), the bundled Python of the desktop app, Pyodide on the web
-- [ ] Teacher tools: lock exam mode with a password, answer boxes and auto-check (SPEC-011 G8–G10)
+- [ ] Teacher tools, next (BLUEPRINT G8–G10, SPEC-011 §8): expression, choice and proof answers,
+      guided answers with release codes, sealed keys and signatures (Argon2id, XChaCha20-Poly1305,
+      Ed25519), Student-version export, Submit snapshots
 - [ ] Geometry sketch & proof module (SPEC-011)
 - [ ] Handwriting recognition and handwrite-to-solve
 - [ ] Desktop app packaging (installer, auto-update), accessibility audit
@@ -117,3 +119,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       is the notebook `live.lemma`; a client's change arrives as what it changed, on top of the page
       as it is now, and is one undo step (*AI edit*). The review queue lists the drafts with before
       and after; Accept keeps one, Reject removes an added box or puts back the replaced text
+- [x] 33. Teacher tools, first part: answer boxes (a value with units, checked to n significant
+      figures in any unit of the right kind; a wrong kind of quantity is named; tries counted) whose
+      answer is stored only as salted PBKDF2 commitments (ADR-0004), and Exam mode locked with a
+      teacher's password. Engine 555.8 KB

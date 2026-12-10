@@ -6,6 +6,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEve
 import {
   computePlot,
   diagnosticCatalog,
+  answerProbe,
   engineVersion,
   evaluateSheet,
   loadEngine,
@@ -33,6 +34,8 @@ import { Markdown } from "./markdown";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
 import { ReviewPanel, type Draft } from "./ReviewPanel";
+import { AnswerDialog, PasswordDialog, type AnswerSpec } from "./TeacherDialogs";
+import { checkAnswer, easyToGuess, makeAnswer, makeLock, opensLock, verdictText, type Answer, type ExamLock, type Probe } from "./answers";
 import { accepted, connectAi, isDraft, mergeAi, rejected, toBase64, type LinkStatus } from "./aiLink";
 import { emptyHistory, firstDifference, nextLabel, record, redo as redoStep, undo as undoStep, type History } from "./history";
 import { dependencyMarks, flatten, inputs as findInputs, lineKey, replaceInLine, upstream } from "./whatIf";
@@ -58,6 +61,8 @@ interface Saved {
   /** Plot a new one-variable function automatically (BLUEPRINT §2.5); on unless turned off. A
    *  notebook setting (`settings.autoPlot`, SPEC-001 §5.6, §10.1): saved in the file. */
   autoPlot?: boolean;
+  /** Exam mode locked with a teacher's password (SPEC-011 §8.4). */
+  examLock?: ExamLock;
   /** The Inputs panel is open. */
   inputs?: boolean;
   /** Dual units: `auto` (on in Engineer mode), a unit system, or `none`. */
@@ -145,9 +150,11 @@ function Frame(props: {
   onAccept: () => void;
   /** Rejects it: removes a box the AI added, or puts back the text it replaced. */
   onReject: () => void;
+  /** Makes it an answer box, or changes that (a teacher; absent when Exam mode is locked). */
+  onSetAnswer?: () => void;
   children: ReactNode;
 }) {
-  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, children } = props;
+  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, onSetAnswer, children } = props;
   const draft = box.origin?.type === "ai" && box.origin.accepted === false;
   const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; x0: number; y0: number; w0: number } | null>(null);
   const start = (kind: "move" | "resize") => (e: PointerEvent<HTMLDivElement>) => {
@@ -211,6 +218,16 @@ function Frame(props: {
               Reject
             </button>
           </>
+        )}
+        {onSetAnswer && (active || box.answer) && (
+          <button
+            className="set-answer"
+            title={box.answer ? "Change or remove this box's answer" : "Make this an answer box: the student's value is checked against yours"}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onSetAnswer}
+          >
+            {box.answer ? "Answer ✎" : "Answer…"}
+          </button>
         )}
         <button
           className="frame-close"
@@ -312,6 +329,12 @@ export function App() {
   const [mode, setMode] = useState<Mode>(saved.mode ?? "student");
   const [secondary, setSecondary] = useState(saved.secondary ?? "auto");
   const [exam, setExam] = useState(saved.exam ?? false);
+  // Teacher tools (SPEC-011 §8): the Exam lock, the answer-box dialog, and what Check said.
+  const [examLock, setExamLock] = useState<ExamLock | undefined>(saved.examLock);
+  const [lockDialog, setLockDialog] = useState<"set" | "unlock" | null>(null);
+  const [answerFor, setAnswerFor] = useState<string | null>(null);
+  const [answerNotes, setAnswerNotes] = useState<Map<string, string>>(new Map());
+  const [checking, setChecking] = useState<string | null>(null);
   /** The mode as the engine takes it: `student`, or with exam mode, `student+exam`. */
   const modeParam: Mode | `${Mode}+exam` = exam ? `${mode}+exam` : mode;
   /** Units as the engine takes them: `SI`, or with the dual-units choice, `SI+US`. */
@@ -349,7 +372,7 @@ export function App() {
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Unsaved-changes tracking: compare with the state at the last save / open / new.
-  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot });
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const dirty = savedSnapshot !== snapshot;
   // State when the page was last opened, created, loaded or saved: replacing the page asks for
@@ -382,8 +405,8 @@ export function App() {
   }, [help, helpCode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam }));
-  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam, examLock }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam, examLock]);
 
   useEffect(() => {
     if (!toast) return;
@@ -406,7 +429,7 @@ export function App() {
     window.confirm("This page has changes that are not saved to a file. Continue anyway?");
 
   const replacePage = (
-    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean },
+    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock },
     handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
     pageReplaced.current = true; // a new page starts a new history
@@ -428,7 +451,9 @@ export function App() {
     // A notebook setting: a new page or an example starts with it on.
     const ap = next.autoPlot ?? true;
     setAutoPlot(ap);
-    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap });
+    setExamLock(next.examLock);
+    setAnswerNotes(new Map());
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap, examLock: next.examLock });
     setBaseSnapshot(base);
     setSavedSnapshot(markSaved ? base : null);
   };
@@ -441,7 +466,7 @@ export function App() {
   const loadFile = async (file: File, handle: FileHandle | null) => {
     try {
       const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
-      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean }, handle, c, true);
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock }, handle, c, true);
       setToast({
         text: skipped
           ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
@@ -467,7 +492,7 @@ export function App() {
     fileInput.current?.click();
   };
 
-  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot }, carry.current, ready ? engineVersion() : "0");
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock }, carry.current, ready ? engineVersion() : "0");
   latestBytes.current = fileBytes;
 
   const saveFile = async (as: boolean) => {
@@ -487,7 +512,7 @@ export function App() {
         setFileHandle(handle);
         const name = handle.name.replace(/\.lemma$/i, "");
         if (name !== title) setTitle(name);
-        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam, autoPlot });
+        const saved = JSON.stringify({ title: name, boxes, units, mode, page, secondary, exam, autoPlot, examLock });
         setSavedSnapshot(saved);
         setBaseSnapshot(saved);
         setToast({ text: `Saved ${handle.name}` });
@@ -655,6 +680,57 @@ export function App() {
 
   const update = (id: string, patch: Partial<Box>) =>
     setBoxes((bs) => bs.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+
+  // ---- Answer boxes (SPEC-011 §8.2) ----
+  /** The calculations of the page up to and including box `id`, in reading order. */
+  const sourceUpTo = (id: string) => {
+    const math = readingOrder(boxes.filter((b) => b.kind === "math"));
+    return math
+      .slice(0, math.findIndex((b) => b.id === id) + 1)
+      .map((b) => b.text)
+      .join("\n");
+  };
+  const probe = (source: string, name: string, sig: number) => answerProbe(source, units, name, sig);
+  /** The name the student defines: the box's answer, or the last name its lines define. */
+  const answerNameFor = (id: string) => {
+    const b = boxes.find((x) => x.id === id);
+    if (b?.answer) return b.answer.name;
+    const defined = (resultsByBox.get(id) ?? []).flatMap((r) => r.defines);
+    return defined[defined.length - 1] ?? "";
+  };
+  const saveAnswer = async (id: string, spec: AnswerSpec, confirmed: boolean) => {
+    const source = `${sourceUpTo(id)}\n${spec.name} = ${spec.expected}`;
+    const exact = probe(source, spec.name, spec.sig);
+    if ("error" in exact) return { error: `The expected value can't be evaluated: ${exact.error}` };
+    if (easyToGuess(exact) && !confirmed) {
+      return { warning: "A small whole number can be found by trying values, even though it is not stored readably. Consider asking for a quantity with a unit." };
+    }
+    const rougher = probe(source, spec.name, Math.max(1, spec.sig - 1)) as Probe;
+    const answer = await makeAnswer(spec.name, spec.sig, exact, rougher, spec.attempts);
+    update(id, { answer });
+    setAnswerNotes((m) => new Map([...m].filter(([k]) => k !== id)));
+    setAnswerFor(null);
+    setToast({ text: `Answer box: the student defines ${spec.name}, checked to ${spec.sig} significant figures` });
+    return null;
+  };
+  const checkBox = async (id: string) => {
+    const b = boxes.find((x) => x.id === id);
+    const a = b?.answer;
+    if (!a || checking) return;
+    if (a.attempts && (a.used ?? 0) >= a.attempts) return;
+    const note = (text: string) => setAnswerNotes((m) => new Map(m).set(id, text));
+    const source = sourceUpTo(id);
+    const value = probe(source, a.name, a.sig);
+    if ("error" in value) return note(value.error);
+    setChecking(id);
+    try {
+      const verdict = await checkAnswer(a, value, probe(source, a.name, Math.max(1, a.sig - 1)) as Probe);
+      note(verdictText(verdict, a, value.quantity));
+      setBoxes((bs) => bs.map((x) => (x.id === id && x.answer ? { ...x, answer: { ...x.answer, used: (x.answer.used ?? 0) + 1, last: verdict } } : x)));
+    } finally {
+      setChecking(null);
+    }
+  };
 
   // ---- Attached mode and the review queue (BLUEPRINT §1.6) ----
   const drafts: Draft[] = useMemo(() => {
@@ -1154,13 +1230,22 @@ export function App() {
             ))}
           </div>
           <button
-            className={`exam-toggle${exam ? " on" : ""}`}
+            className={`exam-toggle${exam ? " on" : ""}${examLock ? " locked" : ""}`}
             aria-pressed={exam}
-            title="Exam mode (for a teacher): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page"
-            onClick={() => setExam(!exam)}
+            title={
+              examLock
+                ? "Exam mode is locked by a teacher: click to unlock it with the password"
+                : "Exam mode (for a teacher): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page"
+            }
+            onClick={() => (examLock ? setLockDialog("unlock") : setExam(!exam))}
           >
-            Exam
+            Exam{examLock ? " 🔒" : ""}
           </button>
+          {exam && !examLock && (
+            <button className="ghost lock-exam" title="Lock Exam mode with a password, so students can't turn it off or change answer boxes" onClick={() => setLockDialog("set")}>
+              Lock…
+            </button>
+          )}
           {(mode === "engineer" || secondary !== "auto") && (
             <label title="Each result also in a second unit system: 50 MPa (7252 psi)">
               2nd units
@@ -1303,8 +1388,10 @@ export function App() {
                   onActivate={() => setActiveId(b.id)}
                   onAccept={() => acceptDraft(b.id)}
                   onReject={() => rejectDraft(b.id)}
+                  onSetAnswer={isMath && !examLock ? () => setAnswerFor(b.id) : undefined}
                 >
                   {isMath ? (
+                    <>
                     <MathEditor
                       view={view}
                       text={b.text}
@@ -1324,6 +1411,15 @@ export function App() {
                         else editors.current.delete(b.id);
                       }}
                     />
+                    {b.answer && (
+                      <AnswerStrip
+                        answer={b.answer}
+                        note={answerNotes.get(b.id) ?? (b.answer.last ? verdictText(b.answer.last, b.answer) : null)}
+                        busy={checking === b.id}
+                        onCheck={() => void checkBox(b.id)}
+                      />
+                    )}
+                    </>
                   ) : b.kind === "plot" ? (
                     <PlotBox
                       spec={parseSpec(b.text)}
@@ -1348,6 +1444,36 @@ export function App() {
           </div>
         </div>
 
+        {answerFor && (
+          <AnswerDialog
+            name={answerNameFor(answerFor)}
+            existing={!!boxes.find((b) => b.id === answerFor)?.answer}
+            onSave={(spec, confirmed) => saveAnswer(answerFor, spec, confirmed)}
+            onRemove={() => {
+              update(answerFor, { answer: undefined });
+              setAnswerFor(null);
+            }}
+            onCancel={() => setAnswerFor(null)}
+          />
+        )}
+        {lockDialog && (
+          <PasswordDialog
+            mode={lockDialog}
+            onCancel={() => setLockDialog(null)}
+            onDone={async (pw) => {
+              if (lockDialog === "set") {
+                setExamLock(await makeLock(pw));
+                setToast({ text: "Exam mode is locked: the password is needed to turn it off" });
+              } else {
+                if (!examLock || !(await opensLock(examLock, pw))) return "That is not the password.";
+                setExamLock(undefined);
+                setToast({ text: "Exam mode is unlocked" });
+              }
+              setLockDialog(null);
+              return null;
+            }}
+          />
+        )}
         {showReview && (
           <ReviewPanel
             drafts={drafts}
@@ -1381,7 +1507,8 @@ export function App() {
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>AI assistants:</b> run <code>lemma mcp --attach</code> and paste the address it prints into <b>File ▾ Connect AI client…</b>; the assistant then works on this page (it is <code>live.lemma</code> to it). What it writes appears at once as an <b>AI draft</b>, and each change is one step of Undo. <b>Review</b> lists the drafts: <b>Accept</b> keeps one, <b>Reject</b> removes a box it added or puts back the text it replaced.</li>
-              <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show.</li>
+              <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show. <b>Lock…</b> sets a password: Exam mode then stays on, and answer boxes can't be changed, until it is given.</li>
+              <li><b>Answer boxes</b> (for a teacher): on a calculation box, <b>Answer…</b> sets the name the student defines and the expected value, e.g. <code>12.5 kN</code>, checked to 3 significant figures in any unit of the right kind, with an optional number of tries. The student presses <b>Check</b> under the box. The answer is kept only as a slow hash, so it can't be read from the file.</li>
               <li><b>What if:</b> <b>Inputs</b> lists every typed value (<code>L = 2.5 m</code>) with a field and a slider (↑/↓ and Ctrl+wheel step it); <kbd>Alt</kbd>+drag on a number in a calculation changes it live. Results that change flash, and a pill counts them. With the caret on a line, the lines it depends on are marked blue and the ones that depend on it orange; a result's ▾ menu has <b>Why this value?</b></li>
               <li><b>Solve and integrate:</b> <code>root(w(x) = L/250, x, 0, L)</code> finds where an equation holds (without the range: near the value of <code>x</code> above). A block <code>solve a ≈ 5 m/s², t:</code> followed by indented equations solves several at once. <code>∫_0^L q(x) dx</code>, <code>Σ_{"{k=1}"}^{"{10}"} k²</code> and <code>d/dx(w(x))</code> work with units. A derivative has <b>▸ steps</b> too: the definition of <code>w</code> put in, then the sum, product, quotient, power and chain rules one at a time, each checked against the value.</li>
             </ul>
@@ -1484,6 +1611,25 @@ export function App() {
         mode={modeParam}
         version={ready ? engineVersion() : ""}
       />
+    </div>
+  );
+}
+
+/** Under an answer box: what to define, Check, tries left and the verdict (SPEC-011 §8.2). */
+function AnswerStrip(props: { answer: Answer; note: string | null; busy: boolean; onCheck: () => void }) {
+  const { answer: a, note, busy, onCheck } = props;
+  const left = a.attempts ? Math.max(0, a.attempts - (a.used ?? 0)) : null;
+  const tone = note?.startsWith("✓") ? " right" : note?.startsWith("≈") ? " close" : note?.startsWith("✗") ? " wrong" : "";
+  return (
+    <div className="answer-strip" data-answer={a.id}>
+      <span className="answer-ask">
+        Answer: define <i>{a.name}</i> <span className="answer-sig">({a.sig} significant figures)</span>
+      </span>
+      <button className="answer-check" disabled={busy || left === 0} onClick={onCheck}>
+        {busy ? "Checking…" : "Check"}
+      </button>
+      {left !== null && <span className="answer-left">{left === 0 ? "no tries left" : `${left} ${left === 1 ? "try" : "tries"} left`}</span>}
+      {note && <span className={`answer-verdict${tone}`} role="status">{note}</span>}
     </div>
   );
 }
