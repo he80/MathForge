@@ -27,12 +27,20 @@ if (!existsSync(html)) throw new Error(`${html} not found; run "npm run playgrou
 
 const port = 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), "lemma-smoke-"));
+const pageUrl = pathToFileURL(html).href;
 const proc = spawn(browser, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
   "--window-size=1500,1000",
+  // CI runners (Linux containers) often can't start Chrome's sandbox.
+  ...(process.platform === "linux" && process.env.CI ? ["--no-sandbox"] : []),
   `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-  pathToFileURL(html).href,
-], { stdio: "ignore" });
+  pageUrl,
+], { stdio: ["ignore", "ignore", "pipe"] });
+// The browser's last words, shown if it never opens the page.
+let browserLog = "";
+let browserExit = null;
+proc.stderr.on("data", (d) => (browserLog = (browserLog + d).slice(-4000)));
+proc.on("exit", (code, signal) => (browserExit = signal ?? code));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** The most recently built `lemma` binary (release or debug), so a stale one is never used. */
@@ -49,16 +57,27 @@ const check = (ok, what) => {
 
 try {
   let target;
-  for (let i = 0; i < 100 && !target; i++) {
+  let seen = "nothing (DevTools did not answer)";
+  let asked = false;
+  for (let i = 0; i < 300 && !target && browserExit === null; i++) {
     await sleep(100);
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      seen = JSON.stringify(list.map((t) => `${t.type} ${t.url}`));
       target = list.find((t) => t.type === "page" && t.url.startsWith("file:"));
+      // Up, but without the page (it can open a blank tab instead): open the page in a new one.
+      if (!target && i >= 50 && !asked) {
+        asked = true;
+        await fetch(`http://127.0.0.1:${port}/json/new?${pageUrl}`, { method: "PUT" });
+      }
     } catch {
       /* browser still starting */
     }
   }
-  if (!target) throw new Error("browser did not open the page");
+  if (!target) {
+    console.error(`browser: ${browser}\nexited: ${browserExit}\ntargets: ${seen}\nstderr:\n${browserLog}`);
+    throw new Error("browser did not open the page");
+  }
 
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
