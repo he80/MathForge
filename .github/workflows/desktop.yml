@@ -1,0 +1,91 @@
+name: Desktop app
+
+# The Tauri shell (shell/tauri) is its own Cargo workspace, so the main CI never builds it
+# (ADR-0008). This workflow checks it when it changes, and builds the Windows installers when a
+# version tag is pushed.
+#
+# A release: set the same version in shell/tauri/tauri.conf.json, shell/tauri/Cargo.toml and
+# shell/tauri/package.json, push the tag `v<version>`, then publish the draft release this
+# workflow creates. Installed apps find it through `latest.json` on the latest release.
+#
+# Secrets: TAURI_SIGNING_PRIVATE_KEY (the updater key whose public half is in tauri.conf.json)
+# and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (empty if the key has none).
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["shell/tauri/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Shell builds, lints and tests
+    if: github.event_name != 'push'
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: shell/tauri
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell/tauri
+      # tauri-build checks that frontendDist exists; the real page is built in the release job.
+      - run: mkdir -Force ..\..\app\dist; echo "<!DOCTYPE html>" > ..\..\app\dist\index.html
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  release:
+    name: Windows installers (draft release)
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: The tag matches the app version
+        shell: bash
+        run: |
+          v=$(node -p "require('./shell/tauri/tauri.conf.json').version")
+          test "${GITHUB_REF_NAME}" = "v$v" || { echo "tag ${GITHUB_REF_NAME} but tauri.conf.json says $v"; exit 1; }
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            shell/tauri -> target
+      - name: Install wasm-bindgen CLI (must match Cargo.lock)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+      - run: npm ci
+        working-directory: app
+      - run: npm ci
+        working-directory: shell/tauri
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: shell/tauri
+          tagName: ${{ github.ref_name }}
+          releaseName: MathForge ${{ github.ref_name }}
+          releaseBody: |
+            Windows installers for MathForge. `MathForge_*-setup.exe` installs for the current user (no administrator rights); the `.msi` is for managed installs.
+            Installed apps offer this update on their next start. Set `MATHFORGE_NO_UPDATE=1` to turn the check off.
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+      - name: Smoke test (starts the built app, checks the page and the engine under its CSP)
+        run: node scripts/smoke.mjs
+        working-directory: shell/tauri

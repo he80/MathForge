@@ -212,6 +212,8 @@ Three separate apps would mean three document models, three file formats and con
 | MCP server | Official MCP Rust SDK (`rmcp`), stdio + local streamable HTTP | MIT/Apache (verify at pin time) |
 | Geometry engine | Own `lemma-geometry` (construction DAG); robust orientation predicates (`robust` crate) | MIT/Apache |
 
+**Status (2026-12-10): the desktop shell (stage 37).** `shell/tauri` is a Tauri 2 app, in its own Cargo workspace so the main CI never builds the WebView stack. Its window loads the built page, and the page opens and saves files with the File System Access API as in the browser. The shell adds no commands, and the page's capability grants no permissions. Releases are a per-user NSIS installer and an MSI, built by `desktop.yml` on a `v*` tag into a draft GitHub release. Updates come through `tauri-plugin-updater`: the app reads `latest.json` from the latest release, asks the user, and checks the minisign signature before installing. `MATHFORGE_NO_UPDATE=1` turns the check off (ADR-0008). **Not yet:** the native services above (bundled Python for symbolic answers, HWR, the named pipe), file associations, Authenticode signing, and macOS/Linux releases.
+
 ### 1.3 File format: `.lemma` **[ARCH]**
 
 Requirements: open and documented, single file (so OneDrive, Dropbox and email work), offline-first, diff-friendly internals, readable without our engine, forward-compatible.

@@ -24,7 +24,11 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       `geo` references in math trees, "+ Given" chips and two-way markup sync, typed-name linking,
       keyboard walking of a figure, notation and curriculum profiles, `proof` answers, V5
 - [ ] Handwriting recognition and handwrite-to-solve
-- [ ] Desktop app packaging (installer, auto-update), accessibility audit
+- [ ] Desktop app, later: code-signed installers (a free route such as SignPath for open source),
+      opening `.lemma` files from Explorer (file associations; needs a small file API in the
+      shell), symbolic answers with a bundled Python, the named pipe for `lemma mcp --attach`,
+      macOS and Linux releases
+- [ ] Accessibility audit
 
 ## Done
 
@@ -148,3 +152,8 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       part into the calculation or proof cell with the caret. Built in the app in TypeScript; the
       file keeps measure values and the drawing, so the CLI, MCP and every export (SVG, TikZ, PDF,
       Word, tables) need no geometry code (ADR-0007). Example *Triangle proof*. Engine 564.5 KB
+- [x] 37. Desktop app: `shell/tauri`, a Tauri 2 shell (its own Cargo workspace) around the same
+      page; a per-user NSIS installer and an MSI; signed updates from GitHub Releases, offered in a
+      dialog at start and installed only when the user agrees (`MATHFORGE_NO_UPDATE=1` turns the
+      check off); a strict CSP; a release workflow that makes a draft release on a `v*` tag
+      (ADR-0008)

@@ -17,6 +17,8 @@ members = [
     "crates/lemma-wasm",
     "tests/conformance",
 ]
+# The desktop shell is its own workspace (ADR-0008): CI never builds the WebView stack.
+exclude = ["shell/tauri"]
 
 [workspace.package]
 version = "0.0.0"

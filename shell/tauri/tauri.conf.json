@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MathForge",
+  "mainBinaryName": "MathForge",
+  "version": "0.1.0",
+  "identifier": "io.github.he80.mathforge",
+  "build": {
+    "frontendDist": "../../app/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": { "script": "npm run dev", "cwd": "../../app" },
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "../../app" }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "MathForge",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 720,
+        "minHeight": 480,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self' data:",
+        "connect-src": "'self' data: blob: ws://127.0.0.1:*",
+        "object-src": "'none'",
+        "base-uri": "'self'"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "publisher": "MathForge contributors",
+    "copyright": "MathForge contributors. MIT OR Apache-2.0.",
+    "license": "MIT OR Apache-2.0",
+    "licenseFile": "../../LICENSE-MIT",
+    "homepage": "https://github.com/he80/MathForge",
+    "category": "Education",
+    "shortDescription": "Unit-aware math notebook",
+    "longDescription": "MathForge is a free, open-source math notebook: calculations with units, plots, geometry and proofs, exported to PDF, Word, LaTeX, HTML and Markdown.",
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": { "installMode": "currentUser" },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZEQTlEN0Y0MzkwRDc0NEMKUldSTWRBMDU5TmVwYlNmMFN1UHlFOFJLNkR3bUNNR3pWZ1BzYVJuSUgrTE14Z1JBV2pNb0prNC8K",
+      "endpoints": ["https://github.com/he80/MathForge/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

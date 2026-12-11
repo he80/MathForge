@@ -1,0 +1,34 @@
+[package]
+name = "mathforge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "MathForge desktop app: the app/ UI in a Tauri 2 window, with an installer and auto-update"
+
+# Its own workspace, so `cargo test --workspace` at the root never builds the WebView stack
+# (ADR-0008). The root Cargo.toml excludes this folder.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+# generate_context! expands to code that names serde_json.
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+strip = true

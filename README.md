@@ -4,7 +4,7 @@ Repository: <https://github.com/he80/MathForge>
 
 **A free, open-source math notebook and unit-aware engineering solver.** Write math by hand or type it on a normal keyboard, get live results with full unit checking, plot inline, and export to PDF, Word and LaTeX — 100% offline.
 
-> **Status: pre-alpha.** The browser playground and the `lemma` command line work; the desktop app is not built yet. The engine keeps its codename, Lemma: the `lemma` command, the `lemma-*` crates and `.lemma` files.
+> **Status: pre-alpha.** The browser playground and the `lemma` command line work, and the Windows desktop app builds from `shell/tauri` (no published release yet). The engine keeps its codename, Lemma: the `lemma` command, the `lemma-*` crates and `.lemma` files.
 
 ## Try it (no command line)
 
@@ -21,6 +21,14 @@ Repository: <https://github.com/he80/MathForge>
 11. After pulling new code, **double-click `Rebuild Playground.cmd`** to rebuild the file and open it. This needs Rust, Node.js and `wasm-bindgen` (see *Building*).
 
 The playground previews the calculation engine. It is not the notebook app yet: no handwriting.
+
+## Desktop app (Windows)
+
+`shell/tauri` wraps the same page in a window of its own (Tauri 2 on WebView2). It ships as a per-user installer (`MathForge_<version>_x64-setup.exe`, no administrator rights) and an `.msi`. Files open, save and compute exactly as in the playground. To build it, see [shell/tauri/README.md](shell/tauri/README.md).
+
+**Updates.** When it starts, the app checks GitHub Releases for a newer version (`latest.json` on the latest release). This is its only network request. If there is one, it asks first and downloads nothing unless you choose **Install**, and it checks the update's signature before running it. Set the environment variable **`MATHFORGE_NO_UPDATE=1`** to turn the check off.
+
+The installers aren't code-signed yet, so Windows SmartScreen may warn the first time you install.
 
 ## What it will do
 
@@ -62,7 +70,7 @@ crates/
   lemma-wasm/     WebAssembly bindings for the UI
 app/              TypeScript UI (Vite + React)
 tests/conformance/  data-driven SPEC conformance suite
-shell/tauri/      desktop shell (arrives with spike S1)
+shell/tauri/      desktop app: Tauri 2 shell, installers, updates (own Cargo workspace)
 sidecar/sympy/    symbolic backend sidecar (spike S4)
 ml/hwr/           handwriting recognition model (spike S5)
 ```
@@ -79,6 +87,7 @@ cargo build -p lemma-wasm --target wasm32-unknown-unknown --release
 cargo install wasm-bindgen-cli --version 0.2.130   # once; must match Cargo.lock
 cd app && npm ci && npm run dev             # UI dev server (builds the engine first)
 npm run playground                          # writes "MathForge Playground.html" (single file)
+cd ../shell/tauri && npm ci && npm run build  # desktop app + installers (see shell/tauri/README.md)
 ```
 
 ## Contributing
