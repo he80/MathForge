@@ -14,6 +14,8 @@ import {
   nameOf,
   nextPointLabel,
   removeObject,
+  speakPart,
+  walkOrder,
 } from "../src/geometry/figure.ts";
 import { checkProof, emptyProof, normalize, paragraphOf, proofOf, readStatement } from "../src/geometry/proof.ts";
 
@@ -233,4 +235,20 @@ test("statements: typed forms read as symbols; unreadable is ?", () => {
   assert.deepEqual(readStatement(f, "m∠ACB = 90°"), { fact: { k: "right", a: ["a", "c", "b"] } });
   assert.deepEqual(readStatement(f, "this is obvious"), { unreadable: true });
   assert.equal(checkProof({ ...emptyProof(), steps: [step("s", "x", { theorem: "sss" })] }, f).steps[0].badge, "unknown");
+});
+
+test("keyboard walking: every visible part in build order, each said with its size (SPEC-011 §10)", () => {
+  const f = isosceles();
+  f.units = { length: ["cm"] };
+  f.objects.push({ id: "h", type: "point", label: "H", hidden: true, def: { free: [9, 9] } });
+  f.objects.push({ id: "g", type: "angle", def: { vertex: "m", arms: ["a", "c"] } });
+  const ev = evaluate(f);
+  const order = walkOrder(f);
+  assert.equal(order.length, f.objects.length - 1, "hidden parts are skipped");
+  assert.deepEqual(order.slice(0, 4), ["a", "b", "c", "m"]);
+  assert.equal(speakPart(f, ev, "a"), "point A, at (0, 0)");
+  assert.equal(speakPart(f, ev, "m"), "point M, the midpoint of AB, at (2, 0)");
+  assert.equal(speakPart(f, ev, "ab"), "segment AB, 4 cm");
+  assert.equal(speakPart(f, ev, "t"), "triangle △ABC, area 6 cm²");
+  assert.equal(speakPart(f, ev, "g"), "angle ∠AMC, 90°");
 });

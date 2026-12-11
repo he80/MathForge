@@ -1,7 +1,7 @@
 // The geometry sketch (SPEC-011 §2–§4): build a figure from constructions, drag it (constructions
 // follow, crossings keep their side), mark it, measure it into the calculator, and click its
 // parts into the line being written (a calculation or a proof cell keeps the caret).
-import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   crossingAt,
   dependents,
@@ -16,7 +16,9 @@ import {
   nextPointLabel,
   paramOf,
   removeObject,
+  speakPart,
   toDiagram,
+  walkOrder,
   viewOf,
   type Def,
   type Evaluated,
@@ -115,6 +117,16 @@ export function referenceText(f: Figure, id: string, calculation: boolean): stri
 }
 
 const SNAP = 0.1;
+
+// The calculation line or proof cell written in last, so Enter on a part of a figure (from the
+// keyboard) can put its name there, as a click does.
+let lastField: HTMLTextAreaElement | HTMLInputElement | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if ((el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) && el.closest(".frame.math, .proof-box")) lastField = el;
+  });
+}
 const snapTo = (p: Vec): Vec => [Math.round(p[0] / SNAP) * SNAP, Math.round(p[1] / SNAP) * SNAP];
 
 function fmt(x: number): string {
@@ -178,6 +190,9 @@ export function GeometryBox(props: {
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  /** What the keyboard walk last said (read by screen readers). */
+  const [spoken, setSpoken] = useState("");
+  const descId = useId();
   const last = useRef<Map<string, Val>>(new Map());
   const drag = useRef<{ id: string | null; start: Vec; center: Vec; moved: boolean; hit: string | null } | null>(null);
   const svgWrap = useRef<HTMLDivElement>(null);
@@ -361,31 +376,88 @@ export function GeometryBox(props: {
     if (!d.moved && Math.hypot(p[0] - d.start[0], p[1] - d.start[1]) * view.k < 3) return;
     d.moved = true;
     if (d.id) {
-      const g: Figure = {
-        ...f,
-        objects: f.objects.map((o) => {
-          if (o.id !== d.id) return o;
-          if ("free" in o.def) return { ...o, def: { free: snapTo(p) } };
-          if ("on" in o.def) {
-            const host = ev.vals.get(o.def.on);
-            const t = host ? paramOf(host, p) : null;
-            return t === null ? o : { ...o, def: { on: o.def.on, t } };
-          }
-          return o;
-        }),
-      };
-      // Crossings take the solution nearest where they were (continuity) and keep it.
-      const gev = evaluate(g, last.current);
-      onChange({
-        ...g,
-        objects: g.objects.map((o) => ("intersect" in o.def && gev.branches.has(o.id) && gev.branches.get(o.id) !== o.def.branch ? { ...o, def: { ...o.def, branch: gev.branches.get(o.id)! } } : o)),
-      });
+      placePoint(d.id, p);
     } else {
       // Pan the view.
       const r = svgWrap.current!.getBoundingClientRect();
       const now = [e.clientX - r.left, e.clientY - r.top];
       const startScreen = [view.w / 2 + (d.start[0] - d.center[0]) * view.k, view.h / 2 - (d.start[1] - d.center[1]) * view.k];
       onChange({ ...f, view: { ...f.view, center: [d.center[0] - (now[0]! - startScreen[0]!) / view.k, d.center[1] + (now[1]! - startScreen[1]!) / view.k] } });
+    }
+  };
+
+  /** Moves a free point (or a point on a line or circle, along it) to `p`. */
+  const placePoint = (id: string, p: Vec) => {
+    const g: Figure = {
+      ...f,
+      objects: f.objects.map((o) => {
+        if (o.id !== id) return o;
+        if ("free" in o.def) return { ...o, def: { free: snapTo(p) } };
+        if ("on" in o.def) {
+          const host = ev.vals.get(o.def.on);
+          const t = host ? paramOf(host, p) : null;
+          return t === null ? o : { ...o, def: { on: o.def.on, t } };
+        }
+        return o;
+      }),
+    };
+    // Crossings take the solution nearest where they were (continuity) and keep it.
+    const gev = evaluate(g, last.current);
+    onChange({
+      ...g,
+      objects: g.objects.map((o) => ("intersect" in o.def && gev.branches.has(o.id) && gev.branches.get(o.id) !== o.def.branch ? { ...o, def: { ...o.def, branch: gev.branches.get(o.id)! } } : o)),
+    });
+  };
+
+  /** The keyboard (SPEC-011 §10): arrows walk the parts, Shift+arrows move a point, Enter puts
+   *  the part in the line being written, M measures it, Delete deletes it, Escape lets go. */
+  const keys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const order = walkOrder(f);
+    const say = (id: string | null, extra = "") => {
+      setSelected(id);
+      setSpoken(id ? `${speakPart(f, ev, id)}${extra}. ${order.indexOf(id) + 1} of ${order.length}.` : "Nothing selected.");
+    };
+    const i = selected ? order.indexOf(selected) : -1;
+    const arrow = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] as Vec | undefined;
+    if (arrow && e.shiftKey) {
+      const o = f.objects.find((x) => x.id === selected);
+      const v = selected ? ev.vals.get(selected) : undefined;
+      if (readOnly || !o || !v || v.k !== "pt" || !("free" in o.def || "on" in o.def)) return;
+      e.preventDefault();
+      const step = e.ctrlKey ? 1 : SNAP;
+      placePoint(o.id, [v.p[0] + arrow[0] * step, v.p[1] + arrow[1] * step]);
+      return;
+    }
+    if (arrow && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (!order.length) return;
+      e.preventDefault();
+      const next = e.key === "ArrowRight" || e.key === "ArrowDown" ? (i + 1) % order.length : i <= 0 ? order.length - 1 : i - 1;
+      say(order[next]!);
+    } else if (e.key === "Home" || e.key === "End") {
+      if (!order.length) return;
+      e.preventDefault();
+      say(order[e.key === "Home" ? 0 : order.length - 1]!);
+    } else if (e.key === "Escape" && selected) {
+      e.preventDefault();
+      say(null);
+    } else if (e.key === "Enter" && selected) {
+      e.preventDefault();
+      if (lastField?.isConnected) {
+        lastField.focus();
+        if (insert(selected)) return;
+      }
+      setSpoken("Put the caret in a calculation or a proof cell first, then come back and press Enter.");
+    } else if ((e.key === "m" || e.key === "M") && selected && !readOnly && measureFor(f, selected)) {
+      e.preventDefault();
+      if (!f.measures.some((m) => m.of === selected)) onChange(withMeasure(f, selected));
+      setSpoken(`Measured: ${measureFor(f, selected)!.name}.`);
+    } else if ((e.key === "Delete" || e.key === "Backspace") && selected && !readOnly) {
+      e.preventDefault();
+      const name = nameOf(f, selected);
+      onChange(removeObject(f, selected));
+      setSelected(null);
+      setSpoken(`Deleted ${name}.`);
     }
   };
 
@@ -459,7 +531,17 @@ export function GeometryBox(props: {
           </span>
         </div>
       )}
-      <div ref={svgWrap} className={`geo-canvas tool-${tool}`} style={{ height: f.height }}>
+      <div
+        ref={svgWrap}
+        className={`geo-canvas tool-${tool}`}
+        style={{ height: f.height }}
+        tabIndex={0}
+        role="application"
+        aria-roledescription="figure"
+        aria-label={`Figure. Arrow keys walk its parts${readOnly ? "" : ", Shift+arrows move a point, M measures, Delete deletes"}, Enter writes the part in your line.`}
+        aria-describedby={descId}
+        onKeyDown={keys}
+      >
         <svg
           className="geo-input"
           width={width}
@@ -535,7 +617,12 @@ export function GeometryBox(props: {
           })}
         </div>
       )}
-      <p className="sr-only">{description}</p>
+      <p className="sr-only" id={descId}>
+        {description}
+      </p>
+      <p className="sr-only" aria-live="polite">
+        {spoken}
+      </p>
       {!readOnly && (
         <div
           className="geo-resize"

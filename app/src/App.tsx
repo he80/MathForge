@@ -32,6 +32,7 @@ import {
   type PageStyle,
 } from "./lemmaFile";
 import { Markdown } from "./markdown";
+import { useMenu } from "./menu";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
 import { ReviewPanel, type Draft } from "./ReviewPanel";
@@ -225,6 +226,9 @@ function keepLocks(prev: Box[], next: Box[]): Box[] {
   return changed ? out : next;
 }
 
+/** Arrow keys as a step on the page grid. */
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
 function Frame(props: {
   box: Box;
   label: string;
@@ -274,10 +278,25 @@ function Frame(props: {
       className={`frame ${box.kind}${active ? " active" : ""}${draft ? " ai-draft" : ""}${box.locked ? " locked" : ""}`}
       style={{ left: box.x, top: box.y, width }}
       data-box={box.id}
+      role="group"
+      aria-label={label}
       onMouseDown={onActivate}
     >
       <div className="frame-bar" onPointerDown={start("move")} onPointerMove={move} onPointerUp={end} title="Drag to move">
-        <span className="grip">⠿</span>
+        <button
+          className="grip"
+          aria-label={`Move ${label} (arrow keys)`}
+          title="Drag to move, or focus and use the arrow keys (Shift: 10× further)"
+          onKeyDown={(e) => {
+            const d = ARROWS[e.key];
+            if (!d) return;
+            e.preventDefault();
+            const k = e.shiftKey ? 100 : 10;
+            onMove(Math.max(0, box.x + d[0] * k), Math.max(0, box.y + d[1] * k));
+          }}
+        >
+          ⠿
+        </button>
         <span className="frame-label">{label}</span>
         {box.locked && (
           <span className="lock-badge" title={locked ? "Locked by the teacher: it can't be changed" : "Locked for students (you are signed in as the teacher)"}>
@@ -328,6 +347,7 @@ function Frame(props: {
           <button
             className="frame-close"
             title="Delete box"
+            aria-label={`Delete ${label}`}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onDelete}
           >
@@ -336,7 +356,26 @@ function Frame(props: {
         )}
       </div>
       <div className="frame-body">{children}</div>
-      <div className="frame-resize" title="Drag to resize" onPointerDown={start("resize")} onPointerMove={move} onPointerUp={end} />
+      <div
+        className="frame-resize"
+        role="slider"
+        tabIndex={0}
+        aria-label={`Width of ${label}`}
+        aria-valuemin={200}
+        aria-valuemax={4000}
+        aria-valuenow={box.w}
+        aria-valuetext={`${box.w} pixels`}
+        title="Drag to resize, or focus and use the left and right arrow keys"
+        onPointerDown={start("resize")}
+        onPointerMove={move}
+        onPointerUp={end}
+        onKeyDown={(e) => {
+          const d = ARROWS[e.key];
+          if (!d || !d[0]) return;
+          e.preventDefault();
+          onResize(Math.max(200, box.w + d[0] * (e.shiftKey ? 100 : 10)));
+        }}
+      />
     </div>
   );
 }
@@ -354,6 +393,7 @@ function TextBox(props: {
     return (
       <textarea
         className="md-input"
+        aria-label="Text (Markdown)"
         autoFocus
         value={text}
         rows={Math.max(3, text.split("\n").length + 1)}
@@ -367,7 +407,18 @@ function TextBox(props: {
     );
   }
   return (
-    <div className="md-view" onClick={props.locked ? undefined : onEdit} title={props.locked ? "Locked by the teacher" : "Click to edit"}>
+    <div
+      className="md-view"
+      tabIndex={0}
+      onClick={props.locked ? undefined : onEdit}
+      onKeyDown={(e) => {
+        if (!props.locked && (e.key === "Enter" || e.key === "F2") && e.target === e.currentTarget) {
+          e.preventDefault();
+          onEdit();
+        }
+      }}
+      title={props.locked ? "Locked by the teacher" : "Click (or press Enter) to edit"}
+    >
       {text.trim() ? <Markdown source={text} /> : <span className="md-placeholder">Click to type text…</span>}
     </div>
   );
@@ -375,6 +426,7 @@ function TextBox(props: {
 
 function PaletteMenu({ menu, onInsert }: { menu: Menu; onInsert: (item: Item) => void }) {
   const [open, setOpen] = useState(false);
+  const m = useMenu(open, setOpen);
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
@@ -386,19 +438,20 @@ function PaletteMenu({ menu, onInsert }: { menu: Menu; onInsert: (item: Item) =>
       <button
         className={open ? "on" : ""}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setOpen(!open)}
+        {...m.trigger}
       >
-        {menu.label} <span className="caret">▾</span>
+        {menu.label} <span className="caret" aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className="pmenu-pop" role="menu" onMouseDown={(e) => e.preventDefault()}>
-          <div className="pmenu-hint">{menu.hint}</div>
+        <div className="pmenu-pop" aria-label={menu.label} {...m.menu} onMouseDown={(e) => e.preventDefault()}>
+          <div className="pmenu-hint" role="none">{menu.hint}</div>
           {menu.sections.map((s, i) => (
-            <div className="pmenu-section" key={i}>
-              {s.label && <div className="pmenu-label">{s.label}</div>}
-              <div className="pmenu-items">
+            <div className="pmenu-section" role="group" aria-label={s.label || menu.label} key={i}>
+              {s.label && <div className="pmenu-label" aria-hidden="true">{s.label}</div>}
+              <div className="pmenu-items" role="none">
                 {s.items.map((item) => (
                   <button
+                    role="menuitem"
                     key={item.label + item.insert}
                     title={item.title}
                     aria-label={item.preview ? item.label : undefined}
@@ -537,6 +590,8 @@ export function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  const fileM = useMenu(fileMenu, setFileMenu);
+  const teacherM = useMenu(teacherMenu, setTeacherMenu);
   useEffect(() => {
     if (!fileMenu) return;
     const close = () => setFileMenu(false);
@@ -1549,7 +1604,10 @@ export function App() {
     <div className="app">
       <header>
         <div className="brand">
-          <span className="logo">∑</span>
+          <button className="skip-link" onClick={() => (document.querySelector<HTMLElement>(".canvas .frame textarea, .canvas .frame [tabindex='0']") ?? document.getElementById("page"))?.focus()}>
+            Skip to the page
+          </button>
+          <span className="logo" aria-hidden="true">∑</span>
           <span className="name">MathForge</span>
           <span className="history-buttons">
             <button className="ghost" title={historySize.undo ? `Undo ${historySize.undo} (Ctrl+Z)` : "Undo (Ctrl+Z)"} aria-label="Undo" disabled={historySize.past === 0} onClick={undoPage}>
@@ -1560,15 +1618,15 @@ export function App() {
             </button>
           </span>
           <div className="file" onMouseDown={(e) => e.stopPropagation()}>
-            <button className={fileMenu ? "on" : ""} onClick={() => setFileMenu(!fileMenu)}>
-              File <span className="caret">▾</span>
+            <button className={fileMenu ? "on" : ""} {...fileM.trigger}>
+              File <span className="caret" aria-hidden="true">▾</span>
             </button>
             {fileMenu && (
-              <div className="file-menu" role="menu">
-                <button onClick={() => { setFileMenu(false); newPage(); }}>New page</button>
-                <button onClick={() => void openFile()}>Open… <kbd>Ctrl+O</kbd></button>
-                <button onClick={() => void saveFile(false)}>Save <kbd>Ctrl+S</kbd></button>
-                <button onClick={() => void saveFile(true)}>Save as… <kbd>Ctrl+Shift+S</kbd></button>
+              <div className="file-menu" aria-label="File" {...fileM.menu}>
+                <button role="menuitem" onClick={() => { setFileMenu(false); newPage(); }}>New page</button>
+                <button role="menuitem" onClick={() => void openFile()}>Open… <kbd>Ctrl+O</kbd></button>
+                <button role="menuitem" onClick={() => void saveFile(false)}>Save <kbd>Ctrl+S</kbd></button>
+                <button role="menuitem" onClick={() => void saveFile(true)}>Save as… <kbd>Ctrl+Shift+S</kbd></button>
                 <button
                   role="menuitemcheckbox"
                   aria-checked={autoPlot}
@@ -1582,6 +1640,7 @@ export function App() {
                 </button>
                 {aiStatus === "closed" ? (
                   <button
+                    role="menuitem"
                     title="Let an AI assistant work on this page: run lemma mcp --attach and paste the address it prints"
                     onClick={() => {
                       setFileMenu(false);
@@ -1593,6 +1652,7 @@ export function App() {
                   </button>
                 ) : (
                   <button
+                    role="menuitem"
                     onClick={() => {
                       setFileMenu(false);
                       aiClose.current?.();
@@ -1602,6 +1662,7 @@ export function App() {
                   </button>
                 )}
                 <button
+                  role="menuitem"
                   onClick={() => {
                     setFileMenu(false);
                     // Let the menu close before the print dialog takes over.
@@ -1653,7 +1714,7 @@ export function App() {
           </label>
           <div className="segmented" role="group" aria-label="Mode">
             {(["student", "engineer"] as const).map((m) => (
-              <button key={m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>
+              <button key={m} className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => setMode(m)}>
                 {m === "student" ? "Student" : "Engineer"}
               </button>
             ))}
@@ -1690,14 +1751,15 @@ export function App() {
             <button
               className={`ghost${session ? " on" : ""}`}
               title="Teacher tools: sign in, sign and lock the page, export the student version"
-              onClick={() => setTeacherMenu(!teacherMenu)}
+              {...teacherM.trigger}
             >
-              Teacher{session ? " ✓" : ""} <span className="caret">▾</span>
+              Teacher{session ? " ✓" : ""} <span className="caret" aria-hidden="true">▾</span>
             </button>
             {teacherMenu && (
-              <div className="file-pop" role="menu">
+              <div className="file-pop" aria-label="Teacher" {...teacherM.menu}>
                 {session ? (
                   <button
+                    role="menuitem"
                     onClick={() => {
                       setTeacherMenu(false);
                       setSession(null);
@@ -1708,6 +1770,7 @@ export function App() {
                   </button>
                 ) : (
                   <button
+                    role="menuitem"
                     onClick={() => {
                       setTeacherMenu(false);
                       asTeacher(
@@ -1722,6 +1785,7 @@ export function App() {
                   </button>
                 )}
                 <button
+                  role="menuitem"
                   onClick={() => {
                     setTeacherMenu(false);
                     asTeacher("Signing locks the problem boxes and records what you set, so changes made outside the app show.", signPage);
@@ -1729,7 +1793,7 @@ export function App() {
                 >
                   Sign and lock the page…
                 </button>
-                <button disabled={!boxes.some((b) => b.answer) && !teacher} onClick={() => void exportStudent()}>
+                <button role="menuitem" disabled={!boxes.some((b) => b.answer) && !teacher} onClick={() => void exportStudent()}>
                   Export student version…
                 </button>
               </div>
@@ -1757,6 +1821,7 @@ export function App() {
               <button
                 key={v}
                 className={view === v ? "on" : ""}
+                aria-pressed={view === v}
                 title={v === "math" ? "Show calculations as textbook math (the line you edit stays text)" : "Show calculations as typed"}
                 onClick={() => setView(v)}
               >
@@ -1878,6 +1943,9 @@ export function App() {
           }}
         >
           <div
+            id="page"
+            tabIndex={-1}
+            aria-label="Page"
             className={`canvas page-${page}`}
             style={{ width: `max(100%, ${width}px)`, height }}
             onDoubleClick={(e) => {
@@ -2077,7 +2145,7 @@ export function App() {
           />
         )}
         {help && (
-          <aside className="help">
+          <aside className="help" tabIndex={0} aria-label="Help">
             <h2>The page</h2>
             <ul>
               <li><b>+ Calculation</b> / <b>+ Text</b> add boxes; double-click the page for a calculation box.</li>
@@ -2087,6 +2155,7 @@ export function App() {
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
               <li><b>Figures:</b> <b>+ Figure</b> adds a sketch. Pick a tool: <b>•</b> point (on a line or circle it stays on it; on a crossing it is the intersection), segment, line, ray, circle, polygon (click the first point again to close it), midpoint, parallel, perpendicular, perpendicular bisector, <b>∠</b> angle (arm, vertex, arm), and marks: ticks and arcs for congruent parts (click again for more), the right-angle mark, parallel arrows. With <b>↖</b>, drag a point and what is built on it follows; drag the background to pan. Click a part to rename it or delete it. <b>📏</b> measures a segment, angle, circle or polygon into the calculator as <code>AB</code>, <code>m∠ABC</code> (in degrees), <code>r_O</code> or <code>area_ABC</code>: calculations below the figure use them and follow a drag (<code>m∠ABC == °</code> shows degrees).</li>
               <li><b>Proofs:</b> <b>+ Proof</b> adds a two-column proof about the figure above it: Given, Prove, and numbered steps, each with a reason (a Given item, a theorem, a restated step, or your own words). While the caret is in a proof cell or a calculation, click a part of the figure to write its name there (<code>AB</code>, <code>∠ABC</code>, <code>△ABC</code>). Write statements like <code>AB ≅ CD</code> (or <code>~=</code>), <code>∠ABC ≅ ∠DEF</code>, <code>△ABC ≅ △DEF</code>, <code>AB ∥ CD</code> (or <code>||</code>), <code>AB ⊥ CD</code>, <code>M is the midpoint of AB</code>, <code>∠ABC is a right angle</code>. In Student mode <b>Check</b> marks each step: ✓ checks out, <b>?</b> can't be checked (own words, a name not in the figure, or a figure that only looks right), ✗ certainly wrong; click a mark for a hint, then <b>Why?</b>, then <b>Show me</b> on the figure. Exam mode checks nothing. <b>Paragraph</b> writes the proof as prose.</li>
+              <li><b>Keyboard:</b> <b>Skip to the page</b> is the first Tab stop. Menus open with <kbd>Enter</kbd> or <kbd>↓</kbd>; arrows move, <kbd>Escape</kbd> closes. A text box: <kbd>Enter</kbd> edits, <kbd>Escape</kbd> leaves. A box's grip <b>⠿</b>: arrows move it (<kbd>Shift</kbd>: further); its right edge: <kbd>←</kbd> <kbd>→</kbd> resize. A figure: arrows walk its parts and say each one, <kbd>Shift</kbd>+arrows move a point, <kbd>Enter</kbd> writes the part in the line you were writing, <kbd>M</kbd> measures, <kbd>Delete</kbd> deletes. A screen reader hears each line's result when you stop typing.</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>AI assistants:</b> run <code>lemma mcp --attach</code> and paste the address it prints into <b>File ▾ Connect AI client…</b>; the assistant then works on this page (it is <code>live.lemma</code> to it). What it writes appears at once as an <b>AI draft</b>, and each change is one step of Undo. <b>Review</b> lists the drafts: <b>Accept</b> keeps one, <b>Reject</b> removes a box it added or puts back the text it replaced.</li>
               <li><b>Exam</b> (for a teacher, next to Student / Engineer): turns off the working lines, unit-conversion chains and ✓ / ✗ checks, and is saved with the page, so a test is the student's own work. Results still show. <b>Lock…</b> sets a password: Exam mode then stays on, and answer boxes can't be changed, until it is given.</li>
@@ -2176,12 +2245,15 @@ export function App() {
         </button>
       )}
 
-      {toast && (
-        <div className="toast" role="status">
-          {toast.text}
-          {toast.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
-        </div>
-      )}
+      {/* Always present, so screen readers announce what appears in it. */}
+      <div className="toast-region" role="status">
+        {toast && (
+          <div className="toast">
+            {toast.text}
+            {toast.action && <button onClick={toast.action.run}>{toast.action.label}</button>}
+          </div>
+        )}
+      </div>
 
       <footer>
         Preview of the MathForge calculation engine{ready ? ` v${engineVersion()}` : ""} · runs offline

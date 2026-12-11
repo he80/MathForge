@@ -1,18 +1,49 @@
 // Teacher tools (SPEC-011 §8.2, §8.4): the dialog that makes a calculation box an answer box,
 // and the one that locks or unlocks Exam mode with a password. Each says plainly what the
 // protection does and does not do.
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { passwordProblem, type Answer } from "./answers";
 import { POLICIES, sealedPolicy, type Policy } from "./guides";
 
+const FOCUSABLE = 'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
+
+/** A modal dialog (WAI-ARIA dialog pattern): the first field takes the focus, Tab stays inside,
+ *  Escape cancels, and the focus goes back where it was when the dialog closes. */
 export function Modal(props: { title: string; onCancel: () => void; children: ReactNode; onSubmit: () => void }) {
+  const form = useRef<HTMLFormElement | null>(null);
+  // Where the focus was when the dialog opened (read at the first render, before autoFocus).
+  const before = useRef(document.activeElement as HTMLElement | null);
+  useEffect(() => {
+    const el = form.current;
+    if (el && !el.contains(document.activeElement)) {
+      (el.querySelector<HTMLElement>("input, select, textarea") ?? el.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    }
+    const back = before.current;
+    return () => back?.focus?.();
+  }, []);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     props.onSubmit();
   };
+  const keys = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      props.onCancel();
+    } else if (e.key === "Tab") {
+      const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)];
+      const [first, last] = [all[0], all[all.length - 1]];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    }
+  };
   return (
     <div className="modal-backdrop" onMouseDown={props.onCancel}>
-      <form className="modal" role="dialog" aria-label={props.title} onMouseDown={(e) => e.stopPropagation()} onSubmit={submit} onKeyDown={(e) => e.key === "Escape" && props.onCancel()}>
+      <form ref={form} className="modal" role="dialog" aria-modal="true" aria-label={props.title} onMouseDown={(e) => e.stopPropagation()} onSubmit={submit} onKeyDown={keys}>
         <h2>{props.title}</h2>
         {props.children}
       </form>

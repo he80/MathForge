@@ -718,3 +718,42 @@ export function describe(f: Figure): string {
   if (!out.length) out.push("An empty figure.");
   return out.join(" ");
 }
+
+// ---------------------------------------------------------------- keyboard walking (SPEC-011 §10)
+
+/** The parts a keyboard walks through, in the order they were built (hidden ones skipped). */
+export function walkOrder(f: Figure): string[] {
+  return f.objects.filter((o) => !o.hidden).map((o) => o.id);
+}
+
+/** One part of the figure in words, with its size: "point M, the midpoint of AB, at (2, 0)",
+ *  "segment AB, 4 cm", "angle ∠ACB, 90°". */
+export function speakPart(f: Figure, ev: Evaluated, id: string): string {
+  const o = f.objects.find((x) => x.id === id);
+  if (!o) return "";
+  const n = (x: string) => nameOf(f, x);
+  const name = nameOf(f, id);
+  const short = (x: number) => String(Number(x.toPrecision(4)));
+  const unit = f.units?.length[0];
+  const len = (x: number, squared = false) => `${short(x)}${unit ? ` ${unit}${squared ? "²" : ""}` : ""}`;
+  const v = ev.vals.get(id);
+  if (!v) return `${o.type} ${name}, undefined here`;
+  const x = measureValue(ev, { id: "", of: id, name: "" });
+  const d = o.def;
+  if (o.type === "point") {
+    const how =
+      "midpoint" in d
+        ? `, the midpoint of ${n(d.midpoint[0])}${n(d.midpoint[1])}`
+        : "intersect" in d
+          ? `, where ${n(d.intersect[0])} and ${n(d.intersect[1])} cross`
+          : "on" in d
+            ? `, on ${n(d.on)}`
+            : "";
+    return `point ${name}${how}${v.k === "pt" ? `, at (${short(v.p[0])}, ${short(v.p[1])})` : ""}`;
+  }
+  if (o.type === "segment" && x !== null) return `segment ${name}, ${len(x)}`;
+  if (o.type === "angle" && x !== null) return `angle ${name}, ${short(x)}°`;
+  if (o.type === "circle" && x !== null) return `circle ${name}, radius ${len(x)}`;
+  if (o.type === "polygon" && x !== null) return `${"vertices" in d && d.vertices.length === 3 ? "triangle" : "polygon"} ${name}, area ${len(x, true)}`;
+  return `${o.type} ${name}`;
+}

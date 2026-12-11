@@ -22,13 +22,15 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       the desktop app's profile, checking answers from the CLI or MCP
 - [ ] Geometry, later: constrained (CAD) figures with dimensions (SPEC-011 §2.4, `lemma-geometry`),
       `geo` references in math trees, "+ Given" chips and two-way markup sync, typed-name linking,
-      keyboard walking of a figure, notation and curriculum profiles, `proof` answers, V5
+      building figures from the keyboard, notation and curriculum profiles, `proof` answers, V5
 - [ ] Handwriting recognition and handwrite-to-solve
 - [ ] Desktop app, later: code-signed installers (a free route such as SignPath for open source),
       opening `.lemma` files from Explorer (file associations; needs a small file API in the
       shell), symbolic answers with a bundled Python, the named pipe for `lemma mcp --attach`,
       macOS and Linux releases
-- [ ] Accessibility audit
+- [ ] Accessibility, later (docs/accessibility.md): testing with NVDA, JAWS, Narrator and
+      VoiceOver by people, math speech (MathCAT), plot data tables and keyboard panning, scrubbing
+      in the line from the keyboard, reflow and text-spacing checks, an audit of the exports
 
 ## Done
 
@@ -157,3 +159,10 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       dialog at start and installed only when the user agrees (`MATHFORGE_NO_UPDATE=1` turns the
       check off); a strict CSP; a release workflow that makes a draft release on a `v*` tag
       (ADR-0008)
+- [x] 38. Accessibility audit, WCAG 2.1 AA (docs/accessibility.md): axe-core in 36 states (every
+      example, menus, dialogs, Help, Inputs, figures, proofs; light and dark) finds nothing, and 27
+      keyboard checks pass (`npm run a11y`, in CI). Fixed: contrast (≈190 pairs), results reachable
+      and labelled by line, the caret line's result announced, one keyboard menu pattern, keyboard
+      editing of text boxes, moving and resizing boxes, focus-keeping dialogs, a skip link,
+      reduced motion, forced colors; figures walked by keyboard (each part spoken with its size,
+      Shift+arrows move a point, Enter writes it into the line, M measures)

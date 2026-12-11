@@ -22,6 +22,8 @@ Repository: <https://github.com/he80/MathForge>
 
 The playground previews the calculation engine. It is not the notebook app yet: no handwriting.
 
+**Accessibility.** The page aims at WCAG 2.1 AA and is checked for it in CI (axe-core and scripted keyboard paths). Everything works from the keyboard: menus, moving boxes, and walking a figure part by part. Screen readers hear each line's result. See [docs/accessibility.md](docs/accessibility.md) for the audit, the keys, and what is not done yet.
+
 ## Desktop app (Windows)
 
 `shell/tauri` wraps the same page in a window of its own (Tauri 2 on WebView2). It ships as a per-user installer (`MathForge_<version>_x64-setup.exe`, no administrator rights) and an `.msi`. Files open, save and compute exactly as in the playground. To build it, see [shell/tauri/README.md](shell/tauri/README.md).

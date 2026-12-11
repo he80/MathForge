@@ -1891,7 +1891,7 @@ try {
     const fire = (type, p) => svg().dispatchEvent(new PointerEvent(type, { ...p, bubbles: true, pointerId: 1, isPrimary: true, button: 0 }));
     const click = async (x, y) => { fire('pointerdown', at(x, y)); fire('pointerup', at(x, y)); await wait(120); };
     const calc = () => [...document.querySelectorAll('.frame.math')].find(f => f.querySelector('textarea').value.includes('CM'));
-    const results = () => [...calc().querySelectorAll('.res')].map(x => x.textContent);
+    const results = () => [...calc().querySelectorAll('.res')].map(x => x.textContent.replace(/^Line \\d+: /, ''));
     await until(() => results().length >= 3);
     const before = results();
     const dots = frame().querySelectorAll('.g-dot').length;

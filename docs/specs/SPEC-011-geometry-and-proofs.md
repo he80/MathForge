@@ -501,6 +501,14 @@ A teacher can mark any math region or proof as an **answer box**:
 - **Keyboard:** every object is reachable by keyboard and has a spoken name ("segment A B", "angle A B C").
 - **Proof tables:** screen readers can navigate them as real tables.
 
+**As built (stage 38).** A figure takes the focus (`role="application"`, described by its description):
+- Arrows, Home and End walk the visible parts in build order. Each is spoken with its size through a live region ("point M, the midpoint of AB, at (2, 0). 4 of 10.", "segment AB, 4 cm", "angle ∠ACB, 90°").
+- Shift+arrows move a free point, or a point along its line or circle, by 0.1 unit; Ctrl+Shift+arrows by 1 unit.
+- Enter writes the part into the calculation line or proof cell last written in, as a click does.
+- M measures the part, Delete deletes it, and Escape lets go of it.
+
+Making new objects still needs a pointer (docs/accessibility.md).
+
 ---
 
 ## 11. Edit operations

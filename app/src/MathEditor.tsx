@@ -7,6 +7,7 @@ import type { PrettyNode } from "./engine";
 import { MathView } from "./MathView";
 import { HOLE } from "./palette";
 import { formatNumber, numberAt, replaceInLine } from "./whatIf";
+import { focusFirstItem, menuKeyDown } from "./menu";
 
 /** One step of a "why this value?" chain: a line the result depends on. */
 export interface WhyRow {
@@ -90,6 +91,8 @@ export function lineWidth(line: string, r: LineResult | undefined): number {
 }
 
 function Result(props: {
+  /** The line's index, for screen readers ("Line 3: = 50 MPa"). */
+  line: number;
   r: LineResult | undefined;
   quiet?: boolean;
   editing?: boolean;
@@ -103,11 +106,16 @@ function Result(props: {
    *  the ▾ menu). */
   showSteps?: boolean;
 }) {
-  const { r, open, onToggle, onPick, quiet, editing, changed, why, showSteps } = props;
+  const { line, r, open, onToggle, onPick, quiet, editing, changed, why, showSteps } = props;
   const [explaining, setExplaining] = useState(false);
   const [stepsOpen, setStepsOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const menu = useRef<HTMLSpanElement | null>(null);
+  const fromKeys = useRef(false);
   useEffect(() => {
     if (!open) setExplaining(false);
+    else if (fromKeys.current) focusFirstItem(menu.current);
+    fromKeys.current = false;
   }, [open]);
   if (quiet) return null;
   if (!r || r.kind === "empty" || r.kind === "comment") return null;
@@ -125,10 +133,11 @@ function Result(props: {
   const keep = (e: { preventDefault: () => void }) => e.preventDefault();
   return (
     <span className={`res ${r.kind}${changed ? " changed" : ""}`}>
+      <span className="sr-only">{`Line ${line + 1}: `}</span>
       {check &&
         (check.follows ? (
           <span className="check ok" title="This step follows from the line above">
-            ✓
+            ✓<span className="sr-only"> follows from the line above</span>
           </span>
         ) : (
           <span className="check no" title={check.hint ?? DOES_NOT_FOLLOW}>
@@ -153,19 +162,34 @@ function Result(props: {
           )}
           {((r.units.length > 0 && r.kind !== "solve") || (why && r.uses.length > 0) || (steps && !showSteps)) && (
             <button
+              ref={trigger}
               className="unit-menu"
               title="Choose the result unit, or see why it has this value"
+              aria-label={`Unit and details of the result on line ${line + 1}`}
+              aria-haspopup="menu"
+              aria-expanded={open}
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={onToggle}
+              onClick={(e) => {
+                fromKeys.current = e.detail === 0;
+                onToggle();
+              }}
             >
               ▾
             </button>
           )}
           {open && (
             <span
+              ref={menu}
               className="menu"
               role="menu"
+              aria-label={`Result on line ${line + 1}`}
+              onKeyDown={(e) =>
+                menuKeyDown(e, (refocus) => {
+                  onToggle();
+                  if (refocus) trigger.current?.focus();
+                })
+              }
               onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => {
                 e.preventDefault();
@@ -174,11 +198,11 @@ function Result(props: {
             >
               {r.units.length > 0 && r.kind !== "solve" && (
                 <>
-                  <button className="menu-item default" onClick={() => onPick(null)}>
+                  <button role="menuitem" className="menu-item default" onClick={() => onPick(null)}>
                     automatic
                   </button>
                   {r.units.map((u) => (
-                    <button key={u} className="menu-item" onClick={() => onPick(u)}>
+                    <button role="menuitem" key={u} className="menu-item" onClick={() => onPick(u)}>
                       {u}
                     </button>
                   ))}
@@ -186,6 +210,7 @@ function Result(props: {
               )}
               {steps && !showSteps && (
                 <button
+                  role="menuitem"
                   className="menu-item why"
                   onClick={() => {
                     setStepsOpen(!stepsOpen);
@@ -196,17 +221,17 @@ function Result(props: {
                 </button>
               )}
               {why && r.uses.length > 0 && (
-                <button className="menu-item why" onClick={() => setExplaining(!explaining)}>
+                <button role="menuitem" aria-expanded={explaining} className="menu-item why" onClick={() => setExplaining(!explaining)}>
                   Why this value?
                 </button>
               )}
               {explaining && why && (
-                <span className="why-list" role="list" aria-label="What this value depends on">
+                <span className="why-list" role="group" aria-label="What this value depends on">
                   {why().length === 0 ? (
                     <span className="why-row">Nothing defined above: only numbers and built-ins.</span>
                   ) : (
                     why().map((w, k) => (
-                      <span className="why-row" role="listitem" key={k}>
+                      <span className="why-row" key={k}>
                         <code>{w.source.trim()}</code>
                         {w.value !== null && <span className="why-value">{w.value}</span>}
                       </span>
@@ -230,7 +255,8 @@ function Result(props: {
       )}
       {sev && (
         <span className={`note ${sev}`} title={r.messages.join("\n")}>
-          <span className="badge">{sev === "error" ? "✕" : sev === "warning" ? "!" : "i"}</span>
+          <span className="badge" aria-hidden="true">{sev === "error" ? "✕" : sev === "warning" ? "!" : "i"}</span>
+          <span className="sr-only">{sev === "error" ? "Error: " : sev === "warning" ? "Warning: " : "Note: "}</span>
           {code && (
             <a
               className="code"
@@ -340,6 +366,21 @@ export function MathEditor(props: {
       window.removeEventListener("resize", measure);
     };
   }, [windowed]);
+  const [spoken, setSpoken] = useState("");
+  const activeResult = activeLine === null ? undefined : results[activeLine];
+  const toSay =
+    activeLine === null || !activeResult || activeResult.kind === "empty" || activeResult.kind === "comment"
+      ? ""
+      : [
+          activeResult.display === null ? "" : activeResult.kind === "solve" || activeResult.display.startsWith("≈") ? activeResult.display : `= ${activeResult.display}`,
+          ...activeResult.messages.map(plain),
+        ]
+          .filter(Boolean)
+          .join(". ");
+  useEffect(() => {
+    const t = window.setTimeout(() => setSpoken(toSay), 700);
+    return () => window.clearTimeout(t);
+  }, [toSay]);
   const reportLine = useRef(onActiveLine);
   reportLine.current = onActiveLine;
   useEffect(() => reportLine.current?.(activeLine), [activeLine]);
@@ -496,7 +537,12 @@ export function MathEditor(props: {
         }}
         onBlur={() => setActiveLine(null)}
       />
-      <div className="overlay" aria-hidden="true">
+      <span className="sr-only" aria-live="polite">
+        {spoken}
+      </span>
+      {/* Results and their buttons are read and reached here; the copies of the typed text are
+          hidden from screen readers, which read the textarea itself. */}
+      <div className="overlay">
         {lines.map((line, i) => {
           const r = results[i];
           const trimmed = line.trim();
@@ -524,7 +570,7 @@ export function MathEditor(props: {
               data-line={i}
             >
               {asMath && r?.pretty ? (
-                <span className="src pretty">
+                <span className="src pretty" aria-hidden="true">
                   <MathView tree={r.pretty} />
                   {r.working && (
                     <span className="working" title="The formula with the values it uses">
@@ -534,9 +580,9 @@ export function MathEditor(props: {
                   )}
                 </span>
               ) : asMath && comment ? (
-                <span className="src note-text">{trimmed.replace(/^(#+|\/\/)\s?/, "")}</span>
+                <span className="src note-text" aria-hidden="true">{trimmed.replace(/^(#+|\/\/)\s?/, "")}</span>
               ) : (
-                <span className="src">
+                <span className="src" aria-hidden="true">
                   {highlight(line, r?.unitSpans ?? []).map((seg, k) => (
                     <span key={k} className={seg.cls}>
                       {seg.text}
@@ -545,11 +591,12 @@ export function MathEditor(props: {
                 </span>
               )}
               {preview && (
-                <span className={`live-preview${stale ? " stale" : ""}`}>
+                <span className={`live-preview${stale ? " stale" : ""}`} aria-hidden="true">
                   <MathView tree={preview} />
                 </span>
               )}
               <Result
+                line={i}
                 r={r}
                 quiet={asMath && redundant(r)}
                 editing={i === activeLine}
@@ -564,6 +611,7 @@ export function MathEditor(props: {
                 <button
                   className="plot-btn"
                   title="Plot this function under the box"
+                  aria-label={`Plot ${plottable(line, r)![0]} under the box`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {

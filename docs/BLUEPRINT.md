@@ -610,6 +610,8 @@ There's no new data model: a recognized ink group *is* a math region (`origin.ty
 - The editor is fully keyboard-navigable, including region-to-region.
 - High-contrast themes, and a WCAG 2.1 AA target for app chrome.
 
+**Status (2026-12-11): accessibility audit (stage 38).** The page passes axe-core's WCAG 2.1 A/AA rules in 36 states (light and dark), and a script checks the keyboard paths; both run in CI. The audit fixed contrast, moved results out of an `aria-hidden` layer, labelled each by its line, and added a live region that reads the caret line's result. It gave every menu one keyboard pattern and made text boxes, box moving and resizing, dialogs and figures work from the keyboard. It added a skip link, reduced motion and forced colors. Details, keys and gaps are in [docs/accessibility.md](accessibility.md). **Not yet:** MathCAT speech (formulas are read as typed), region-to-region navigation beyond Tab, testing with screen readers by people, and an audit of the exports.
+
 ### 2.3 Unit-Aware Solver Engine (P3) **[MATH]**
 
 #### Value model

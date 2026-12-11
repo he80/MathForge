@@ -5,21 +5,22 @@
   --grid: #e7ebf1;
   --grid-major: #d9dfe8;
   --ink: #1b2330;
-  --muted: #6b7686;
+  --muted: #616b7a;
   --line: #e3e7ed;
-  --accent: #2f6fdb;
+  --accent: #2c68ce;
+  --on-accent: #fff;
   --accent-soft: #e8f0fd;
-  --unit: #0d8a6a;
+  --unit: #0b795d;
   --unit-soft: #e3f5ef;
   --num: #1b2330;
   --name: #6a3fb0;
   --fn: #b0490f;
   --op: #4f5a6b;
-  --comment: #8a94a3;
-  --define: #6b7686;
+  --comment: #6e7682;
+  --define: #616b7a;
   --error: #c62f3a;
   --error-soft: #fdecee;
-  --warn: #a8660b;
+  --warn: #995d0a;
   --warn-soft: #fdf3e2;
   --info: #3f6ea3;
   --row: 34px;
@@ -40,6 +41,7 @@
     --muted: #8d97a6;
     --line: #2a313c;
     --accent: #6ea2ff;
+    --on-accent: #0b1424;
     --accent-soft: #1f2c44;
     --unit: #4fd1a8;
     --unit-soft: #163a30;
@@ -47,7 +49,7 @@
     --name: #c3a3ff;
     --fn: #ffad72;
     --op: #a7b1c0;
-    --comment: #77828f;
+    --comment: #7e8895;
     --define: #8d97a6;
     --error: #ff7580;
     --error-soft: #3a1f24;
@@ -105,7 +107,7 @@ header {
   height: 30px;
   border-radius: 8px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 700;
 }
 
@@ -187,7 +189,7 @@ textarea:focus-visible {
 
 .segmented button.on {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .ghost {
@@ -198,7 +200,7 @@ textarea:focus-visible {
 .exam-toggle.on {
   background: var(--warn);
   border-color: var(--warn);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .exam-banner {
@@ -607,13 +609,17 @@ main.with-help.with-inputs {
   cursor: grab;
   user-select: none;
   touch-action: none;
-  opacity: 0.35;
+}
+
+.frame-bar > .grip,
+.frame-bar > .frame-close {
   transition: opacity 0.12s;
 }
 
-.frame:hover .frame-bar,
-.frame.active .frame-bar {
-  opacity: 1;
+/* Quiet until used: the grip and × show on hover, on keyboard focus, or when the box is active. */
+.frame:not(:hover):not(.active):not(:focus-within) .frame-bar > .grip,
+.frame:not(:hover):not(.active):not(:focus-within) .frame-bar > .frame-close {
+  opacity: 0;
 }
 
 .frame-bar:active {
@@ -622,6 +628,12 @@ main.with-help.with-inputs {
 
 .grip {
   letter-spacing: -1px;
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: inherit;
+  font: inherit;
+  cursor: grab;
 }
 
 .frame-label {
@@ -1055,7 +1067,6 @@ main.with-help.with-inputs {
 .note .code {
   font: 600 11px var(--mono);
   color: inherit;
-  opacity: 0.8;
   text-decoration: underline dotted;
   text-underline-offset: 2px;
   cursor: help;
@@ -2221,7 +2232,7 @@ kbd {
 
 .modal-buttons .primary {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   border: 1px solid var(--accent);
   border-radius: 4px;
   padding: 3px 12px;
@@ -2666,4 +2677,61 @@ kbd {
   border: 1px solid #999;
   padding: 3px 6px;
   text-align: left;
+}
+
+/* ---------------------------------------------------------------- accessibility (stage 38) */
+
+/* The first Tab stop: jumps past the toolbars to the page. Visible only when focused. */
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -40px;
+  z-index: 100;
+  padding: 6px 12px;
+  background: var(--panel);
+  color: var(--accent);
+  border: 2px solid var(--accent);
+  border-radius: 6px;
+}
+
+.skip-link:focus {
+  top: 8px;
+}
+
+/* Everything that takes the focus shows it (WCAG 2.4.7). */
+.md-view:focus-visible,
+.help:focus-visible,
+.frame-resize:focus-visible,
+.geo-canvas:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.frame-resize:focus-visible {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* No flashing or sliding for people who ask for less motion (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Windows High Contrast / forced colors: keep the marks that are drawn with backgrounds. */
+@media (forced-colors: active) {
+  .segmented button.on,
+  .exam-toggle.on,
+  .geo-tool.on {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
 }

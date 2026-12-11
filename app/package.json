@@ -11,7 +11,8 @@
     "test": "node --test scripts/history.test.mjs scripts/aiLink.test.mjs scripts/answers.test.mjs scripts/teacher.test.mjs scripts/geometry.test.mjs",
     "build": "npm run engine && tsc --noEmit && vite build",
     "playground": "npm run build && node scripts/inline.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "a11y": "node scripts/a11y-test.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -21,6 +22,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "axe-core": "^4.14.1",
     "binaryen": "^132.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"

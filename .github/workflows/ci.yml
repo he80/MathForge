@@ -120,6 +120,8 @@ jobs:
         working-directory: .
       - name: Smoke test (opens the single file from file:// in headless Chrome)
         run: node scripts/smoke-test.mjs /usr/bin/google-chrome
+      - name: Accessibility (axe-core WCAG 2.1 AA in 36 states, and the keyboard paths)
+        run: node scripts/a11y-test.mjs /usr/bin/google-chrome
       - uses: actions/upload-artifact@v4
         with:
           name: lemma-playground
