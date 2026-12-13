@@ -2042,6 +2042,102 @@ try {
   check(paper.unframed === "rgba(0, 0, 0, 0)" && paper.framed && paper.reopened, "a calculation has no box by default; ▢ frames it, and that is saved");
   check(paper.symbol === "CM ≅" && paper.palette.endsWith("△"), "a proof cell turns ~= into ≅ as you type, and the Geometry palette writes △ into it");
 
+  // 39. Constraints and dimensions (stage 40): fix A, keep AM level and CA = BC; the dimension
+  //     tool sets CM to 5 cm (the calculation follows); clicking the value on the figure changes
+  //     it; dragging B keeps every constraint; a conflicting one is refused; all of it is saved.
+  const cons = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms = 15000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await wait(50); return f(); };
+    const setValue = (el, v) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    window.confirm = () => true;
+    const selectWith = (value) => [...document.querySelectorAll('select')].find(s => [...s.options].some(o => (o.value || o.textContent) === value));
+    setValue(selectWith('Triangle proof'), 'Triangle proof');
+    await until(() => document.querySelector('.geometry-box'));
+    await wait(300);
+    const frame = () => document.querySelector('.frame.geometry');
+    const svg = () => frame().querySelector('.geo-input');
+    const at = (x, y) => {
+      const r = svg().getBoundingClientRect();
+      const k = 1000 / 26.458333;
+      return { clientX: r.left + r.width / 2 + x * k, clientY: r.top + r.height / 2 - (y - 1.4) * k };
+    };
+    const fire = (type, p) => svg().dispatchEvent(new PointerEvent(type, { ...p, bubbles: true, pointerId: 1, isPrimary: true, button: 0 }));
+    const click = async (x, y) => { fire('pointerdown', at(x, y)); fire('pointerup', at(x, y)); await wait(150); };
+    const tool = async (id) => { frame().querySelector('.tool-' + id).click(); await wait(60); };
+    const chips = () => [...frame().querySelectorAll('.geo-constraint')].map(c => c.textContent.replace(/×$/, ''));
+    const hint = () => frame().querySelector('.geo-hint').textContent;
+    const calc = () => [...document.querySelectorAll('.frame.math')].find(f => f.querySelector('textarea').value.includes('CM'));
+    const results = () => [...calc().querySelectorAll('.res')].map(x => x.textContent.replace(/^Line \\d+: /, ''));
+    const dot = (label) => {
+      const t = [...frame().querySelectorAll('.g-label')].find(l => l.textContent === label);
+      return [Number(t.getAttribute('x')), Number(t.getAttribute('y'))];
+    };
+    await until(() => results().length >= 3);
+    await tool('c-fixed');
+    await click(-3, 0);
+    await tool('c-horizontal');
+    await click(-1.5, 0);
+    await tool('c-equal');
+    await click(-1.5, 2);
+    await click(1.5, 2);
+    const added = chips();
+    const marks = [...frame().querySelectorAll('.g-label.g-constraint')].map(l => l.textContent).sort().join('');
+    // The dimension tool on CM: the value to type starts at its size now.
+    await tool('dimension');
+    await click(0, 2);
+    const input = await until(() => frame().querySelector('.geo-dimension-value'));
+    const prefilled = input.value;
+    setValue(input, '5 cm');
+    frame().querySelector('.geo-dimension button[type=submit]').click();
+    await until(() => results()[0]?.startsWith('= 50 mm'), 5000);
+    const set5 = results()[0];
+    const dimLabel = [...frame().querySelectorAll('.g-label.g-dim')].map(l => l.textContent).join();
+    // Click the value on the figure to change it.
+    await tool('move');
+    const lab = [...frame().querySelectorAll('.g-label.g-dim')][0];
+    const r = svg().getBoundingClientRect();
+    const p = { clientX: r.left + Number(lab.getAttribute('x')) + 6, clientY: r.top + Number(lab.getAttribute('y')) - 4 };
+    fire('pointerdown', p);
+    fire('pointerup', p);
+    const input2 = await until(() => frame().querySelector('.geo-dimension-value'));
+    setValue(input2, '45 mm');
+    input2.form.requestSubmit();
+    await until(() => results()[0]?.startsWith('= 45 mm'), 5000);
+    const set45 = results()[0];
+    // Drag B up and right: A stays, B stays level with it, C stays on top.
+    const A0 = dot('A');
+    fire('pointerdown', at(3, 0));
+    fire('pointermove', at(3.5, 0.5));
+    fire('pointermove', at(4, 1));
+    fire('pointerup', at(4, 1));
+    await wait(300);
+    const [A1, B1, C1, M1] = ['A', 'B', 'C', 'M'].map(dot);
+    const dragged = { aStays: Math.abs(A1[0] - A0[0]) < 0.6 && Math.abs(A1[1] - A0[1]) < 0.6, level: Math.abs(A1[1] - B1[1]) < 0.6, moved: B1[0] > A0[0] + 200, above: Math.abs(C1[0] - M1[0]) < 0.6, cm: results()[0] };
+    // A conflicting constraint is refused.
+    await tool('c-vertical');
+    await click(-1, 0);
+    await wait(100);
+    const refused = hint();
+    const count = chips().length;
+    // Saved and opened again.
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'constraints.lemma');
+    await until(() => document.querySelector('.geometry-box .g-label'));
+    await wait(300);
+    return { added, marks, prefilled, set5, dimLabel, set45, dragged, refused, count, reopened: chips(), h: results()[0] };
+  }`);
+  console.log("constraints:", JSON.stringify(cons));
+  check(cons.added.join("|") === "A fixed|AM horizontal|CA = BC" && cons.marks.includes("H") && cons.marks.includes("="), "constraint tools: fix a point, keep a segment level, keep two equal; their marks are drawn");
+  check(cons.prefilled === "4 cm" && cons.set5.startsWith("= 50 mm") && cons.dimLabel === "5 cm", "the dimension tool sets CM to 5 cm by typing it; the figure and the calculation follow");
+  check(cons.set45.startsWith("= 45 mm"), "clicking a dimension's value on the figure changes it (45 mm in a figure in cm)");
+  check(cons.dragged.aStays && cons.dragged.level && cons.dragged.moved && cons.dragged.above && cons.dragged.cm.startsWith("= 45 mm"), "dragging B keeps every constraint: A fixed, AB level, C over M, CM = 4.5 cm");
+  check(cons.refused === "Can't add AM vertical: it conflicts with AM horizontal." && cons.count === 4, "a constraint that conflicts is refused, saying with what");
+  check(cons.reopened.join("|") === cons.added.concat(["CM = 4.5 cm"]).join("|") && cons.h.startsWith("= 45 mm"), "saved and opened again: the constraints and the dimension come back");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

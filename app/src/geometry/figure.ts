@@ -47,6 +47,36 @@ export interface Measure {
   name: string;
 }
 
+/** SPEC-011 §2.4 constraints, kept true by the solver (geometry/constrain.ts) while points move:
+ *  - `horizontal` / `vertical`: a segment, ray or line (`of: [line]`);
+ *  - `parallel` / `perpendicular`: two of them; `equal`: two segments of equal length;
+ *  - `fixed`: a point that stays where it is;
+ *  - dimensions with a `value`: `length` of a segment, `distance` between two points (diagram
+ *    units), `radius` of a circle, `angle` of an angle object (degrees). */
+export type ConstraintType = "horizontal" | "vertical" | "parallel" | "perpendicular" | "equal" | "fixed" | "length" | "distance" | "radius" | "angle";
+export interface Constraint {
+  id: string;
+  type: ConstraintType;
+  of: string[];
+  value?: number;
+}
+
+/** How many objects each constraint refers to. */
+export const CONSTRAINT_ARITY: Record<ConstraintType, number> = {
+  horizontal: 1,
+  vertical: 1,
+  parallel: 2,
+  perpendicular: 2,
+  equal: 2,
+  fixed: 1,
+  length: 1,
+  distance: 2,
+  radius: 1,
+  angle: 1,
+};
+const DIMENSIONS: ConstraintType[] = ["length", "distance", "radius", "angle"];
+export const isDimension = (c: Constraint) => DIMENSIONS.includes(c.type);
+
 export interface Figure {
   /** Diagram-space centre and lu per diagram unit (1000 lu = 1 cm). */
   view: { center: Vec; scale: number };
@@ -57,12 +87,13 @@ export interface Figure {
   objects: GeoObject[];
   markup: Markup[];
   measures: Measure[];
+  constraints: Constraint[];
 }
 
 export const LU_PER_PX = 26.458333;
 
 export function emptyFigure(): Figure {
-  return { view: { center: [0, 0], scale: 1000 }, units: { length: ["cm"] }, height: 300, objects: [], markup: [], measures: [] };
+  return { view: { center: [0, 0], scale: 1000 }, units: { length: ["cm"] }, height: 300, objects: [], markup: [], measures: [], constraints: [] };
 }
 
 // ---------------------------------------------------------------- reading and writing
@@ -125,6 +156,13 @@ export function figureOf(raw: unknown): Figure {
   for (const m of Array.isArray(r.measures) ? (r.measures as Record<string, unknown>[]) : []) {
     if (m && isStr(m.id) && isStr(m.of) && isStr(m.name) && known.has(m.of)) f.measures.push({ id: m.id, of: m.of, name: m.name });
   }
+  for (const c of Array.isArray(r.constraints) ? (r.constraints as Record<string, unknown>[]) : []) {
+    const type = c?.type as ConstraintType;
+    if (!c || !isStr(c.id) || !(type in CONSTRAINT_ARITY) || !strs(c.of, CONSTRAINT_ARITY[type]) || !(c.of as string[]).every((x) => known.has(x))) continue;
+    const dim = DIMENSIONS.includes(type);
+    if (dim && !(typeof c.value === "number" && Number.isFinite(c.value) && c.value > 0)) continue;
+    f.constraints.push({ id: c.id, type, of: c.of as string[], ...(dim ? { value: c.value as number } : {}) });
+  }
   return f;
 }
 
@@ -182,6 +220,7 @@ export function removeObject(f: Figure, id: string): Figure {
     objects: f.objects.filter((o) => !gone.has(o.id)),
     markup: f.markup.filter((m) => m.targets.every((t) => !gone.has(t))),
     measures: f.measures.filter((m) => !gone.has(m.of)),
+    constraints: f.constraints.filter((c) => c.of.every((x) => !gone.has(x))),
   };
 }
 
@@ -499,12 +538,15 @@ export const toDiagram = (v: View, s: Vec): Vec => [v.center[0] + (s[0] - v.w / 
  * The drawing, in px of the box (y down). The app draws it, and the file keeps it (`drawing`) so
  * exporters that don't run constructions can draw the same scene (SPEC-011 §9).
  */
+/** `kind`: what draws it besides the figure's own parts: a constraint's mark or a dimension
+ *  (their `ref` is the constraint's id). */
+export type ShapeKind = "constraint" | "dim";
 export type Shape =
-  | { t: "seg"; a: Vec; b: Vec; ref?: string; thin?: boolean }
-  | { t: "path"; pts: Vec[]; closed: boolean; fill?: boolean; ref?: string }
+  | { t: "seg"; a: Vec; b: Vec; ref?: string; thin?: boolean; kind?: ShapeKind }
+  | { t: "path"; pts: Vec[]; closed: boolean; fill?: boolean; ref?: string; kind?: ShapeKind }
   | { t: "circle"; c: Vec; r: number; ref?: string }
   | { t: "dot"; p: Vec; ref?: string; free?: boolean }
-  | { t: "label"; p: Vec; text: string; ref?: string };
+  | { t: "label"; p: Vec; text: string; ref?: string; kind?: ShapeKind };
 
 /** The part of a line (or ray) inside the rectangle, as a segment. */
 function clip(a: Vec, b: Vec, kind: "line" | "ray", w: number, h: number): [Vec, Vec] | null {
@@ -607,6 +649,7 @@ export function draw(f: Figure, ev: Evaluated, w: number): Shape[] {
       }
     }
   }
+  out.push(...constraintShapes(f, ev, S));
   for (const o of shown) {
     const v = ev.vals.get(o.id)!;
     if (v.k === "circle" && o.label) out.push({ t: "label", p: add(S([v.c[0] + v.r * 0.72, v.c[1] + v.r * 0.72]), [4, -4]), text: o.label, ref: o.id });
@@ -614,6 +657,89 @@ export function draw(f: Figure, ev: Evaluated, w: number): Shape[] {
     const p = S(v.p);
     out.push({ t: "dot", p, ref: o.id, ...("free" in o.def || "on" in o.def ? { free: true } : {}) });
     if (o.label) out.push({ t: "label", p: add(p, [6, -7]), text: o.label, ref: o.id });
+  }
+  return out;
+}
+
+/** A dimension's value as shown on the figure: `3 cm`, `60°`. */
+export function dimensionText(f: Figure, c: Constraint): string {
+  const x = String(Number((c.value ?? 0).toPrecision(4)));
+  if (c.type === "angle") return `${x}°`;
+  const unit = f.units?.length[0];
+  return `${c.type === "radius" ? "r = " : ""}${x}${unit ? ` ${unit}` : ""}`;
+}
+
+/** The marks of the constraints (H, V, ∥, ⊥, =, a pin under a fixed point) and the dimensions
+ *  (a dimension line with its value; an angle's value inside its arc). */
+function constraintShapes(f: Figure, ev: Evaluated, S: (p: Vec) => Vec): Shape[] {
+  const out: Shape[] = [];
+  const middle = (v: Val | undefined): [Vec, Vec] | null => {
+    if (!v || !isLinear(v)) return null;
+    const [a, b] = [S(v.a), S(v.b)];
+    return [mul(add(a, b), 0.5), unit(sub(b, a))];
+  };
+  // Pairs (∥, ⊥, =) are numbered when there is more than one of a kind, so their marks match up.
+  const count = new Map<string, number>();
+  const seen = new Map<string, number>();
+  for (const c of f.constraints) count.set(c.type, (count.get(c.type) ?? 0) + 1);
+  for (const c of f.constraints) {
+    const n = (seen.get(c.type) ?? 0) + 1;
+    seen.set(c.type, n);
+    const vals = c.of.map((id) => ev.vals.get(id));
+    const glyph = { horizontal: "H", vertical: "V", parallel: "∥", perpendicular: "⊥", equal: "=" }[c.type as string];
+    if (glyph) {
+      const tag = glyph + ((count.get(c.type) ?? 0) > 1 && c.of.length > 1 ? String(n) : "");
+      for (const v of c.of.length > 1 ? vals : vals.slice(0, 1)) {
+        const m = middle(v);
+        if (m) out.push({ t: "label", p: add(add(m[0], mul(perp(m[1]), -12)), [-4, 4]), text: tag, ref: c.id, kind: "constraint" });
+      }
+      continue;
+    }
+    if (c.type === "fixed") {
+      const v = vals[0];
+      if (v?.k === "pt") {
+        const p = S(v.p);
+        out.push({ t: "path", pts: [p, add(p, [-6, 10]), add(p, [6, 10])], closed: true, ref: c.id, kind: "constraint" });
+      }
+      continue;
+    }
+    // Dimensions.
+    let ends: [Vec, Vec] | null = null;
+    if (c.type === "length" && vals[0]?.k === "seg") ends = [S(vals[0].a), S(vals[0].b)];
+    if (c.type === "distance" && vals[0]?.k === "pt" && vals[1]?.k === "pt") ends = [S(vals[0].p), S(vals[1].p)];
+    if (ends) {
+      const d = unit(sub(ends[1], ends[0]));
+      const n0 = perp(d);
+      // On the side away from the figure's middle.
+      const mid = mul(add(ends[0], ends[1]), 0.5);
+      const pts = [...ev.vals.values()].flatMap((v) => (v.k === "pt" ? [S(v.p)] : []));
+      const centre = pts.length ? mul(pts.reduce(add, [0, 0] as Vec), 1 / pts.length) : mid;
+      const n = dot(sub(centre, mid), n0) > 0 ? mul(n0, -1) : n0;
+      const [a, b] = [add(ends[0], mul(n, 16)), add(ends[1], mul(n, 16))];
+      out.push({ t: "seg", a: add(ends[0], mul(n, 4)), b: add(a, mul(n, 4)), thin: true, ref: c.id, kind: "dim" });
+      out.push({ t: "seg", a: add(ends[1], mul(n, 4)), b: add(b, mul(n, 4)), thin: true, ref: c.id, kind: "dim" });
+      out.push({ t: "seg", a, b, thin: true, ref: c.id, kind: "dim" });
+      for (const [p, s] of [[a, 1], [b, -1]] as [Vec, number][]) {
+        out.push({ t: "path", pts: [add(add(p, mul(d, 6 * s)), mul(n, 3)), p, add(add(p, mul(d, 6 * s)), mul(n, -3))], closed: false, ref: c.id, kind: "dim" });
+      }
+      const text = dimensionText(f, c);
+      out.push({ t: "label", p: add(add(mul(add(a, b), 0.5), mul(n, 10)), [-text.length * 3.2, 4]), text, ref: c.id, kind: "dim" });
+      continue;
+    }
+    if (c.type === "radius" && vals[0]?.k === "circle") {
+      const v = vals[0];
+      const [cs, edge] = [S(v.c), S([v.c[0] + v.r * Math.SQRT1_2, v.c[1] + v.r * Math.SQRT1_2])];
+      out.push({ t: "seg", a: cs, b: edge, thin: true, ref: c.id, kind: "dim" });
+      out.push({ t: "label", p: add(mul(add(cs, edge), 0.5), [6, 12]), text: dimensionText(f, c), ref: c.id, kind: "dim" });
+      continue;
+    }
+    if (c.type === "angle" && vals[0]?.k === "angle") {
+      const v = vals[0];
+      const vs = S(v.v);
+      const bis = unit(add(unit(sub(S(v.a), vs)), unit(sub(S(v.c), vs))));
+      const text = dimensionText(f, c);
+      out.push({ t: "label", p: add(add(vs, mul(bis, 34)), [-text.length * 3.2, 4]), text, ref: c.id, kind: "dim" });
+    }
   }
   return out;
 }

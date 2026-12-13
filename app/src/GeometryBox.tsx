@@ -6,6 +6,7 @@ import {
   crossingAt,
   dependents,
   describe,
+  dimensionText,
   draw,
   evaluate,
   hitTest,
@@ -20,6 +21,8 @@ import {
   toDiagram,
   walkOrder,
   viewOf,
+  type Constraint,
+  type ConstraintType,
   type Def,
   type Evaluated,
   type Figure,
@@ -30,6 +33,7 @@ import {
   type Val,
   type Vec,
 } from "./geometry/figure";
+import { dimensionValue, parseDimension, solve } from "./geometry/constrain";
 
 type Tool =
   | "move"
@@ -49,7 +53,14 @@ type Tool =
   | "right"
   | "parallel-mark"
   | "measure"
-  | "delete";
+  | "delete"
+  | "c-horizontal"
+  | "c-vertical"
+  | "c-perpendicular"
+  | "c-parallel"
+  | "c-equal"
+  | "c-fixed"
+  | "dimension";
 
 const TOOLS: { id: Tool; icon: string; name: string; steps: string[] }[] = [
   { id: "move", icon: "↖", name: "Move (drag points; click a part to put it in the line you are writing)", steps: ["Drag a point, or click a part"] },
@@ -72,11 +83,29 @@ const TOOLS: { id: Tool; icon: string; name: string; steps: string[] }[] = [
   { id: "delete", icon: "✕", name: "Delete (and what is built on it)", steps: ["Click what to delete"] },
 ];
 
+/** Constraints (SPEC-011 §2.4): they hold while you drag; a dimension sets a size by its value. */
+const CONSTRAINT_TOOLS: { id: Tool; icon: string; name: string; steps: string[] }[] = [
+  { id: "c-horizontal", icon: "H", name: "Horizontal: keep a segment or line level", steps: ["Click a segment or line"] },
+  { id: "c-vertical", icon: "V", name: "Vertical: keep a segment or line upright", steps: ["Click a segment or line"] },
+  { id: "c-perpendicular", icon: "⊥", name: "Perpendicular: keep two segments or lines at a right angle", steps: ["Click the first segment or line", "Click the second"] },
+  { id: "c-parallel", icon: "∥", name: "Parallel: keep two segments or lines parallel", steps: ["Click the first segment or line", "Click the second"] },
+  { id: "c-equal", icon: "=", name: "Equal: keep two segments the same length", steps: ["Click the first segment", "Click the second segment"] },
+  { id: "c-fixed", icon: "📌", name: "Fix a point where it is (click again to free it)", steps: ["Click a point"] },
+  {
+    id: "dimension",
+    icon: "|↔|",
+    name: "Dimension: type a length, distance, radius or angle and the figure takes it",
+    steps: ["Click a segment, circle or angle, or a first point", "Click the second point"],
+  },
+];
+const ALL_TOOLS = [...TOOLS, ...CONSTRAINT_TOOLS];
+const CONSTRAINT_ARITY_UI: Partial<Record<ConstraintType, number>> = { perpendicular: 2, parallel: 2, equal: 2 };
+
 const LINEAR: ObjType[] = ["segment", "ray", "line"];
 
 /** The next free id with a prefix: `p1`, `s3` … */
 function uid(f: Figure, prefix: string): string {
-  const used = new Set([...f.objects.map((o) => o.id), ...f.markup.map((m) => m.id), ...f.measures.map((m) => m.id)]);
+  const used = new Set([...f.objects.map((o) => o.id), ...f.markup.map((m) => m.id), ...f.measures.map((m) => m.id), ...f.constraints.map((c) => c.id)]);
   for (let n = 1; ; n++) if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
 }
 
@@ -103,6 +132,29 @@ export function withMeasure(f: Figure, id: string): Figure {
   let name = m.name;
   for (let n = 2; f.measures.some((x) => x.name === name); n++) name = `${m.name}_${n}`;
   return { ...f, measures: [...f.measures, { id: uid(f, "q"), of: id, name }] };
+}
+
+/** A constraint in words: `AB horizontal`, `AB ⊥ CD`, `∠ABC = 60°`, `A fixed`. */
+export function constraintText(f: Figure, c: Constraint): string {
+  const [a, b] = [nameOf(f, c.of[0]!), c.of[1] ? nameOf(f, c.of[1]) : ""];
+  switch (c.type) {
+    case "horizontal":
+    case "vertical":
+    case "fixed":
+      return `${a} ${c.type}`;
+    case "parallel":
+      return `${a} ∥ ${b}`;
+    case "perpendicular":
+      return `${a} ⊥ ${b}`;
+    case "equal":
+      return `${a} = ${b}`;
+    case "length":
+    case "radius":
+    case "angle":
+      return `${c.type === "radius" ? `radius of ${a}` : a} = ${dimensionText(f, c).replace(/^r = /, "")}`;
+    case "distance":
+      return `${a} to ${b} = ${dimensionText(f, c)}`;
+  }
 }
 
 /** How a part of the figure is written where the caret is (SPEC-011 §4.4 context forms). */
@@ -145,7 +197,8 @@ export function FigureSvg(props: {
   className?: string;
 }) {
   const { shapes, width, height, label, hot, picked } = props;
-  const cls = (s: { ref?: string }) => (s.ref && picked?.has(s.ref) ? " picked" : s.ref && hot?.has(s.ref) ? " hot" : "");
+  const cls = (s: { ref?: string; kind?: string }) =>
+    (s.kind ? ` g-${s.kind}` : "") + (s.ref && picked?.has(s.ref) ? " picked" : s.ref && hot?.has(s.ref) ? " hot" : "");
   return (
     <svg className={props.className ?? "figure-svg"} width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label}>
       {shapes.map((s, i) => {
@@ -155,6 +208,8 @@ export function FigureSvg(props: {
           case "path":
             return s.fill ? (
               <polygon key={i} className={`g-fill${cls(s)}`} points={s.pts.map((p) => p.join(",")).join(" ")} />
+            ) : s.closed ? (
+              <polygon key={i} className={`g-mark${cls(s)}`} points={s.pts.map((p) => p.join(",")).join(" ")} />
             ) : (
               <polyline key={i} className={`g-mark${cls(s)}`} points={s.pts.map((p) => p.join(",")).join(" ")} />
             );
@@ -190,6 +245,9 @@ export function GeometryBox(props: {
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [hover, setHover] = useState<string | null>(null);
+  /** The dimension whose value is being typed (new, or one already on the figure). */
+  const [dimEdit, setDimEdit] = useState<{ c: Constraint; isNew: boolean } | null>(null);
+  const [dimText, setDimText] = useState("");
   /** What the keyboard walk last said (read by screen readers). */
   const [spoken, setSpoken] = useState("");
   const descId = useId();
@@ -204,7 +262,8 @@ export function GeometryBox(props: {
   for (const [k, v] of ev.vals) last.current.set(k, v);
   const shapes = useMemo(() => draw(f, ev, width), [f, ev, width]);
   const description = useMemo(() => describe(f), [f]);
-  const step = TOOLS.find((t) => t.id === tool)!;
+  const step = ALL_TOOLS.find((t) => t.id === tool)!;
+  const figUnit = f.units?.length[0];
   const tol = 7 / view.k;
 
   const at = (e: { clientX: number; clientY: number }): Vec => {
@@ -251,10 +310,120 @@ export function GeometryBox(props: {
     return true;
   };
 
+  /** `g` with its constraints holding, or null (with a message) when they can't all hold. */
+  const solved = (g: Figure, what: string, added: string): Figure | null => {
+    const r = solve(g, { prev: last.current });
+    if (r.ok) return r.figure;
+    let names = r.failing.map((id) => g.constraints.find((c) => c.id === id)).filter((c): c is Constraint => !!c && c.id !== added);
+    // Only the new one fails: the ones it conflicts with are those without which it would hold.
+    if (!names.length) names = g.constraints.filter((c) => c.id !== added && solve({ ...g, constraints: g.constraints.filter((x) => x !== c) }, { prev: last.current }).ok);
+    // Or else (too far for the solver to tell), those on the same parts.
+    const of = new Set(g.constraints.find((c) => c.id === added)?.of);
+    if (!names.length) names = g.constraints.filter((c) => c.id !== added && c.of.some((x) => of.has(x)));
+    setMessage(`Can't ${what}: it conflicts with ${names.map((c) => constraintText(g, c)).join(", ") || "the figure"}.`);
+    return null;
+  };
+
+  const addConstraint = (type: ConstraintType, of: string[], value?: number) => {
+    const same = f.constraints.find((c) => c.type === type && c.of.length === of.length && c.of.every((x) => of.includes(x)));
+    if (same && type === "fixed") {
+      onChange({ ...f, constraints: f.constraints.filter((c) => c !== same) });
+      setMessage(`${nameOf(f, of[0]!)} is free again.`);
+      return;
+    }
+    if (same) {
+      setMessage(`Already: ${constraintText(f, same)}.`);
+      return;
+    }
+    const c: Constraint = { id: uid(f, "k"), type, of, ...(value !== undefined ? { value } : {}) };
+    const g = solved({ ...f, constraints: [...f.constraints, c] }, `add ${constraintText(f, c)}`, c.id);
+    if (g) {
+      onChange(g);
+      setMessage(`${constraintText(g, c)}: it holds as you drag.`);
+    }
+  };
+
+  /** Starts typing the value of a dimension (the figure's size now is filled in). */
+  const editDimension = (c: Constraint, isNew: boolean) => {
+    const now = dimensionValue(c, ev.vals);
+    const x = c.value ?? now ?? 1;
+    setDimEdit({ c, isNew });
+    setDimText(c.type === "angle" ? `${fmt(x)}°` : `${fmt(x)}${figUnit ? ` ${figUnit}` : ""}`);
+    setPicks([]);
+  };
+
+  const applyDimension = () => {
+    if (!dimEdit) return;
+    const value = parseDimension(dimText, dimEdit.c.type, figUnit);
+    if (value === null) {
+      setMessage(dimEdit.c.type === "angle" ? "Type an angle between 0° and 180°, like 60°." : `Type a size, like 3${figUnit ? ` ${figUnit}` : ""}.`);
+      return;
+    }
+    const c = { ...dimEdit.c, value };
+    const constraints = dimEdit.isNew ? [...f.constraints, c] : f.constraints.map((x) => (x.id === c.id ? c : x));
+    const g = solved({ ...f, constraints }, `make ${constraintText(f, c)}`, c.id);
+    if (!g) return;
+    onChange(g);
+    setDimEdit(null);
+    setMessage(`${constraintText(g, c)}.`);
+  };
+
+  const removeConstraint = (id: string) => {
+    const c = f.constraints.find((x) => x.id === id);
+    onChange({ ...f, constraints: f.constraints.filter((x) => x.id !== id) });
+    if (c) setMessage(`Removed: ${constraintText(f, c)}.`);
+    if (dimEdit?.c.id === id) setDimEdit(null);
+  };
+
   const act = (p: Vec) => {
     const hits = hitTest(f, ev, p, tol);
     const first = hits[0];
     setMessage(null);
+    if (tool.startsWith("c-")) {
+      const type = tool.slice(2) as ConstraintType;
+      const wants: ObjType[] = type === "fixed" ? ["point"] : type === "equal" ? ["segment"] : LINEAR;
+      const id = hits.find((h) => wants.includes(kindOf(h)!));
+      if (!id) {
+        setMessage(type === "fixed" ? "Click a point." : type === "equal" ? "Click a segment." : "Click a segment or line.");
+        return;
+      }
+      if (type === "fixed" && !f.objects.some((o) => o.id === id && ("free" in o.def || "on" in o.def))) {
+        setMessage(`${nameOf(f, id)} is built from other parts: fix those instead.`);
+        return;
+      }
+      if (CONSTRAINT_ARITY_UI[type] === 2 && picks.length === 0) {
+        setPicks([id]);
+        return;
+      }
+      if (picks[0] === id) return;
+      addConstraint(type, picks.length ? [picks[0]!, id] : [id]);
+      setPicks([]);
+      return;
+    }
+    if (tool === "dimension") {
+      const pt = hits.find((h) => kindOf(h) === "point");
+      if (picks.length === 1) {
+        if (!pt || pt === picks[0]) {
+          setMessage("Click a second point.");
+          return;
+        }
+        editDimension({ id: uid(f, "k"), type: "distance", of: [picks[0]!, pt] }, true);
+        return;
+      }
+      if (pt) {
+        setPicks([pt]);
+        return;
+      }
+      const id = hits.find((h) => ["segment", "circle", "angle"].includes(kindOf(h)!));
+      if (!id) {
+        setMessage("Click a segment, a circle, an angle (make one with ∠ first), or a point.");
+        return;
+      }
+      const type: ConstraintType = { segment: "length", circle: "radius", angle: "angle" }[kindOf(id) as "segment"] as ConstraintType;
+      const existing = f.constraints.find((c) => c.type === type && c.of[0] === id);
+      editDimension(existing ?? { id: uid(f, "k"), type, of: [id] }, !existing);
+      return;
+    }
     if (tool === "delete") {
       if (!first) return;
       const n = dependents(f, first).size - 1;
@@ -351,6 +520,17 @@ export function GeometryBox(props: {
     e.preventDefault(); // keeps the caret where it is (SPEC-011 §4.4)
     e.stopPropagation();
     const p = at(e);
+    if (!readOnly && (tool === "move" || tool === "dimension")) {
+      // A dimension's value: click it to type a new one.
+      const r = svgWrap.current!.getBoundingClientRect();
+      const [sx, sy] = [e.clientX - r.left, e.clientY - r.top];
+      const label = shapes.find((s) => s.t === "label" && s.kind === "dim" && sx >= s.p[0] - 3 && sx <= s.p[0] + s.text.length * 7 + 3 && sy >= s.p[1] - 13 && sy <= s.p[1] + 4);
+      const c = label && f.constraints.find((x) => x.id === label.ref);
+      if (c) {
+        editDimension(c, false);
+        return;
+      }
+    }
     if (tool !== "move") {
       if (!readOnly) act(p);
       return;
@@ -386,8 +566,19 @@ export function GeometryBox(props: {
     }
   };
 
-  /** Moves a free point (or a point on a line or circle, along it) to `p`. */
+  /** Moves a free point (or a point on a line or circle, along it) to `p`; with constraints, as
+   *  near `p` as they allow, the rest of the figure moving to keep them. */
   const placePoint = (id: string, p: Vec) => {
+    if (f.constraints.length) {
+      const r = solve(f, { drag: { id, to: snapTo(p) }, prev: last.current });
+      if (!r.ok) return;
+      const gev = evaluate(r.figure, last.current);
+      onChange({
+        ...r.figure,
+        objects: r.figure.objects.map((o) => ("intersect" in o.def && gev.branches.has(o.id) && gev.branches.get(o.id) !== o.def.branch ? { ...o, def: { ...o.def, branch: gev.branches.get(o.id)! } } : o)),
+      });
+      return;
+    }
     const g: Figure = {
       ...f,
       objects: f.objects.map((o) => {
@@ -513,11 +704,32 @@ export function GeometryBox(props: {
                 setTool(t.id);
                 setPicks([]);
                 setMessage(null);
+                setDimEdit(null);
               }}
             >
               {t.icon}
             </button>
           ))}
+          <span className="geo-constraint-tools" role="group" aria-label="Constraints">
+            {CONSTRAINT_TOOLS.map((t) => (
+              <button
+                key={t.id}
+                className={`geo-tool tool-${t.id}${tool === t.id ? " on" : ""}`}
+                title={t.name}
+                aria-label={t.name}
+                aria-pressed={tool === t.id}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setTool(t.id);
+                  setPicks([]);
+                  setMessage(null);
+                  setDimEdit(null);
+                }}
+              >
+                {t.icon}
+              </button>
+            ))}
+          </span>
           <span className="geo-zoom">
             <button title="Zoom in" aria-label="Zoom in" onPointerDown={(e) => e.preventDefault()} onClick={() => zoom(1.25)}>
               +
@@ -598,6 +810,57 @@ export function GeometryBox(props: {
           </span>
         )}
       </div>
+      {dimEdit && !readOnly && (
+        <form
+          className="geo-dimension"
+          onSubmit={(e) => {
+            e.preventDefault();
+            applyDimension();
+          }}
+        >
+          <label>
+            {constraintText(f, { ...dimEdit.c, value: 0 }).replace(/ = .*$/, "")} =
+            <input
+              autoFocus
+              className="geo-dimension-value"
+              aria-label={`Value of ${constraintText(f, { ...dimEdit.c, value: 0 }).replace(/ = .*$/, "")}`}
+              value={dimText}
+              size={8}
+              onChange={(e) => setDimText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDimEdit(null);
+                }
+              }}
+            />
+          </label>
+          <button type="submit">Set</button>
+          <button type="button" className="ghost" onClick={() => setDimEdit(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
+      {f.constraints.length > 0 && (
+        <div className="geo-constraints" aria-label="Constraints">
+          {f.constraints.map((c) => (
+            <span className="geo-constraint" key={c.id} onPointerEnter={() => setHover(c.id)} onPointerLeave={() => setHover(null)}>
+              {c.value !== undefined && !readOnly ? (
+                <button className="ghost geo-constraint-edit" title="Change the value" onClick={() => editDimension(c, false)}>
+                  {constraintText(f, c)}
+                </button>
+              ) : (
+                constraintText(f, c)
+              )}
+              {!readOnly && (
+                <button className="ghost" aria-label={`Remove the constraint ${constraintText(f, c)}`} title="Remove this constraint" onClick={() => removeConstraint(c.id)}>
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
       {f.measures.length > 0 && (
         <div className="geo-measures" aria-label="Measures">
           {f.measures.map((m) => {

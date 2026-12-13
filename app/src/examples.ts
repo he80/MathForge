@@ -385,6 +385,7 @@ function triangle(): Figure {
       { id: "q2", of: "acb", name: "m∠ACB" },
       { id: "q3", of: "ab", name: "AB" },
     ],
+    constraints: [],
   };
 }
 

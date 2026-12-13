@@ -20,7 +20,9 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 - [ ] Teacher tools, later: proof answers (with the proof region), required forms ("factored")
       and units, diagram highlights in guides, Argon2id / XChaCha20-Poly1305 and the teacher key in
       the desktop app's profile, checking answers from the CLI or MCP
-- [ ] Geometry, later: constrained (CAD) figures with dimensions (SPEC-011 §2.4, `lemma-geometry`),
+- [ ] Geometry, later: the rest of CAD mode (SPEC-011 §2.4: coincident, on, tangent, symmetric,
+      dimensions from notebook variables, reference dimensions, the DOF status, enforced markup,
+      constraints as facts for the proof checker, the solver in `lemma-geometry`),
       `geo` references in math trees, "+ Given" chips and two-way markup sync, typed-name linking,
       building figures from the keyboard, notation and curriculum profiles, `proof` answers, V5
 - [ ] Handwriting recognition and handwrite-to-solve
@@ -171,3 +173,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       (`props.framed`); **Math ▾ Geometry** symbols (△ ∠ m∠ ⊙ ° ≅ ∼ ∥ ⊥ ↔), written into the
       proof cell or text box in use; proof cells turn `~=` `||` `_|_` `<A` `tri A` `30 deg` into
       symbols as you type
+- [x] 40. Geometry constraints and dimensions: horizontal, vertical, perpendicular, parallel,
+      equal and fixed; a dimension tool that sets a length, distance, radius or angle by typing
+      it (other length units convert); a solver keeps them all while you drag; a conflicting
+      constraint is refused, saying with what; marks and dimension lines are drawn and exported

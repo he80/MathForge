@@ -2536,6 +2536,25 @@ kbd {
   font: italic 14px "Cambria Math", "Times New Roman", serif;
   fill: var(--ink);
 }
+/* Constraint marks (H, V, ∥, ⊥, =, the pin) and dimensions (SPEC-011 §2.4). */
+.figure-svg .g-label.g-constraint {
+  font: bold 11px var(--sans);
+  fill: var(--accent);
+}
+.figure-svg .g-mark.g-constraint {
+  stroke: var(--accent);
+  fill: var(--accent-soft);
+}
+.figure-svg .g-seg.g-dim,
+.figure-svg .g-mark.g-dim {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+.figure-svg .g-label.g-dim {
+  font: 12px var(--sans);
+  fill: var(--ink);
+  cursor: text;
+}
 .figure-svg .hot {
   stroke: #e08a00;
   fill: #e08a00;
@@ -2574,6 +2593,43 @@ kbd {
 .geo-rename {
   width: 4em;
   font: 13px var(--sans);
+}
+.geo-constraint-tools {
+  display: flex;
+  gap: 2px;
+  margin-left: 6px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+.geo-dimension {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 8px 0;
+  font-size: 13px;
+}
+.geo-dimension label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.geo-dimension-value {
+  font: 13px var(--sans);
+  width: 7em;
+}
+.geo-constraints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 8px 0;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+.geo-constraint .geo-constraint-edit {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted;
 }
 .geo-measures {
   display: flex;

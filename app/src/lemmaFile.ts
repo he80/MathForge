@@ -346,6 +346,7 @@ function geometryRegion(text: string, width: number, orig: Json | undefined): Js
     units: f.units,
     objects: f.objects,
     markup: f.markup,
+    ...(f.constraints.length ? { constraints: f.constraints } : {}),
     measures: f.measures.map((m) => ({ ...m, value: measureText(f, ev, m) })),
     drawing: { w: width, h: f.height, shapes: draw(f, ev, width).map(roundShape) },
     description: describe(f),

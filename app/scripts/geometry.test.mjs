@@ -270,3 +270,120 @@ test("proof cells: shortcuts become symbols as they are typed", () => {
   // Not shortcuts: a comparison after a name, a word that only contains "tri", lower case.
   for (const same of ["x<A", "metric A", "angle a", "AB"]) assert.equal(typedSymbols(same), same, same);
 });
+
+// ---------------------------------------------------------------- constraints (stage 40)
+import { dimensionValue, parseDimension, solve } from "../src/geometry/constrain.ts";
+
+/** A, B, C free; segments AB and AC; ∠BAC. */
+function corner() {
+  const f = emptyFigure();
+  f.objects = [
+    pt("a", "A", 0, 0),
+    pt("b", "B", 4, 0.7),
+    pt("c", "C", 0.6, 3),
+    seg("ab", "a", "b"),
+    seg("ac", "a", "c"),
+    { id: "g", type: "angle", def: { vertex: "a", arms: ["b", "c"] } },
+  ];
+  return f;
+}
+const P = (f, id) => f.objects.find((o) => o.id === id).def.free;
+const near = (x, y, what, tol = 1e-6) => assert.ok(Math.abs(x - y) <= tol, `${what}: ${x} vs ${y}`);
+
+test("constraints hold after solving: horizontal, vertical, length, perpendicular, angle", () => {
+  let f = corner();
+  f.constraints = [
+    { id: "k1", type: "horizontal", of: ["ab"] },
+    { id: "k2", type: "length", of: ["ab"], value: 3 },
+    { id: "k3", type: "perpendicular", of: ["ab", "ac"] },
+  ];
+  let s = solve(f);
+  assert.ok(s.ok, `failing: ${s.failing}`);
+  near(P(s.figure, "a")[1], P(s.figure, "b")[1], "A and B level");
+  const [a, b, c] = ["a", "b", "c"].map((id) => P(s.figure, id));
+  near(Math.hypot(b[0] - a[0], b[1] - a[1]), 3, "AB = 3");
+  near(c[0], a[0], "AC vertical (⊥ to a horizontal AB)");
+  // The angle instead of the perpendicular.
+  f = corner();
+  f.constraints = [{ id: "k1", type: "angle", of: ["g"], value: 60 }];
+  s = solve(f);
+  assert.ok(s.ok);
+  const ev = evaluate(s.figure);
+  const v = ev.vals.get("g");
+  const deg = (Math.acos(((v.a[0] - v.v[0]) * (v.c[0] - v.v[0]) + (v.a[1] - v.v[1]) * (v.c[1] - v.v[1])) / (Math.hypot(v.a[0] - v.v[0], v.a[1] - v.v[1]) * Math.hypot(v.c[0] - v.v[0], v.c[1] - v.v[1]))) * 180) / Math.PI;
+  near(deg, 60, "∠BAC = 60°", 1e-5);
+});
+
+test("a drag follows the pointer as far as the constraints allow; a fixed point stays", () => {
+  const f = corner();
+  f.constraints = [
+    { id: "k1", type: "horizontal", of: ["ab"] },
+    { id: "k2", type: "fixed", of: ["a"] },
+  ];
+  const s = solve(f, { drag: { id: "b", to: [5, 2] } });
+  assert.ok(s.ok);
+  assert.deepEqual(P(s.figure, "a"), [0, 0], "A is fixed");
+  near(P(s.figure, "b")[1], 0, "B stays level with A");
+  near(P(s.figure, "b")[0], 5, "B follows the pointer sideways", 1e-3);
+  // Dragging the fixed point does nothing.
+  const t = solve(f, { drag: { id: "a", to: [3, 3] } });
+  assert.deepEqual(P(t.figure, "a"), [0, 0]);
+});
+
+test("conflicting constraints are reported, not half-applied silently", () => {
+  const f = corner();
+  f.constraints = [
+    { id: "k1", type: "horizontal", of: ["ab"] },
+    { id: "k2", type: "vertical", of: ["ab"] },
+    { id: "k3", type: "length", of: ["ab"], value: 2 },
+  ];
+  const s = solve(f);
+  assert.equal(s.ok, false);
+  assert.ok(s.failing.length >= 1);
+});
+
+test("constraints are stored with the figure and go with their objects", () => {
+  const f = corner();
+  f.constraints = [
+    { id: "k1", type: "length", of: ["ab"], value: 3 },
+    { id: "k2", type: "equal", of: ["ab", "ac"] },
+    { id: "bad", type: "length", of: ["ab"] }, // a dimension needs a value: dropped on reading
+  ];
+  const back = figureOf(JSON.parse(JSON.stringify(f)));
+  assert.deepEqual(back.constraints.map((c) => c.id), ["k1", "k2"]);
+  assert.deepEqual(removeObject(back, "ac").constraints.map((c) => c.id), ["k1"]);
+});
+
+test("typed dimensions: units convert to the figure's, angles in degrees", () => {
+  assert.equal(parseDimension("3", "length", "cm"), 3);
+  assert.equal(parseDimension("3 cm", "length", "cm"), 3);
+  assert.equal(parseDimension("25mm", "length", "cm"), 2.5);
+  near(parseDimension("1 in", "distance", "cm"), 2.54, "inches");
+  assert.equal(parseDimension("60°", "angle", "cm"), 60);
+  assert.equal(parseDimension("45 deg", "angle", undefined), 45);
+  assert.equal(parseDimension("200°", "angle", "cm"), null, "an angle of the figure is under 180°");
+  assert.equal(parseDimension("3 kg", "length", "cm"), null);
+  assert.equal(parseDimension("-2", "length", "cm"), null);
+  assert.equal(parseDimension("5 cm", "angle", "cm"), null);
+});
+
+test("constraints and dimensions are drawn: marks, a dimension line, the value", () => {
+  const f = corner();
+  f.constraints = [
+    { id: "k1", type: "horizontal", of: ["ab"] },
+    { id: "k2", type: "length", of: ["ab"], value: 3 },
+    { id: "k3", type: "angle", of: ["g"], value: 60 },
+    { id: "k4", type: "fixed", of: ["a"] },
+  ];
+  const s = solve(f).figure;
+  const ev = evaluate(s);
+  near(dimensionValue(s.constraints[1], ev.vals), 3, "length now");
+  near(dimensionValue(s.constraints[2], ev.vals), 60, "angle now", 1e-5);
+  const shapes = draw(s, ev, 400);
+  const texts = shapes.filter((x) => x.t === "label" && x.kind).map((x) => x.text);
+  assert.ok(texts.includes("H"), texts.join());
+  assert.ok(texts.includes("3 cm"), texts.join());
+  assert.ok(texts.includes("60°"), texts.join());
+  assert.ok(shapes.some((x) => x.t === "path" && x.ref === "k4" && x.closed), "a pin under the fixed point");
+  assert.equal(shapes.filter((x) => x.ref === "k2" && x.t === "seg").length, 3, "two extension lines and the dimension line");
+});
