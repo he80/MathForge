@@ -252,7 +252,7 @@ export function GeometryBox(props: {
   const [spoken, setSpoken] = useState("");
   const descId = useId();
   const last = useRef<Map<string, Val>>(new Map());
-  const drag = useRef<{ id: string | null; start: Vec; center: Vec; moved: boolean; hit: string | null } | null>(null);
+  const drag = useRef<{ id: string | null; start: Vec; center: Vec; moved: boolean; hit: string | null; label?: { screen: Vec; from: Vec } } | null>(null);
   const svgWrap = useRef<HTMLDivElement>(null);
 
   const view = viewOf(f, width);
@@ -536,6 +536,24 @@ export function GeometryBox(props: {
       return;
     }
     const hit = hitTest(f, ev, p, tol)[0] ?? null;
+    if (!readOnly && kindOf(hit ?? undefined) !== "point") {
+      // A label (or a note): drag it somewhere easier to read.
+      const r = svgWrap.current!.getBoundingClientRect();
+      const [sx, sy] = [e.clientX - r.left, e.clientY - r.top];
+      const label = shapes.find(
+        (s) => s.t === "label" && s.ref && (!s.kind || s.kind === "note") && sx >= s.p[0] - 3 && sx <= s.p[0] + s.text.length * 7.5 + 3 && sy >= s.p[1] - 14 && sy <= s.p[1] + 4,
+      );
+      const owner = label && f.objects.find((x) => x.id === label.ref);
+      if (owner) {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          /* synthetic events have no pointer */
+        }
+        drag.current = { id: null, start: p, center: f.view.center, moved: false, hit: owner.id, label: { screen: [sx, sy], from: owner.labelAt ?? [0, 0] } };
+        return;
+      }
+    }
     const o = f.objects.find((x) => x.id === hit);
     const draggable = !readOnly && o && ("free" in o.def || "on" in o.def);
     try {
@@ -555,7 +573,10 @@ export function GeometryBox(props: {
     }
     if (!d.moved && Math.hypot(p[0] - d.start[0], p[1] - d.start[1]) * view.k < 3) return;
     d.moved = true;
-    if (d.id) {
+    if (d.label && d.hit) {
+      const r = svgWrap.current!.getBoundingClientRect();
+      moveLabel(d.hit, [Math.round(d.label.from[0] + e.clientX - r.left - d.label.screen[0]), Math.round(d.label.from[1] + e.clientY - r.top - d.label.screen[1])]);
+    } else if (d.id) {
       placePoint(d.id, p);
     } else {
       // Pan the view.
@@ -565,6 +586,31 @@ export function GeometryBox(props: {
       onChange({ ...f, view: { ...f.view, center: [d.center[0] - (now[0]! - startScreen[0]!) / view.k, d.center[1] + (now[1]! - startScreen[1]!) / view.k] } });
     }
   };
+
+  /** Puts a part's label (and its note) `at` px from its usual place. */
+  const moveLabel = (id: string, at: Vec) =>
+    onChange({
+      ...f,
+      objects: f.objects.map((o) => {
+        if (o.id !== id) return o;
+        const { labelAt: _, ...rest } = o;
+        return at[0] || at[1] ? { ...rest, labelAt: at } : rest;
+      }),
+    });
+
+  /** Sets what is written at a part (its note, or its size). */
+  const setNote = (id: string, change: { note?: string; showSize?: boolean }) =>
+    onChange({
+      ...f,
+      objects: f.objects.map((o) => {
+        if (o.id !== id) return o;
+        const next: GeoObject = { ...o, ...change };
+        if (!next.note?.trim()) delete next.note;
+        else next.note = next.note.trim();
+        if (!next.showSize) delete next.showSize;
+        return next;
+      }),
+    });
 
   /** Moves a free point (or a point on a line or circle, along it) to `p`; with constraints, as
    *  near `p` as they allow, the rest of the figure moving to keep them. */
@@ -611,6 +657,15 @@ export function GeometryBox(props: {
     };
     const i = selected ? order.indexOf(selected) : -1;
     const arrow = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key] as Vec | undefined;
+    if (arrow && e.altKey) {
+      const o = f.objects.find((x) => x.id === selected);
+      if (readOnly || !o) return;
+      e.preventDefault();
+      const at = o.labelAt ?? [0, 0];
+      moveLabel(o.id, [at[0] + arrow[0] * 4, at[1] - arrow[1] * 4]);
+      setSpoken(`Moved the label of ${nameOf(f, o.id)}.`);
+      return;
+    }
     if (arrow && e.shiftKey) {
       const o = f.objects.find((x) => x.id === selected);
       const v = selected ? ev.vals.get(selected) : undefined;
@@ -750,7 +805,7 @@ export function GeometryBox(props: {
         tabIndex={0}
         role="application"
         aria-roledescription="figure"
-        aria-label={`Figure. Arrow keys walk its parts${readOnly ? "" : ", Shift+arrows move a point, M measures, Delete deletes"}, Enter writes the part in your line.`}
+        aria-label={`Figure. Arrow keys walk its parts${readOnly ? "" : ", Shift+arrows move a point, Alt+arrows move its label, M measures, Delete deletes"}, Enter writes the part in your line.`}
         aria-describedby={descId}
         onKeyDown={keys}
       >
@@ -790,6 +845,30 @@ export function GeometryBox(props: {
                 onKeyDown={(e) => e.key === "Enter" && rename(sel, e.currentTarget.value)}
                 onBlur={(e) => rename(sel, e.currentTarget.value)}
               />
+            )}
+            {!readOnly && measureFor(f, sel.id) && (
+              <>
+                <input
+                  key={`note-${sel.id}-${sel.note ?? ""}`}
+                  className="geo-note"
+                  aria-label={`Write at ${nameOf(f, sel.id)} (like ${sel.type === "angle" ? "50°" : "x"})`}
+                  title={`Write at ${nameOf(f, sel.id)}: ${sel.type === "angle" ? "50 (becomes 50°)" : "x, 7 cm"}… Enter to write it`}
+                  placeholder={sel.type === "angle" ? "50°" : "x"}
+                  defaultValue={sel.note ?? ""}
+                  size={6}
+                  onKeyDown={(e) => e.key === "Enter" && setNote(sel.id, { note: e.currentTarget.value })}
+                  onBlur={(e) => e.currentTarget.value !== (sel.note ?? "") && setNote(sel.id, { note: e.currentTarget.value })}
+                />
+                <label className="geo-show-size" title="Write its size on the figure (it follows a drag)">
+                  <input type="checkbox" checked={!!sel.showSize} onChange={(e) => setNote(sel.id, { showSize: e.target.checked })} />
+                  size
+                </label>
+              </>
+            )}
+            {!readOnly && sel.labelAt && (
+              <button className="ghost" title="Put its label back in the usual place" onClick={() => moveLabel(sel.id, [0, 0])}>
+                label back
+              </button>
             )}
             {!readOnly && measureFor(f, sel.id) && !f.measures.some((m) => m.of === sel.id) && (
               <button className="ghost" onClick={() => onChange(withMeasure(f, sel.id))}>

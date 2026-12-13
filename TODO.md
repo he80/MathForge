@@ -177,3 +177,6 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       equal and fixed; a dimension tool that sets a length, distance, radius or angle by typing
       it (other length units convert); a solver keeps them all while you drag; a conflicting
       constraint is refused, saying with what; marks and dimension lines are drawn and exported
+- [x] 41. Figure labels and notes: drag a label (or Alt+arrows) to get it out from under a line;
+      write at a segment, angle, circle or polygon (`50` at an angle shows `50°`, or `x`,
+      `7 cm`), or show its size there, following a drag; saved, printed and exported

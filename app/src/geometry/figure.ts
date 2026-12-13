@@ -29,6 +29,12 @@ export interface GeoObject {
   /** Polygon: its side segments, real objects that can be marked (SPEC-011 §2.1). */
   sides?: string[];
   hidden?: boolean;
+  /** Where its label is, moved from the usual place (px, y down): to get it out from under a line. */
+  labelAt?: Vec;
+  /** Text written at a segment, angle, circle or polygon: `50°`, `x`, `2x + 5`, `7 cm`. */
+  note?: string;
+  /** Its size is written at it, and follows a drag: `3 cm`, `60°`, `r = 2 cm`, `6 cm²`. */
+  showSize?: boolean;
 }
 
 export type MarkType = "ticks" | "arcs" | "right" | "parallel";
@@ -145,6 +151,9 @@ export function figureOf(raw: unknown): Figure {
       ...(isStr(o.label) && o.label ? { label: o.label } : {}),
       ...(strs(o.sides) ? { sides: o.sides as string[] } : {}),
       ...(o.hidden === true ? { hidden: true } : {}),
+      ...(isVec(o.labelAt) && (o.labelAt[0] || o.labelAt[1]) ? { labelAt: o.labelAt } : {}),
+      ...(isStr(o.note) && o.note.trim() ? { note: o.note.trim().slice(0, 40) } : {}),
+      ...(o.showSize === true ? { showSize: true } : {}),
     });
   }
   for (const m of Array.isArray(r.markup) ? (r.markup as Record<string, unknown>[]) : []) {
@@ -540,7 +549,7 @@ export const toDiagram = (v: View, s: Vec): Vec => [v.center[0] + (s[0] - v.w / 
  */
 /** `kind`: what draws it besides the figure's own parts: a constraint's mark or a dimension
  *  (their `ref` is the constraint's id). */
-export type ShapeKind = "constraint" | "dim";
+export type ShapeKind = "constraint" | "dim" | "note";
 export type Shape =
   | { t: "seg"; a: Vec; b: Vec; ref?: string; thin?: boolean; kind?: ShapeKind }
   | { t: "path"; pts: Vec[]; closed: boolean; fill?: boolean; ref?: string; kind?: ShapeKind }
@@ -650,6 +659,7 @@ export function draw(f: Figure, ev: Evaluated, w: number): Shape[] {
     }
   }
   out.push(...constraintShapes(f, ev, S));
+  out.push(...noteShapes(f, ev, S, shown));
   for (const o of shown) {
     const v = ev.vals.get(o.id)!;
     if (v.k === "circle" && o.label) out.push({ t: "label", p: add(S([v.c[0] + v.r * 0.72, v.c[1] + v.r * 0.72]), [4, -4]), text: o.label, ref: o.id });
@@ -657,6 +667,63 @@ export function draw(f: Figure, ev: Evaluated, w: number): Shape[] {
     const p = S(v.p);
     out.push({ t: "dot", p, ref: o.id, ...("free" in o.def || "on" in o.def ? { free: true } : {}) });
     if (o.label) out.push({ t: "label", p: add(p, [6, -7]), text: o.label, ref: o.id });
+  }
+  // Labels moved by hand.
+  const moved = new Map(shown.filter((o) => o.labelAt).map((o) => [o.id, o.labelAt!]));
+  return moved.size ? out.map((s) => (s.t === "label" && s.ref && (!s.kind || s.kind === "note") && moved.has(s.ref) ? { ...s, p: add(s.p, moved.get(s.ref)!) } : s)) : out;
+}
+
+/** A part's size as written on the figure: `3 cm`, `60°`, `r = 2 cm`, `6 cm²` (3 digits). */
+export function sizeText(f: Figure, ev: Evaluated, id: string): string | null {
+  const kind = measureFor(f, id)?.kind;
+  const x = measureValue(ev, { id: "", of: id, name: "" });
+  if (x === null || !kind) return null;
+  const n = String(Number(x.toPrecision(3)));
+  if (kind === "angle") return `${n}°`;
+  const unit = f.units?.length[0];
+  const u = unit ? ` ${unit}${kind === "area" ? "²" : ""}` : "";
+  return `${kind === "radius" ? "r = " : ""}${n}${u}`;
+}
+
+/** What is written at a part: its note (a bare number on an angle gets °), its size, or both. */
+export function noteText(f: Figure, ev: Evaluated, o: GeoObject): string | null {
+  const note = o.note && o.type === "angle" && /^\d+(\.\d+)?$/.test(o.note) ? `${o.note}°` : o.note;
+  const size = o.showSize ? sizeText(f, ev, o.id) : null;
+  return note && size ? `${note} = ${size}` : (note ?? size);
+}
+
+/** Notes and sizes written at segments (beside the middle, outside the figure), angles (inside
+ *  the arc), circles (above) and polygons (in the middle). */
+function noteShapes(f: Figure, ev: Evaluated, S: (p: Vec) => Vec, shown: GeoObject[]): Shape[] {
+  const out: Shape[] = [];
+  const pts = [...ev.vals.values()].flatMap((v) => (v.k === "pt" ? [S(v.p)] : []));
+  const centre = pts.length ? mul(pts.reduce(add, [0, 0] as Vec), 1 / pts.length) : ([0, 0] as Vec);
+  const centred = (p: Vec, text: string): Vec => add(p, [-text.length * 3.4, 5]);
+  for (const o of shown) {
+    if (!o.note && !o.showSize) continue;
+    const text = noteText(f, ev, o);
+    const v = ev.vals.get(o.id);
+    if (!text || !v) continue;
+    let at: Vec | null = null;
+    if (v.k === "seg") {
+      const [a, b] = [S(v.a), S(v.b)];
+      const mid = mul(add(a, b), 0.5);
+      const n0 = perp(unit(sub(b, a)));
+      const n = dot(sub(centre, mid), n0) > 0 ? mul(n0, -1) : n0;
+      const dimmed = f.constraints.some((c) => c.type === "length" && c.of[0] === o.id);
+      at = add(mid, mul(n, dimmed ? -14 : 14));
+    } else if (v.k === "angle") {
+      const vs = S(v.v);
+      const bis = unit(add(unit(sub(S(v.a), vs)), unit(sub(S(v.c), vs))));
+      const dimmed = f.constraints.some((c) => c.type === "angle" && c.of[0] === o.id);
+      at = add(vs, mul(bis, dimmed ? 54 : 34));
+    } else if (v.k === "circle") {
+      at = add(S([v.c[0], v.c[1] + v.r]), [0, -10]);
+    } else if (v.k === "poly") {
+      const ps = v.pts.map(S);
+      at = mul(ps.reduce(add, [0, 0] as Vec), 1 / ps.length);
+    }
+    if (at) out.push({ t: "label", p: centred(at, text), text, ref: o.id, kind: "note" });
   }
   return out;
 }
@@ -855,6 +922,12 @@ export function walkOrder(f: Figure): string[] {
 /** One part of the figure in words, with its size: "point M, the midpoint of AB, at (2, 0)",
  *  "segment AB, 4 cm", "angle ∠ACB, 90°". */
 export function speakPart(f: Figure, ev: Evaluated, id: string): string {
+  const o = f.objects.find((x) => x.id === id);
+  const base = speakBase(f, ev, id);
+  return o?.note ? `${base}, marked ${o.note}` : base;
+}
+
+function speakBase(f: Figure, ev: Evaluated, id: string): string {
   const o = f.objects.find((x) => x.id === id);
   if (!o) return "";
   const n = (x: string) => nameOf(f, x);

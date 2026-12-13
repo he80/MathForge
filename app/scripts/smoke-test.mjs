@@ -2138,6 +2138,72 @@ try {
   check(cons.refused === "Can't add AM vertical: it conflicts with AM horizontal." && cons.count === 4, "a constraint that conflicts is refused, saying with what");
   check(cons.reopened.join("|") === cons.added.concat(["CM = 4.5 cm"]).join("|") && cons.h.startsWith("= 45 mm"), "saved and opened again: the constraints and the dimension come back");
 
+  // 40. Labels and notes (stage 41): write 50 at ∠ACB (it shows 50°), show CM's size, drag the
+  //     label A off the line it sat on; all of it is saved.
+  const notes = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms = 15000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await wait(50); return f(); };
+    const setValue = (el, v) => {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+      el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+    };
+    window.confirm = () => true;
+    const selectWith = (value) => [...document.querySelectorAll('select')].find(s => [...s.options].some(o => (o.value || o.textContent) === value));
+    setValue(selectWith('Triangle proof'), 'Triangle proof');
+    await until(() => document.querySelector('.geometry-box'));
+    await wait(300);
+    document.activeElement?.blur?.();
+    const frame = () => document.querySelector('.frame.geometry');
+    const svg = () => frame().querySelector('.geo-input');
+    const at = (x, y) => {
+      const r = svg().getBoundingClientRect();
+      const k = 1000 / 26.458333;
+      return { clientX: r.left + r.width / 2 + x * k, clientY: r.top + r.height / 2 - (y - 1.4) * k };
+    };
+    const fire = (type, p) => svg().dispatchEvent(new PointerEvent(type, { ...p, bubbles: true, pointerId: 1, isPrimary: true, button: 0 }));
+    const click = async (x, y) => { fire('pointerdown', at(x, y)); fire('pointerup', at(x, y)); await wait(150); };
+    const noteLabels = () => [...frame().querySelectorAll('.g-label.g-note')].map(l => l.textContent);
+    const label = (text) => [...frame().querySelectorAll('.g-label')].find(l => l.textContent === text && !l.classList.contains('g-note'));
+    const xy = (el) => [Number(el.getAttribute('x')), Number(el.getAttribute('y'))];
+    const dotOf = () => [...frame().querySelectorAll('.g-dot')].map(d => d.getAttribute('cx') + ',' + d.getAttribute('cy')).join(' ');
+    // ∠ACB: click inside it, near C.
+    await click(-0.25, 3.24);
+    const selected = frame().querySelector('.geo-selected')?.textContent ?? '';
+    const note = await until(() => frame().querySelector('.geo-note'));
+    setValue(note, '50');
+    note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await wait(150);
+    const angleNote = noteLabels();
+    // CM: show its size.
+    await click(0, 2);
+    frame().querySelector('.geo-show-size input').click();
+    await wait(150);
+    const sizes = noteLabels();
+    // Drag the label A up and to the right; the point stays.
+    const dots = dotOf();
+    const A0 = xy(label('A'));
+    const r = svg().getBoundingClientRect();
+    const p0 = { clientX: r.left + A0[0] + 3, clientY: r.top + A0[1] - 5 };
+    fire('pointerdown', p0);
+    fire('pointermove', { clientX: p0.clientX + 10, clientY: p0.clientY - 5 });
+    fire('pointermove', { clientX: p0.clientX + 24, clientY: p0.clientY - 12 });
+    fire('pointerup', { clientX: p0.clientX + 24, clientY: p0.clientY - 12 });
+    await wait(150);
+    const A1 = xy(label('A'));
+    const pointStayed = dotOf() === dots;
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'notes.lemma');
+    await until(() => document.querySelector('.geometry-box .g-label'));
+    await wait(300);
+    return { selected, angleNote, sizes, moved: [A1[0] - A0[0], A1[1] - A0[1]], pointStayed, reopened: { notes: noteLabels(), A: xy(label('A')) }, A1 };
+  }`);
+  console.log("notes:", JSON.stringify(notes));
+  check(notes.selected.startsWith("angle") && notes.angleNote.includes("50°"), "a number written at an angle shows as degrees on the figure");
+  check(notes.sizes.includes("4 cm") && notes.sizes.includes("50°"), "an angle's or segment's size can be written on the figure");
+  check(notes.moved[0] === 24 && notes.moved[1] === -12 && notes.pointStayed, "a label drags away from the line it sat on; the point stays");
+  check(notes.reopened.notes.join() === notes.sizes.join() && notes.reopened.A.join() === notes.A1.join(), "saved and opened again: notes, sizes and moved labels come back");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

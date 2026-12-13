@@ -2555,6 +2555,11 @@ kbd {
   fill: var(--ink);
   cursor: text;
 }
+/* Notes and sizes written at parts (stage 41). */
+.figure-svg .g-label.g-note {
+  font: 13px "Cambria Math", "Times New Roman", serif;
+  fill: var(--ink);
+}
 .figure-svg .hot {
   stroke: #e08a00;
   fill: #e08a00;
@@ -2589,6 +2594,15 @@ kbd {
   gap: 6px;
   align-items: center;
   color: var(--ink);
+}
+.geo-note {
+  width: 6em;
+  font: 13px var(--sans);
+}
+.geo-show-size {
+  display: flex;
+  gap: 3px;
+  align-items: center;
 }
 .geo-rename {
   width: 4em;

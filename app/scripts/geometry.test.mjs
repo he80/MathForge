@@ -12,6 +12,7 @@ import {
   measureFor,
   measureLines,
   nameOf,
+  noteText,
   nextPointLabel,
   removeObject,
   speakPart,
@@ -386,4 +387,28 @@ test("constraints and dimensions are drawn: marks, a dimension line, the value",
   assert.ok(texts.includes("60°"), texts.join());
   assert.ok(shapes.some((x) => x.t === "path" && x.ref === "k4" && x.closed), "a pin under the fixed point");
   assert.equal(shapes.filter((x) => x.ref === "k2" && x.t === "seg").length, 3, "two extension lines and the dimension line");
+});
+
+test("labels move by hand; notes and sizes are written at parts and stored", () => {
+  const f = corner();
+  const g = f.objects.find((o) => o.id === "g");
+  g.note = "50";
+  const ab = f.objects.find((o) => o.id === "ab");
+  ab.showSize = true;
+  ab.note = "x";
+  const a = f.objects.find((o) => o.id === "a");
+  const ev = evaluate(f);
+  assert.equal(noteText(f, ev, g), "50°", "a bare number on an angle is degrees");
+  assert.match(noteText(f, ev, ab), /^x = [\d.]+ cm$/);
+  const before = draw(f, ev, 400).find((s) => s.t === "label" && s.ref === "a" && !s.kind);
+  a.labelAt = [20, -10];
+  const shapes = draw(f, ev, 400);
+  const after = shapes.find((s) => s.t === "label" && s.ref === "a" && !s.kind);
+  assert.deepEqual([after.p[0] - before.p[0], after.p[1] - before.p[1]], [20, -10]);
+  assert.ok(shapes.some((s) => s.t === "label" && s.kind === "note" && s.text === "50°"));
+  const back = figureOf(JSON.parse(JSON.stringify(f)));
+  const [a2, g2, ab2] = ["a", "g", "ab"].map((id) => back.objects.find((o) => o.id === id));
+  assert.deepEqual(a2.labelAt, [20, -10]);
+  assert.equal(g2.note, "50");
+  assert.equal(ab2.showSize, true);
 });
