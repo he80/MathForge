@@ -142,6 +142,8 @@ Until the structured math editor exists, the playground saves its boxes as two r
 
 Both use canvas anchors (`{"x", "y", "z"}` in lu). The playground converts screen pixels at 96 dpi: 1 px = 26.458 lu.
 
+Both may carry `props.framed: true`: the box is drawn with a frame and a background. Without it (the default since stage 39) the math or text sits on the page itself, over its grid or lines. It is a matter of looks only: it changes no value and no reading order.
+
 ---
 
 ## 3. Reading order (normative)

@@ -59,7 +59,8 @@ try {
   let target;
   let seen = "nothing (DevTools did not answer)";
   let asked = false;
-  for (let i = 0; i < 300 && !target && browserExit === null; i++) {
+  // Newer Edge builds hand the browser to a child process and exit with 0: keep asking DevTools.
+  for (let i = 0; i < 300 && !target && (browserExit === null || browserExit === 0); i++) {
     await sleep(100);
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -1991,6 +1992,55 @@ try {
   check(geo.renamed.given[1] === "AP ≅ BP" && geo.renamed.prove === "△AMP ≅ △BMP" && geo.renamed.step === "PM ≅ PM", "renaming a point renames it in the proof");
   check(geo.labels.split(",").length === 6 && geo.segs === 6, "the segment tool makes its two points and the segment");
   check(geo.reopened.labels === geo.labels && geo.reopened.steps === 5 && geo.reopened.prove === "△AMP ≅ △BMP" && geo.reopened.h.startsWith("= 30 mm"), "saved and opened again: the figure, the proof and the measures come back");
+
+  // 38. The page as paper (stage 39): click the empty page and type to start a calculation there;
+  //     ▢ gives a box a frame (saved); a proof cell turns ~= into ≅ as you type; the palette's
+  //     Geometry menu writes △ into the proof cell written in last.
+  const paper = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const setValue = (el, v) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const canvas = document.querySelector('.canvas');
+    const before = new Set([...document.querySelectorAll('.frame.math')].map(f => f.dataset.box));
+    const r = canvas.getBoundingClientRect();
+    const height = canvas.offsetHeight;
+    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + 900, clientY: r.top + height - 200 }));
+    await wait(80);
+    const cursor = !!document.querySelector('.page-cursor');
+    canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
+    await wait(200);
+    const made = [...document.querySelectorAll('.frame.math')].find(f => !before.has(f.dataset.box));
+    const typed = made?.querySelector('textarea').value;
+    const at = made ? [parseFloat(made.style.left), parseFloat(made.style.top)] : null;
+    const unframed = made ? getComputedStyle(made).backgroundColor : '';
+    made?.querySelector('.frame-toggle').click();
+    await wait(80);
+    const framed = made?.classList.contains('framed');
+    const id = made?.dataset.box;
+    const b64 = await window.lemmaPlayground.exportFile();
+    await window.lemmaPlayground.importFile(b64, 'paper.lemma');
+    await wait(500);
+    const reopened = document.querySelector('.frame[data-box="' + id + '"]')?.classList.contains('framed');
+    // A proof cell: shortcuts become symbols.
+    const cell = document.querySelector('.proof-box .step-cell');
+    cell.focus();
+    setValue(cell, 'CM ~=');
+    await wait(80);
+    const symbol = cell.value;
+    // The Geometry palette writes into the proof cell written in last.
+    const geoMenu = [...document.querySelectorAll('.pmenu > button')].find(b => b.textContent.startsWith('Geometry'));
+    geoMenu.click();
+    await wait(80);
+    [...document.querySelectorAll('.pmenu-pop [role=menuitem]')].find(b => b.textContent === '△').click();
+    await wait(80);
+    return { cursor, typed, at, unframed, framed, reopened, symbol, palette: cell.value };
+  }`);
+  console.log("paper:", JSON.stringify(paper));
+  check(paper.cursor && paper.typed === "q" && paper.at && paper.at[0] > 800, "click the empty page and type: a calculation starts where you clicked");
+  check(paper.unframed === "rgba(0, 0, 0, 0)" && paper.framed && paper.reopened, "a calculation has no box by default; ▢ frames it, and that is saved");
+  check(paper.symbol === "CM ≅" && paper.palette.endsWith("△"), "a proof cell turns ~= into ≅ as you type, and the Geometry palette writes △ into it");
 
   ws.close();
   for (const p of problems) console.log("console error:", p);

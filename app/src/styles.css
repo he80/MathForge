@@ -580,17 +580,58 @@ main.with-help.with-inputs {
   font: 17px var(--mono); /* sets 1ch for width sizing */
 }
 
-.frame.math,
-.frame.plot {
+/* Calculations and text sit on the page itself, over the grid; a box gets a frame and a
+   background only when asked (▢, `props.framed`). Plots keep theirs. */
+.frame.plot,
+.frame.framed {
   background: var(--panel);
   border-color: var(--line);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.06);
 }
 
-.frame.text:hover,
-.frame.text.active {
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--panel) 70%, transparent);
+.frame:not(.framed):is(.math, .text):hover,
+.frame:not(.framed):is(.math, .text).active {
+  border-color: color-mix(in srgb, var(--muted) 45%, transparent);
+  border-style: dashed;
+}
+
+/* Without a frame the bar (label, grip, ▢, ×) shows only when the box is in use. */
+.frame:not(.framed):not(.ai-draft):not(.locked):is(.math, .text):not(:hover):not(.active):not(:focus-within) .frame-bar {
+  opacity: 0; /* not visibility: the grip, ▢ and × stay reachable by Tab, and show when focused */
+}
+
+.frame-toggle {
+  border: 0;
+  background: none;
+  padding: 0 3px;
+  font: 13px var(--sans);
+  color: inherit;
+  cursor: pointer;
+}
+
+.frame-toggle[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+/* Where typing starts after a click on the empty page. */
+.page-cursor {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--error), var(--error)) center / 2px 100% no-repeat,
+    linear-gradient(var(--error), var(--error)) center / 100% 2px no-repeat;
+}
+
+.canvas:focus {
+  outline: none;
+}
+
+.canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .frame.active {

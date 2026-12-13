@@ -30,6 +30,9 @@ export interface PageBox {
   answer?: Answer;
   /** SPEC-011 §8.1: the teacher locked it (`props.locked`); the app keeps it read-only. */
   locked?: boolean;
+  /** A calculation or text box drawn with a frame and a background (`props.framed`); without it
+   *  the math sits on the page itself (SPEC-001 §2.6). */
+  framed?: boolean;
 }
 
 export interface PageState {
@@ -422,7 +425,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
           id: b.id,
           kind: b.kind === "math" ? "sheet" : "text",
           anchor,
-          props: { width: toLu(b.w), ...(b.answer ? { answer: b.answer } : {}), ...(b.locked ? { locked: true } : {}) },
+          props: { width: toLu(b.w), ...(b.answer ? { answer: b.answer } : {}), ...(b.locked ? { locked: true } : {}), ...(b.framed ? { framed: true } : {}) },
           ...(b.kind === "math" ? { text: b.text } : { markdown: b.text }),
           ...(b.origin ? { origin: b.origin } : {}),
         };
@@ -442,7 +445,7 @@ interface RawRegion {
   id?: string;
   kind?: string;
   anchor?: { x?: number; y?: number; z?: number; flow?: string };
-  props?: { width?: number; answer?: unknown; locked?: unknown };
+  props?: { width?: number; answer?: unknown; locked?: unknown; framed?: unknown };
   text?: string;
   markdown?: string;
   origin?: { type?: unknown; client?: unknown; accepted?: unknown; previous?: unknown };
@@ -490,6 +493,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
         ...(originOf(r) ? { origin: originOf(r) } : {}),
         ...(answerOf(r.props?.answer) ? { answer: answerOf(r.props?.answer) } : {}),
         ...(r.props?.locked === true ? { locked: true } : {}),
+        ...(r.props?.framed === true ? { framed: true } : {}),
       });
     } else if (canvas && r.id && r.kind === "plot") {
       plotRegions.set(r.id, r as Json);

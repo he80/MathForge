@@ -3,7 +3,7 @@
 // chose that). Exam mode and Engineer mode check nothing.
 import { useMemo, useState } from "react";
 import type { Figure } from "./geometry/figure";
-import { THEOREMS, checkProof, paragraphOf, reasonText, type Check, type Proof, type ProofCheck, type Reason, type Step } from "./geometry/proof";
+import { THEOREMS, checkProof, paragraphOf, reasonText, type Check, type Proof, type ProofCheck, type Reason, type Step, typedSymbols } from "./geometry/proof";
 
 const BADGE: Record<Check["badge"], { mark: string; text: string }> = {
   ok: { mark: "✓", text: "checks out" },
@@ -37,6 +37,19 @@ function reasonFrom(v: string, old: Reason): Reason {
 const CATEGORIES = [...new Set(THEOREMS.map((t) => t.category))];
 
 /** The proof as it prints and exports: a numbered two-column table, or the paragraph. */
+
+/** The new value of a proof cell, with a shortcut just typed turned into its symbol (the caret
+ *  follows). */
+function typed(e: { target: HTMLInputElement }): string {
+  const el = e.target;
+  const v = el.value;
+  const at = el.selectionStart ?? v.length;
+  const before = typedSymbols(v.slice(0, at));
+  if (before === v.slice(0, at)) return v;
+  requestAnimationFrame(() => el.setSelectionRange(before.length, before.length));
+  return before + v.slice(at);
+}
+
 export function ProofTable({ proof, check }: { proof: Proof; check?: ProofCheck | null }) {
   return (
     <div className="proof-static">
@@ -152,7 +165,7 @@ export function ProofBox(props: {
               value={g.text}
               readOnly={readOnly}
               placeholder="e.g. M is the midpoint of AB"
-              onChange={(e) => set({ given: p.given.map((x) => (x.id === g.id ? { ...x, text: e.target.value } : x)) })}
+              onChange={(e) => set({ given: p.given.map((x) => (x.id === g.id ? { ...x, text: typed(e) } : x)) })}
             />
             {!readOnly && (
               <button className="ghost" aria-label={`Remove Given ${i + 1}`} onClick={() => set({ given: p.given.filter((x) => x.id !== g.id) })}>
@@ -169,7 +182,7 @@ export function ProofBox(props: {
       </div>
       <div className="proof-prove">
         <b>Prove</b>
-        <input className="proof-cell prove-cell" aria-label="Prove" value={p.prove} readOnly={readOnly} placeholder="e.g. △AMC ≅ △BMC" onChange={(e) => set({ prove: e.target.value })} />
+        <input className="proof-cell prove-cell" aria-label="Prove" value={p.prove} readOnly={readOnly} placeholder="e.g. △AMC ≅ △BMC" onChange={(e) => set({ prove: typed(e) })} />
       </div>
 
       {p.layout === "paragraph" && <p className="proof-paragraph">{paragraphOf(p, result ?? undefined) || "Add steps in the two-column layout; the paragraph is written from them."}</p>}
@@ -197,7 +210,7 @@ export function ProofBox(props: {
                     value={s.statement}
                     readOnly={readOnly}
                     placeholder="AB ≅ CD"
-                    onChange={(e) => setStep(i, { statement: e.target.value })}
+                    onChange={(e) => setStep(i, { statement: typed(e) })}
                   />
                 </td>
                 <td>

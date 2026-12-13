@@ -17,7 +17,7 @@ import {
   speakPart,
   walkOrder,
 } from "../src/geometry/figure.ts";
-import { checkProof, emptyProof, normalize, paragraphOf, proofOf, readStatement } from "../src/geometry/proof.ts";
+import { checkProof, emptyProof, normalize, paragraphOf, proofOf, readStatement, typedSymbols } from "../src/geometry/proof.ts";
 
 const pt = (id, label, x, y) => ({ id, type: "point", label, def: { free: [x, y] } });
 const seg = (id, p, q) => ({ id, type: "segment", def: { through: [p, q] } });
@@ -251,4 +251,22 @@ test("keyboard walking: every visible part in build order, each said with its si
   assert.equal(speakPart(f, ev, "ab"), "segment AB, 4 cm");
   assert.equal(speakPart(f, ev, "t"), "triangle △ABC, area 6 cm²");
   assert.equal(speakPart(f, ev, "g"), "angle ∠AMC, 90°");
+});
+
+test("proof cells: shortcuts become symbols as they are typed", () => {
+  const cases = [
+    ["AB ~=", "AB ≅"],
+    ["AB ||", "AB ∥"],
+    ["AB _|_", "AB ⊥"],
+    ["<A", "∠A"],
+    ["m<A", "m∠A"],
+    ["AB ≅ <D", "AB ≅ ∠D"],
+    ["angle A", "∠A"],
+    ["tri A", "△A"],
+    ["Triangle D", "△D"],
+    ["is 90 deg", "is 90°"],
+  ];
+  for (const [typed, want] of cases) assert.equal(typedSymbols(typed), want, typed);
+  // Not shortcuts: a comparison after a name, a word that only contains "tri", lower case.
+  for (const same of ["x<A", "metric A", "angle a", "AB"]) assert.equal(typedSymbols(same), same, same);
 });

@@ -824,3 +824,23 @@ export function renameInProof(p: Proof, from: string, to: string): Proof {
   const r = (t: string) => renameInText(t, from, to);
   return { ...p, given: p.given.map((g) => ({ ...g, text: r(g.text) })), prove: r(p.prove), steps: p.steps.map((s) => ({ ...s, statement: r(s.statement) })) };
 }
+
+// ---------------------------------------------------------------- symbols as you type
+
+/** Shortcuts that become symbols the moment they are complete: `~=` ≅, `||` ∥, `_|_` ⊥, `<A`
+ *  (or `m<A`) ∠A, `angle A` ∠A, `tri A` / `triangle A` △A, `30 deg` 30°. */
+const TYPED: [RegExp, string][] = [
+  [/~=$/, "≅"],
+  [/\|\|$/, "∥"],
+  [/_\|_$/, "⊥"],
+  [/(^|[^A-Za-z0-9]|(?<![A-Za-z])m)<([A-Z])$/, "$1∠$2"],
+  [/(^|[^A-Za-z])[Aa]ngle ([A-Z])$/, "$1∠$2"],
+  [/(^|[^A-Za-z])(?:[Tt]riangle|[Tt]ri) ([A-Z])$/, "$1△$2"],
+  [/(\d) ?deg$/, "$1°"],
+];
+
+/** The text before the caret with a just-finished shortcut turned into its symbol. */
+export function typedSymbols(before: string): string {
+  for (const [re, to] of TYPED) if (re.test(before)) return before.replace(re, to);
+  return before;
+}

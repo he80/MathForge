@@ -246,9 +246,11 @@ function Frame(props: {
   onSetAnswer?: () => void;
   /** Locked by the teacher, and no teacher is signed in: it can't be edited or deleted. */
   locked?: boolean;
+  /** Calculation and text boxes: draws or removes the frame and background. */
+  onToggleFrame?: () => void;
   children: ReactNode;
 }) {
-  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, onSetAnswer, locked, children } = props;
+  const { box, label, active, width, onMove, onResize, onDelete, onActivate, onAccept, onReject, onSetAnswer, locked, onToggleFrame, children } = props;
   const draft = box.origin?.type === "ai" && box.origin.accepted === false;
   const drag = useRef<{ kind: "move" | "resize"; sx: number; sy: number; x0: number; y0: number; w0: number } | null>(null);
   const start = (kind: "move" | "resize") => (e: PointerEvent<HTMLDivElement>) => {
@@ -275,7 +277,7 @@ function Frame(props: {
   };
   return (
     <div
-      className={`frame ${box.kind}${active ? " active" : ""}${draft ? " ai-draft" : ""}${box.locked ? " locked" : ""}`}
+      className={`frame ${box.kind}${active ? " active" : ""}${draft ? " ai-draft" : ""}${box.locked ? " locked" : ""}${box.framed ? " framed" : ""}`}
       style={{ left: box.x, top: box.y, width }}
       data-box={box.id}
       role="group"
@@ -341,6 +343,18 @@ function Frame(props: {
             onClick={onSetAnswer}
           >
             {box.answer ? "Answer ✎" : "Answer…"}
+          </button>
+        )}
+        {onToggleFrame && !locked && (
+          <button
+            className="frame-toggle"
+            aria-pressed={!!box.framed}
+            aria-label={`Frame and background for ${label}`}
+            title={box.framed ? "Remove the frame and background: the math sits on the page" : "Draw a frame with a background around this box"}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onToggleFrame}
+          >
+            ▢
           </button>
         )}
         {!locked && (
@@ -539,6 +553,18 @@ export function App() {
   const [failure, setFailure] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState<string | null>(null);
+  /** Where a click on the empty page put the cursor: typing there starts a calculation. */
+  const [pageCursor, setPageCursor] = useState<{ x: number; y: number } | null>(null);
+  /** The text field (proof cell, text box) written in last, for the palette. */
+  const lastField = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const onFocus = (e: FocusEvent) => {
+      const el = e.target;
+      if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.closest(".canvas .frame")) lastField.current = el;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => document.removeEventListener("focusin", onFocus);
+  }, []);
   const [toast, setToast] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
   const [title, setTitle] = useState(saved.title ?? "Untitled");
   const [fileHandle, setFileHandle] = useState<FileHandle | null>(null);
@@ -1407,7 +1433,7 @@ export function App() {
     el.classList.add("pulse");
   };
 
-  const addBox = (kind: BoxKind, at?: { x: number; y: number }) => {
+  const addBox = (kind: BoxKind, at?: { x: number; y: number }, initial?: string) => {
     const bottom = boxes.reduce((m, b) => Math.max(m, b.y + estimateHeight(b)), 0);
     const box: Box = {
       id: newId(),
@@ -1415,12 +1441,18 @@ export function App() {
       x: at ? snap(at.x) : 40,
       y: at ? snap(at.y) : snap(bottom + 30),
       w: defaultWidth(kind),
-      text: kind === "plot" ? specText(DEFAULT_SPEC) : kind === "geometry" ? figureText(emptyFigure()) : kind === "proof" ? proofText(emptyProof()) : "",
+      text: kind === "plot" ? specText(DEFAULT_SPEC) : kind === "geometry" ? figureText(emptyFigure()) : kind === "proof" ? proofText(emptyProof()) : (initial ?? ""),
     };
     setBoxes((bs) => [...bs, box]);
     setActiveId(box.id);
+    setPageCursor(null);
     if (kind === "text") setEditingText(box.id);
-    else if (kind === "math") requestAnimationFrame(() => editors.current.get(box.id)?.focus());
+    else if (kind === "math")
+      requestAnimationFrame(() => {
+        const el = editors.current.get(box.id);
+        el?.focus();
+        el?.setSelectionRange(box.text.length, box.text.length);
+      });
     return box;
   };
 
@@ -1567,6 +1599,13 @@ export function App() {
 
   /** Inserts a palette item into the last-used calculation box (or a new one). */
   const insertItem = (item: Item) => {
+    // A proof cell or a text box written in last takes the symbol (calculations go on below).
+    const field = lastField.current;
+    if (field?.isConnected && !field.readOnly && !field.closest(".frame.math")) {
+      field.focus();
+      document.execCommand("insertText", false, item.insert.replace(CARET, ""));
+      return;
+    }
     let target = boxes.find((b) => b.id === activeId && b.kind === "math") ?? order.find((b) => b.kind === "math");
     if (!target) target = addBox("math");
     const id = target.id;
@@ -1953,9 +1992,29 @@ export function App() {
               const rect = e.currentTarget.getBoundingClientRect();
               addBox("math", { x: e.clientX - rect.left - 20, y: e.clientY - rect.top - 14 });
             }}
+            onClick={(e) => {
+              // Click the page, then type: a calculation starts there (as on paper).
+              if (e.target !== e.currentTarget) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              setPageCursor({ x: snap(e.clientX - rect.left - 20), y: snap(e.clientY - rect.top - 14) });
+              setActiveId(null);
+              e.currentTarget.focus({ preventScroll: true });
+            }}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === "Escape") setPageCursor(null);
+              else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key !== " ") {
+                e.preventDefault();
+                addBox("math", pageCursor ?? undefined, e.key);
+              }
+            }}
+            onBlur={(e) => {
+              if (e.target === e.currentTarget) setPageCursor(null);
+            }}
           >
+            {pageCursor && <div className="page-cursor" style={{ left: pageCursor.x + 20, top: pageCursor.y + 14 }} aria-hidden="true" />}
             {boxes.length === 0 && (
-              <div className="empty-hint">Double-click anywhere to add a calculation, or use + Calculation / + Text.</div>
+              <div className="empty-hint">Click anywhere and type to write a calculation, or use + Calculation / + Text.</div>
             )}
             {boxes.map((b) => {
               const isMath = b.kind === "math";
@@ -1979,6 +2038,7 @@ export function App() {
                   onReject={() => rejectDraft(b.id)}
                   onSetAnswer={(b.kind === "math" || b.kind === "text") && !examLock && (!teacher || session) ? () => setAnswerFor(b.id) : undefined}
                   locked={!!b.locked && !session}
+                  onToggleFrame={b.kind === "math" || b.kind === "text" ? () => update(b.id, { framed: !b.framed }) : undefined}
                 >
                   {isMath ? (
                     <>
@@ -2148,13 +2208,13 @@ export function App() {
           <aside className="help" tabIndex={0} aria-label="Help">
             <h2>The page</h2>
             <ul>
-              <li><b>+ Calculation</b> / <b>+ Text</b> add boxes; double-click the page for a calculation box.</li>
+              <li><b>Click anywhere on the page and type</b> to write a calculation there (a red + shows where); <b>+ Calculation</b> / <b>+ Text</b> add boxes too. Calculations and text sit on the page with the grid showing through; <b>▢</b> on a box's bar gives it a frame and a background (saved with the page).</li>
               <li>Drag a box by its top bar; drag its right edge to resize; <b>×</b> deletes (with Undo).</li>
               <li>Calculations are read top to bottom, then left to right, so a box can use names from boxes above or to its left.</li>
               <li>Text boxes use Markdown: <code># heading</code>, <code>**bold**</code>, <code>*italic*</code>, <code>- list</code>.</li>
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
               <li><b>Figures:</b> <b>+ Figure</b> adds a sketch. Pick a tool: <b>•</b> point (on a line or circle it stays on it; on a crossing it is the intersection), segment, line, ray, circle, polygon (click the first point again to close it), midpoint, parallel, perpendicular, perpendicular bisector, <b>∠</b> angle (arm, vertex, arm), and marks: ticks and arcs for congruent parts (click again for more), the right-angle mark, parallel arrows. With <b>↖</b>, drag a point and what is built on it follows; drag the background to pan. Click a part to rename it or delete it. <b>📏</b> measures a segment, angle, circle or polygon into the calculator as <code>AB</code>, <code>m∠ABC</code> (in degrees), <code>r_O</code> or <code>area_ABC</code>: calculations below the figure use them and follow a drag (<code>m∠ABC == °</code> shows degrees).</li>
-              <li><b>Proofs:</b> <b>+ Proof</b> adds a two-column proof about the figure above it: Given, Prove, and numbered steps, each with a reason (a Given item, a theorem, a restated step, or your own words). While the caret is in a proof cell or a calculation, click a part of the figure to write its name there (<code>AB</code>, <code>∠ABC</code>, <code>△ABC</code>). Write statements like <code>AB ≅ CD</code> (or <code>~=</code>), <code>∠ABC ≅ ∠DEF</code>, <code>△ABC ≅ △DEF</code>, <code>AB ∥ CD</code> (or <code>||</code>), <code>AB ⊥ CD</code>, <code>M is the midpoint of AB</code>, <code>∠ABC is a right angle</code>. In Student mode <b>Check</b> marks each step: ✓ checks out, <b>?</b> can't be checked (own words, a name not in the figure, or a figure that only looks right), ✗ certainly wrong; click a mark for a hint, then <b>Why?</b>, then <b>Show me</b> on the figure. Exam mode checks nothing. <b>Paragraph</b> writes the proof as prose.</li>
+              <li><b>Proofs:</b> <b>+ Proof</b> adds a two-column proof about the figure above it: Given, Prove, and numbered steps, each with a reason (a Given item, a theorem, a restated step, or your own words). While the caret is in a proof cell or a calculation, click a part of the figure to write its name there (<code>AB</code>, <code>∠ABC</code>, <code>△ABC</code>). Symbols: <b>Math ▾ Geometry</b> has △ ∠ m∠ ⊙ ° ≅ ∼ ∥ ⊥, and in a proof cell typing turns <code>~=</code> into ≅, <code>||</code> into ∥, <code>_|_</code> into ⊥, <code>&lt;A</code> or <code>angle A</code> into ∠A, <code>tri A</code> into △A and <code>30 deg</code> into 30°. Write statements like <code>AB ≅ CD</code>, <code>∠ABC ≅ ∠DEF</code>, <code>△ABC ≅ △DEF</code>, <code>AB ∥ CD</code> (or <code>||</code>), <code>AB ⊥ CD</code>, <code>M is the midpoint of AB</code>, <code>∠ABC is a right angle</code>. In Student mode <b>Check</b> marks each step: ✓ checks out, <b>?</b> can't be checked (own words, a name not in the figure, or a figure that only looks right), ✗ certainly wrong; click a mark for a hint, then <b>Why?</b>, then <b>Show me</b> on the figure. Exam mode checks nothing. <b>Paragraph</b> writes the proof as prose.</li>
               <li><b>Keyboard:</b> <b>Skip to the page</b> is the first Tab stop. Menus open with <kbd>Enter</kbd> or <kbd>↓</kbd>; arrows move, <kbd>Escape</kbd> closes. A text box: <kbd>Enter</kbd> edits, <kbd>Escape</kbd> leaves. A box's grip <b>⠿</b>: arrows move it (<kbd>Shift</kbd>: further); its right edge: <kbd>←</kbd> <kbd>→</kbd> resize. A figure: arrows walk its parts and say each one, <kbd>Shift</kbd>+arrows move a point, <kbd>Enter</kbd> writes the part in the line you were writing, <kbd>M</kbd> measures, <kbd>Delete</kbd> deletes. A screen reader hears each line's result when you stop typing.</li>
               <li><b>Undo / redo:</b> <kbd>Ctrl+Z</kbd> and <kbd>Ctrl+Y</kbd> (or ↶ ↷) step through every change of the page, also in text boxes. A burst of typing, a drag or a slider move is one step; hover ↶ to see what it undoes.</li>
               <li><b>AI assistants:</b> run <code>lemma mcp --attach</code> and paste the address it prints into <b>File ▾ Connect AI client…</b>; the assistant then works on this page (it is <code>live.lemma</code> to it). What it writes appears at once as an <b>AI draft</b>, and each change is one step of Undo. <b>Review</b> lists the drafts: <b>Accept</b> keeps one, <b>Reject</b> removes a box it added or puts back the text it replaced.</li>

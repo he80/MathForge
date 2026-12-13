@@ -166,3 +166,8 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       editing of text boxes, moving and resizing boxes, focus-keeping dialogs, a skip link,
       reduced motion, forced colors; figures walked by keyboard (each part spoken with its size,
       Shift+arrows move a point, Enter writes it into the line, M measures)
+- [x] 39. The page as paper: click anywhere and type to start a calculation there; calculations
+      and text have no box or background by default (the grid shows through), ▢ adds a frame
+      (`props.framed`); **Math ▾ Geometry** symbols (△ ∠ m∠ ⊙ ° ≅ ∼ ∥ ⊥ ↔), written into the
+      proof cell or text box in use; proof cells turn `~=` `||` `_|_` `<A` `tri A` `30 deg` into
+      symbols as you type

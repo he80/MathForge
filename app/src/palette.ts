@@ -313,6 +313,33 @@ export const SHELVES: Shelf[] = [
         ],
       },
       {
+        label: "Geometry",
+        hint: "For proofs and figures. In a proof you can also type ~= || _|_ <A tri A 30 deg",
+        sections: [
+          {
+            label: "Shapes and parts",
+            items: [
+              { label: "△", insert: "△", title: "triangle: △ABC (type tri A or triangle A in a proof)" },
+              { label: "∠", insert: "∠", title: "angle: ∠ABC (type <A or angle A in a proof)" },
+              { label: "m∠", insert: "m∠", title: "measure of an angle, a name in calculations: m∠ABC == °" },
+              { label: "⊙", insert: "⊙", title: "circle: ⊙O" },
+              { label: "°", insert: "°", title: "degrees: 90° (type 90 deg in a proof)" },
+              { label: "′", insert: "′", title: "prime: A′" },
+            ],
+          },
+          {
+            label: "Relations",
+            items: [
+              { label: "≅", insert: " ≅ ", title: "congruent (type ~= in a proof)" },
+              { label: "∼", insert: " ∼ ", title: "similar" },
+              { label: "∥", insert: " ∥ ", title: "parallel (type || in a proof)" },
+              { label: "⊥", insert: " ⊥ ", title: "perpendicular (type _|_ in a proof)" },
+              { label: "↔", insert: "↔", title: "line through two points" },
+            ],
+          },
+        ],
+      },
+      {
         label: "Constants",
         hint: "Inserts a visible definition line (CODATA 2022 / exact SI values)",
         sections: [

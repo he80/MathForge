@@ -57,7 +57,7 @@ F / A == 50 MPa`,
 - \`== kPa\` shows it in kPa, or use **▾**
 - \`== 50 MPa\` checks an answer
 - Drag boxes by their top bar
-- Double-click the page for a new box`,
+- Click the page and type for a new calculation`,
       },
     ],
   },
