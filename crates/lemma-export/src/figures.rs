@@ -46,6 +46,146 @@ pub enum Mark {
         /// What.
         text: String,
     },
+    /// A handwritten stroke (SPEC-001 §2.5): its raw points, width and colour.
+    Ink {
+        /// Its points.
+        pts: Vec<[f64; 2]>,
+        /// Width, px.
+        width: f64,
+        /// Colour, `#rrggbb`.
+        color: String,
+        /// A highlighter's stroke: drawn see-through.
+        highlighter: bool,
+    },
+}
+
+/// How see-through a highlighter stroke is drawn (as in the app).
+const HIGHLIGHTER_OPACITY: f64 = 0.35;
+
+/// The page's handwriting as figures for documents, which flow top to bottom: strokes whose
+/// heights overlap (or nearly) form one band, as in the app's print. Each band comes with its
+/// top and width on the page (lu), to place it among the regions.
+pub fn ink_bands(strokes: &[lemma_format::ink::Stroke]) -> Vec<(i64, i64, FigureBlock)> {
+    let px = |lu: i32| f64::from(lu) / lemma_format::LU_PER_PX;
+    let (gap, pad) = (16.0, 6.0);
+    let mut boxes: Vec<(f64, f64, f64, f64, Mark)> = strokes
+        .iter()
+        .filter(|s| !s.points.is_empty())
+        .map(|s| {
+            let highlighter = s.tool.kind == 1;
+            let base = f64::from(s.tool.width) / lemma_format::LU_PER_PX;
+            let width = if highlighter {
+                base * 6.0
+            } else if let Some(p) = s.pressure.as_ref().filter(|p| !p.is_empty()) {
+                let mean = p.iter().map(|&x| f64::from(x) / 4095.0).sum::<f64>() / p.len() as f64;
+                base * (0.6 + 0.8 * mean)
+            } else {
+                base
+            };
+            let pts: Vec<[f64; 2]> = s.points.iter().map(|p| [px(p[0]), px(p[1])]).collect();
+            let half = width / 2.0;
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for p in &pts {
+                x0 = x0.min(p[0] - half);
+                y0 = y0.min(p[1] - half);
+                x1 = x1.max(p[0] + half);
+                y1 = y1.max(p[1] + half);
+            }
+            let color = format!("#{:06x}", s.tool.rgba >> 8);
+            (
+                x0,
+                y0,
+                x1,
+                y1,
+                Mark::Ink {
+                    pts,
+                    width,
+                    color,
+                    highlighter,
+                },
+            )
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut bands: Vec<(f64, f64, f64, f64, Vec<Mark>)> = Vec::new();
+    for (x0, y0, x1, y1, m) in boxes {
+        match bands.last_mut() {
+            Some(b) if y0 <= b.3 + gap => {
+                b.0 = b.0.min(x0);
+                b.2 = b.2.max(x1);
+                b.3 = b.3.max(y1);
+                b.4.push(m);
+            }
+            _ => bands.push((x0, y0, x1, y1, vec![m])),
+        }
+    }
+    bands
+        .into_iter()
+        .map(|(x0, y0, x1, y1, marks)| {
+            let (ox, oy) = (x0 - pad, y0 - pad);
+            // Highlighter under the pen, as on paper.
+            let (mut marks, pens): (Vec<Mark>, Vec<Mark>) = marks.into_iter().partition(|m| {
+                matches!(
+                    m,
+                    Mark::Ink {
+                        highlighter: true,
+                        ..
+                    }
+                )
+            });
+            marks.extend(pens);
+            let marks = marks
+                .into_iter()
+                .map(|m| match m {
+                    Mark::Ink {
+                        pts,
+                        width,
+                        color,
+                        highlighter,
+                    } => Mark::Ink {
+                        pts: pts.iter().map(|p| [p[0] - ox, p[1] - oy]).collect(),
+                        width,
+                        color,
+                        highlighter,
+                    },
+                    m => m,
+                })
+                .collect();
+            (
+                lemma_format::lu(oy),
+                lemma_format::lu(x1 - x0 + 2.0 * pad),
+                FigureBlock {
+                    w: x1 - x0 + 2.0 * pad,
+                    h: y1 - y0 + 2.0 * pad,
+                    marks,
+                    description: "Handwriting".to_string(),
+                },
+            )
+        })
+        .collect()
+}
+
+/// The nearest of the app's pen colours, for writers that take a fixed set (PDF); a
+/// highlighter is its colour on white, as it shows.
+pub(crate) fn pen_color(color: &str, highlighter: bool) -> &'static str {
+    if highlighter {
+        return "#fcf2a9";
+    }
+    const PENS: [(&str, [i32; 3]); 4] = [
+        ("#1b2330", [0x1b, 0x23, 0x30]),
+        ("#2f6fdb", [0x2f, 0x6f, 0xdb]),
+        ("#d0312d", [0xd0, 0x31, 0x2d]),
+        ("#2e8b57", [0x2e, 0x8b, 0x57]),
+    ];
+    let v = u32::from_str_radix(color.trim_start_matches('#'), 16).unwrap_or(0);
+    let rgb = [
+        (v >> 16) as i32 & 255,
+        (v >> 8) as i32 & 255,
+        v as i32 & 255,
+    ];
+    PENS.iter()
+        .min_by_key(|(_, c)| (0..3).map(|i| (c[i] - rgb[i]).pow(2)).sum::<i32>())
+        .map_or(INK, |(name, _)| name)
 }
 
 /// A figure ready to draw.
@@ -224,6 +364,21 @@ pub(crate) fn svg(f: &FigureBlock) -> String {
                 p[1],
                 esc(text)
             ),
+            Mark::Ink {
+                pts: p,
+                width,
+                color,
+                highlighter,
+            } => format!(
+                "<polyline points=\"{}\" stroke=\"{}\" stroke-width=\"{width:.2}\"{}/>",
+                pts(p),
+                esc(color),
+                if *highlighter {
+                    format!(" stroke-opacity=\"{HIGHLIGHTER_OPACITY}\" stroke-linecap=\"butt\"")
+                } else {
+                    String::new()
+                }
+            ),
         });
     }
     out.push_str("</g></svg>");
@@ -268,6 +423,28 @@ pub(crate) fn tikz(f: &FigureBlock) -> String {
                 "\\node[anchor=base west,inner sep=0pt] at {} {{\\textit{{{}}}}};\n",
                 p(*q),
                 crate::latex::text(text)
+            ),
+            Mark::Ink {
+                pts,
+                width,
+                color,
+                highlighter,
+            } => format!(
+                "\\draw[line width={:.2}pt,color={{rgb,255:red,{};green,{};blue,{}}}{}] {};\n",
+                width * 0.75,
+                u8::from_str_radix(color.get(1..3).unwrap_or("00"), 16).unwrap_or(0),
+                u8::from_str_radix(color.get(3..5).unwrap_or("00"), 16).unwrap_or(0),
+                u8::from_str_radix(color.get(5..7).unwrap_or("00"), 16).unwrap_or(0),
+                if *highlighter {
+                    format!(",opacity={HIGHLIGHTER_OPACITY},line cap=butt")
+                } else {
+                    String::new()
+                },
+                if pts.len() == 1 {
+                    format!("{} -- {}", p(pts[0]), p([pts[0][0] + 0.01, pts[0][1]]))
+                } else {
+                    pts.iter().map(|q| p(*q)).collect::<Vec<_>>().join(" -- ")
+                }
             ),
         });
     }
@@ -322,6 +499,21 @@ pub(crate) fn drawing(f: &FigureBlock) -> crate::plots::Drawing {
                     kind: TextKind::Axis,
                     color: None,
                     text: text.clone(),
+                },
+                Mark::Ink {
+                    pts,
+                    width,
+                    color,
+                    highlighter,
+                } => Shape::Path {
+                    segments: vec![if pts.len() == 1 {
+                        vec![pts[0], [pts[0][0] + 0.01, pts[0][1]]]
+                    } else {
+                        pts.clone()
+                    }],
+                    stroke: pen_color(color, *highlighter),
+                    width: *width,
+                    dash: "",
                 },
             })
         })

@@ -2204,6 +2204,57 @@ try {
   check(notes.moved[0] === 24 && notes.moved[1] === -12 && notes.pointStayed, "a label drags away from the line it sat on; the point stays");
   check(notes.reopened.notes.join() === notes.sizes.join() && notes.reopened.A.join() === notes.A1.join(), "saved and opened again: notes, sizes and moved labels come back");
 
+  // 41. Handwriting (stage 42): ✎ Write, two strokes and a highlight; the eraser takes one,
+  //     Ctrl+Z brings it back; Esc stops writing (clicks reach the page again); saved as the
+  //     stroke stream and opened again; the print view draws the ink.
+  const ink = await run(`async () => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    const until = async (f, ms = 15000) => { const t = Date.now(); while (!f() && Date.now() - t < ms) await wait(50); return f(); };
+    window.confirm = () => true;
+    const layer = () => document.querySelector('.ink-layer');
+    const write = [...document.querySelectorAll('button')].find(b => b.textContent.includes('Write'));
+    write.click();
+    await wait(100);
+    const inking = layer().classList.contains('inking') && write.getAttribute('aria-pressed') === 'true';
+    const r = () => layer().getBoundingClientRect();
+    const fire = (type, x, y, id = 1) => layer().dispatchEvent(new PointerEvent(type, { clientX: r().left + x, clientY: r().top + y, bubbles: true, pointerId: id, isPrimary: true, button: 0, pointerType: 'mouse' }));
+    const stroke = async (pts) => { fire('pointerdown', ...pts[0]); for (const p of pts.slice(1)) fire('pointermove', ...p); fire('pointerup', ...pts.at(-1)); await wait(80); };
+    await stroke([[300, 1400], [320, 1420], [360, 1410], [400, 1440]]);
+    await stroke([[300, 1500], [340, 1520], [380, 1500]]);
+    [...document.querySelectorAll('.ink-tool')].find(b => b.textContent.includes('Highlighter')).click();
+    await wait(50);
+    await stroke([[280, 1600], [420, 1600]]);
+    const drawn = document.querySelectorAll('.ink-layer .ink-stroke').length;
+    const highlight = document.querySelectorAll('.ink-layer .ink-stroke.highlighter').length;
+    [...document.querySelectorAll('.ink-tool')].find(b => b.textContent.includes('Eraser')).click();
+    await wait(50);
+    await stroke([[340, 1490], [340, 1530]]);
+    const erased = document.querySelectorAll('.ink-layer .ink-stroke').length;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    await wait(100);
+    const undone = document.querySelectorAll('.ink-layer .ink-stroke').length;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(100);
+    const stopped = !layer().classList.contains('inking') && !document.querySelector('.ink-bar') && getComputedStyle(layer()).pointerEvents === 'none';
+    const label = layer().getAttribute('aria-label');
+    const before = [...document.querySelectorAll('.ink-layer .ink-stroke')].map(p => p.getAttribute('d')).join('|');
+    const b64 = await window.lemmaPlayground.exportFile();
+    const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const hasStream = new TextDecoder('latin1').decode(bytes).includes('.strokes');
+    await window.lemmaPlayground.importFile(b64, 'ink.lemma');
+    await until(() => document.querySelectorAll('.ink-layer .ink-stroke').length === 3);
+    await wait(200);
+    const after = [...document.querySelectorAll('.ink-layer .ink-stroke')].map(p => p.getAttribute('d')).join('|');
+    const printed = document.querySelectorAll('.print-view .p-ink .ink-stroke').length;
+    return { inking, drawn, highlight, erased, undone, stopped, label, hasStream, same: before === after, printed };
+  }`);
+  console.log("ink:", JSON.stringify(ink));
+  check(ink.inking && ink.drawn === 3 && ink.highlight === 1, "✎ Write: the pen and the highlighter draw on the page");
+  check(ink.erased === 2 && ink.undone === 3, "the eraser takes a stroke away, and Ctrl+Z brings it back");
+  check(ink.stopped && ink.label === "Handwriting: 3 strokes", "Esc stops writing; the page takes clicks again, and the ink is announced");
+  check(ink.hasStream && ink.same, "saved as the stroke stream and opened again: the same strokes");
+  check(ink.printed === 3, "the print view draws the handwriting");
+
   ws.close();
   for (const p of problems) console.log("console error:", p);
   check(problems.length === 0, "no console errors");

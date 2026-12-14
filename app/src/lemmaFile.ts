@@ -8,6 +8,7 @@ import { submissionsOf, teacherOf, type Submission, type Teacher } from "./teach
 import { viewOf, parseSpec, specText } from "./PlotBox";
 import { describe, draw, evaluate, figureOf, figureText, measureText, parseFigure, type Shape } from "./geometry/figure";
 import { paragraphOf, parseProof, proofOf, proofText, reasonText } from "./geometry/proof";
+import { decodeStrokes, encodeStrokes, type InkStroke } from "./ink";
 
 export const MIME_TYPE = "application/vnd.lemma+zip";
 export const FORMAT_VERSION = "0.1.0";
@@ -53,6 +54,8 @@ export interface PageState {
   /** The student's Submit snapshots (setting `submissions`). */
   submissions?: Submission[];
   page: PageStyle;
+  /** Handwriting on the page (SPEC-001 §2.5), saved as `ink/<page>.strokes` (§10.4). */
+  ink?: InkStroke[];
 }
 
 // ---------------------------------------------------------------- ULIDs (SPEC-001 §2.1)
@@ -400,6 +403,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
     pages: carry.pageRefs,
     requires: [],
   };
+  const inkName = `ink/${carry.pageId}.strokes`;
   const page = {
     ...carry.pageExtra,
     id: carry.pageId,
@@ -407,6 +411,7 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
     size: "infinite",
     template: state.page === "blank" ? { type: "blank" } : state.page === "lines" ? { type: "lined", spacing: 900 } : { type: "grid", spacing: 529, major: 5 },
     scope: "continue",
+    ...(state.ink?.length ? { ink: inkName } : {}),
     regions: [
       ...state.boxes.map((b, z) => {
         const anchor = { x: toLu(b.x), y: toLu(b.y), z };
@@ -438,7 +443,8 @@ export async function saveLemma(state: PageState, carry: Carry, appVersion: stri
     { name: "mimetype", data: enc.encode(MIME_TYPE), store: true },
     { name: "manifest.json", data: json(manifest) },
     { name: `pages/${carry.pageId}.json`, data: json(page) },
-    ...[...carry.otherParts].map(([name, data]) => ({ name, data })),
+    ...(state.ink?.length ? [{ name: inkName, data: encodeStrokes(state.ink, LU_PER_PX) }] : []),
+    ...[...carry.otherParts].filter(([name]) => name !== inkName).map(([name, data]) => ({ name, data })),
   ]);
 }
 
@@ -530,7 +536,20 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
   const notebook = (manifest.notebook ?? {}) as Json;
   const settings = (notebook.settings ?? {}) as Json;
   const t = page.template?.type;
-  const otherParts = new Map([...files].filter(([n]) => n !== "mimetype" && n !== "manifest.json" && n !== pageName));
+  // The page's handwriting; a stream this reader can't read is kept as it is (and the page's
+  // `ink` with it), so saving doesn't lose it.
+  const inkPart = typeof page.ink === "string" ? page.ink : null;
+  let ink: InkStroke[] = [];
+  let inkRead = false;
+  if (inkPart && files.has(inkPart)) {
+    try {
+      ink = decodeStrokes(files.get(inkPart)!, LU_PER_PX);
+      inkRead = true;
+    } catch {
+      /* kept below as another part */
+    }
+  }
+  const otherParts = new Map([...files].filter(([n]) => n !== "mimetype" && n !== "manifest.json" && n !== pageName && !(inkRead && n === inkPart)));
   return {
     state: {
       title: (typeof notebook.title === "string" && notebook.title) || fallbackTitle,
@@ -544,6 +563,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       ...(teacherOf(settings.teacher) ? { teacher: teacherOf(settings.teacher) } : {}),
       ...(submissionsOf(settings.submissions) ? { submissions: submissionsOf(settings.submissions) } : {}),
       page: t === "blank" ? "blank" : t === "lined" ? "lines" : "grid",
+      ...(ink.length ? { ink } : {}),
     },
     carry: {
       notebookId: typeof notebook.id === "string" ? notebook.id : ulid(),
@@ -552,7 +572,7 @@ export async function openLemma(bytes: Uint8Array, fallbackTitle: string): Promi
       manifestExtra: omit(manifest, ["format", "formatVersion", "parserVersion", "app", "notebook", "pages", "requires"]),
       notebookExtra: omit(notebook, ["id", "title", "settings"]),
       settingsExtra: omit(settings, ["unitSystem", "mode", "secondaryUnitSystem", "examMode", "autoPlot", "examLock", "teacher", "submissions", "rowTolerance"]),
-      pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions"]),
+      pageExtra: omit(page, ["id", "kind", "size", "template", "scope", "regions", ...(inkRead ? ["ink"] : [])]),
       otherRegions,
       plotRegions,
       otherParts,

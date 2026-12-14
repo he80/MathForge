@@ -637,6 +637,8 @@ fn figure(f: &crate::figures::FigureBlock, share: f64, parts: &mut Parts) -> Str
         s
     };
     let (mut lines, mut dots, mut labels) = (String::new(), String::new(), String::new());
+    // Handwriting: one shape per pen (colour, width, highlighter); a band has nothing else.
+    let mut inks: Vec<(String, f64, bool, String)> = Vec::new();
     let mut n = 1;
     for m in &f.marks {
         match m {
@@ -645,6 +647,25 @@ fn figure(f: &crate::figures::FigureBlock, share: f64, parts: &mut Parts) -> Str
             Mark::Path { pts, closed, .. } => lines.push_str(&poly(pts, *closed)),
             Mark::Circle { c, r } => lines.push_str(&poly(&circle_points(*c, *r), true)),
             Mark::Dot { p } => dots.push_str(&poly(&circle_points(*p, 3.5), true)),
+            Mark::Ink {
+                pts,
+                width,
+                color,
+                highlighter,
+            } => {
+                let path = if pts.len() == 1 {
+                    poly(&[pts[0], [pts[0][0] + 0.5, pts[0][1]]], false)
+                } else {
+                    poly(pts, false)
+                };
+                match inks
+                    .iter_mut()
+                    .find(|x| x.0 == *color && x.1 == *width && x.2 == *highlighter)
+                {
+                    Some(x) => x.3.push_str(&path),
+                    None => inks.push((color.clone(), *width, *highlighter, path)),
+                }
+            }
             Mark::Label { p, text } => {
                 n += 1;
                 let (w, h) = (e(10.0 * text.chars().count() as f64 + 6.0), e(20.0));
@@ -694,6 +715,25 @@ fn figure(f: &crate::figures::FigureBlock, share: f64, parts: &mut Parts) -> Str
             &dots,
             ink,
             "<a:ln><a:noFill/></a:ln>",
+        ));
+    }
+    for (i, (color, width, highlighter, paths)) in inks.iter().enumerate() {
+        let hex: String = color.trim_start_matches('#').to_uppercase();
+        let alpha = if *highlighter {
+            "<a:alpha val=\"35000\"/>"
+        } else {
+            ""
+        };
+        group.push_str(&shape(
+            "Handwriting",
+            (id * 100 + 2 + i) as i64,
+            paths,
+            "<a:noFill/>",
+            &format!(
+                "<a:ln w=\"{}\" cap=\"{}\"><a:solidFill><a:srgbClr val=\"{hex}\">{alpha}</a:srgbClr></a:solidFill><a:round/></a:ln>",
+                (width * k) as i64,
+                if *highlighter { "flat" } else { "rnd" }
+            ),
         ));
     }
     group.push_str(&labels);

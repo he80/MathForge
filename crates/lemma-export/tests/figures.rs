@@ -105,3 +105,69 @@ fn every_writer_draws_figures_and_writes_proofs() {
     let docx = lemma_export::docx::write(&doc, "t.lemma", "test");
     assert!(docx.starts_with(b"PK"));
 }
+
+#[test]
+fn handwriting_goes_between_the_regions_in_every_writer() {
+    use lemma_format::ink::{Stroke, Tool};
+    let mut nb = notebook();
+    let pen = |id: &str, rgba: u32, kind: u8, y: i32| Stroke {
+        id: id.into(),
+        tool: Tool {
+            kind,
+            rgba,
+            width: 66,
+        },
+        points: vec![[1000, y], [2000, y + 300], [3000, y]],
+        pressure: None,
+    };
+    // Between the figure (y 1000) and the calculation (y 9000), and after the proof.
+    let strokes = [
+        pen("01JDX6Z5K3V8Q4M2N7P9R0S1T2", 0xd031_2dff, 0, 7000),
+        pen("01JDX6Z5K3V8Q4M2N7P9R0S1T3", 0xf5d9_0aff, 1, 7100),
+        pen("01JDX6Z5K3V8Q4M2N7P9R0S1T4", 0x2f6f_dbff, 0, 20000),
+    ];
+    nb.pages[0]
+        .extra
+        .insert("ink".into(), json!("ink/P.strokes"));
+    nb.other_parts
+        .push(("ink/P.strokes".into(), lemma_format::ink::write(&strokes)));
+    assert_eq!(nb.page_ink(&nb.pages[0]).len(), 3);
+    let doc = document(&nb);
+    let kinds: Vec<String> = doc.pages[0]
+        .iter()
+        .flat_map(|r| &r.items)
+        .map(|i| match &i.block {
+            Block::Figure(f) => f.description.clone(),
+            Block::Proof(_) => "proof".into(),
+            Block::Calc(_) => "calc".into(),
+            _ => "other".into(),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "Triangle ABC.",
+            "Handwriting",
+            "calc",
+            "proof",
+            "Handwriting"
+        ]
+    );
+
+    let html = lemma_export::html::write(&doc, "test");
+    assert!(html.contains("aria-label=\"Handwriting\""));
+    assert!(html.contains("stroke=\"#d0312d\""));
+    assert!(
+        html.contains("stroke=\"#f5d90a\" stroke-width=\"14.97\" stroke-opacity=\"0.35\""),
+        "{html}"
+    );
+    let tex = lemma_export::latex::write(&doc, "t.lemma", "test");
+    assert!(
+        tex.contains("color={rgb,255:red,208;green,49;blue,45}"),
+        "{tex}"
+    );
+    assert!(lemma_export::pdf::write(&doc, "test").starts_with(b"%PDF"));
+    assert!(lemma_export::docx::write(&doc, "t.lemma", "test").starts_with(b"PK"));
+    let md = lemma_export::markdown::write(&doc, "test");
+    assert!(md.contains("*Figure: Handwriting*"), "{md}");
+}

@@ -863,6 +863,8 @@ Point    : zigzag-varint dx | zigzag-varint dy | [u16 pressure 0..4095] | [i8 ti
 - Coordinates are in lu (10 µm). Raw, unsmoothed digitizer points are kept; smoothing happens only in the renderer.
 - Unknown `channels` bits MUST be skipped using a per-stroke byte length (version 1 adds `u32 byteLen` after the ULID; reserved now).
 
+> **As built (stage 42, 2026-12-14).** The playground writes and reads this stream (`app/src/ink.ts`), and Rust reads and writes it (`lemma_format::ink`, `Notebook::page_ink`). Version 1 **has** the `u32 byteLen` after each ULID: the number of bytes that follow, to the end of the stroke, so a reader skips a stroke whose `channels` it doesn't know. Only channel P (pressure) is written, and only for a stylus that reports it; with P, the first point's `u16` pressure follows `t0_ms_low`, then each later point carries its own. `t0_ms_low` is 0 (not recorded) and `pressureCurveId` 0. Tool types written: 0 pen and 1 highlighter (drawn at six times the base width, 35 % opaque). The page's `ink` field names the part; strokes are page ink (§2.5) on canvas pages, with no stroke groups or recognition yet. Print and the flow exports place the ink in bands: strokes whose heights overlap (within 16 px) form one band, placed among the region rows by its top.
+
 ### 10.5 Versioning
 
 - `formatVersion` is semver. Minor versions add optional fields only. Readers MUST ignore unknown fields **and preserve them on save**. Major versions require a migration.

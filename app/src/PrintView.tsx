@@ -11,11 +11,15 @@ import { FigureSvg } from "./GeometryBox";
 import { ProofTable } from "./ProofBox";
 import { describe, draw, evaluate, parseFigure } from "./geometry/figure";
 import { parseProof } from "./geometry/proof";
+import { InkPaths } from "./InkLayer";
+import { inkBands, type InkStroke } from "./ink";
 
 export interface PrintBox {
   id: string;
   kind: BoxKind;
   x: number;
+  /** Top on the page (px): handwriting bands go between rows by it. */
+  y?: number;
   w: number;
   text: string;
 }
@@ -98,8 +102,15 @@ export function PrintView(props: {
   units: string;
   mode: string;
   version: string;
+  /** Handwriting: printed in bands, each where its top falls among the rows. */
+  ink?: InkStroke[];
 }) {
   const { title, rows, results, plots, units, mode, version } = props;
+  const bands = inkBands(props.ink ?? []);
+  const flow: ({ y: number; row: PrintBox[] } | { y: number; band: (typeof bands)[number] })[] = [
+    ...rows.map((row) => ({ y: Math.min(...row.map((b) => b.y ?? 0)), row })),
+    ...bands.map((band) => ({ y: band.y, band })),
+  ].sort((a, b) => a.y - b.y);
   const all = rows.flat();
   const left = Math.min(...all.map((b) => b.x));
   const span = Math.max(600, ...all.map((b) => b.x + b.w)) - left;
@@ -112,10 +123,19 @@ export function PrintView(props: {
           Units: {units} · {mode.startsWith("engineer") ? "Engineer" : "Student"} mode{mode.endsWith("+exam") ? " · exam" : ""} · {date}
         </div>
       </div>
-      {rows.map((row, k) => (
+      {flow.map((item, k) =>
+        "band" in item ? (
+          <div className="p-row" key={k}>
+            <div className="p-box ink" style={{ flexBasis: "100%" }}>
+              <svg className="p-ink" viewBox={`${item.band.x} ${item.band.y} ${item.band.w} ${item.band.h}`} width={item.band.w} style={{ maxWidth: "100%" }} role="img" aria-label="Handwriting">
+                <InkPaths strokes={item.band.strokes} />
+              </svg>
+            </div>
+          </div>
+        ) : (
         <div className="p-row" key={k}>
-          {row.map((b) => (
-            <div className={`p-box ${b.kind}`} key={b.id} style={{ flexBasis: row.length === 1 ? "100%" : `${Math.min(100, (b.w / span) * 100)}%` }}>
+          {item.row.map((b) => (
+            <div className={`p-box ${b.kind}`} key={b.id} style={{ flexBasis: item.row.length === 1 ? "100%" : `${Math.min(100, (b.w / span) * 100)}%` }}>
               {b.kind === "math" ? (
                 <MathBox text={b.text} results={results.get(b.id) ?? []} showSteps={mode === "student"} />
               ) : b.kind === "plot" ? (
@@ -130,7 +150,8 @@ export function PrintView(props: {
             </div>
           ))}
         </div>
-      ))}
+        ),
+      )}
       <div className="p-foot">
         Calculated with MathForge{version ? ` (engine ${version})` : ""}, free and open source.
       </div>

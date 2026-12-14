@@ -32,6 +32,8 @@ import {
   type PageStyle,
 } from "./lemmaFile";
 import { Markdown } from "./markdown";
+import { InkLayer, type InkMode } from "./InkLayer";
+import { HIGHLIGHTER_COLOR, PEN_COLORS, PEN_WIDTHS, type InkStroke } from "./ink";
 import { useMenu } from "./menu";
 import { CARET, MathEditor, lineWidth, plottable, type WhyRow } from "./MathEditor";
 import { InputsPanel } from "./InputsPanel";
@@ -108,6 +110,8 @@ interface Saved {
   secondary?: string;
   /** Exam mode: the helps (working, unit chains, step checks) are off. */
   exam?: boolean;
+  /** Handwriting on the page (SPEC-001 §2.5). */
+  ink?: InkStroke[];
 }
 
 /** `x₁`, `x₂` …: subscript digits for new names. */
@@ -515,6 +519,30 @@ export function App() {
   const [checking, setChecking] = useState<string | null>(null);
   const [teacher, setTeacher] = useState<Teacher | undefined>(saved.teacher);
   const [submissions, setSubmissions] = useState<Submission[] | undefined>(saved.submissions);
+  // Handwriting (SPEC-001 §2.5): the strokes, their own undo while writing, and the pen in use.
+  const [ink, setInkRaw] = useState<InkStroke[]>(saved.ink ?? []);
+  const inkPast = useRef<InkStroke[][]>([]);
+  const inkFuture = useRef<InkStroke[][]>([]);
+  const setInk = (next: InkStroke[]) => {
+    inkPast.current = [...inkPast.current.slice(-199), ink];
+    inkFuture.current = [];
+    setInkRaw(next);
+  };
+  const undoInk = () => {
+    const prev = inkPast.current.pop();
+    if (!prev) return setToast({ text: "Nothing to undo" });
+    inkFuture.current.push(ink);
+    setInkRaw(prev);
+  };
+  const redoInk = () => {
+    const next = inkFuture.current.pop();
+    if (!next) return setToast({ text: "Nothing to redo" });
+    inkPast.current.push(ink);
+    setInkRaw(next);
+  };
+  const [inkMode, setInkMode] = useState<InkMode | null>(null);
+  const [penColor, setPenColor] = useState(PEN_COLORS[0]!.value);
+  const [penWidth, setPenWidth] = useState(PEN_WIDTHS[1]!.value);
   /** Asks for the teacher password (or a new one), then does `then` as the teacher. */
   const [passwordAsk, setPasswordAsk] = useState<{ hint: string; then: (s: Session, t: Teacher) => void | Promise<void> } | null>(null);
   const [teacherMenu, setTeacherMenu] = useState(false);
@@ -574,7 +602,7 @@ export function App() {
   const editors = useRef(new Map<string, HTMLTextAreaElement>());
 
   // Unsaved-changes tracking: compare with the state at the last save / open / new.
-  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions });
+  const snapshot = JSON.stringify({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions, ink });
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(null);
   const dirty = savedSnapshot !== snapshot;
   // State when the page was last opened, created, loaded or saved: replacing the page asks for
@@ -607,8 +635,8 @@ export function App() {
   }, [help, helpCode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam, examLock, teacher, submissions }));
-  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam, examLock, teacher, submissions]);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ boxes, units, mode, help, page, title, view, autoPlot, inputs: showInputs, secondary, exam, examLock, teacher, submissions, ink }));
+  }, [boxes, units, mode, help, page, title, view, autoPlot, showInputs, secondary, exam, examLock, teacher, submissions, ink]);
 
   useEffect(() => {
     if (!toast) return;
@@ -682,7 +710,7 @@ export function App() {
     window.confirm("This page has changes that are not saved to a file. Continue anyway?");
 
   const replacePage = (
-    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock; teacher?: Teacher; submissions?: Submission[] },
+    next: { title: string; boxes: Box[]; units?: string; mode?: string; page?: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock; teacher?: Teacher; submissions?: Submission[]; ink?: InkStroke[] },
     handle: FileHandle | null, c: Carry, markSaved: boolean) => {
     setTitle(next.title);
     pageReplaced.current = true; // a new page starts a new history
@@ -690,6 +718,10 @@ export function App() {
     setSession(null);
     setTeacher(next.teacher);
     setSubmissions(next.submissions);
+    setInkRaw(next.ink ?? []);
+    inkPast.current = [];
+    inkFuture.current = [];
+    setInkMode(null);
     const u = (next.units ?? units) as UnitSystem;
     const m = (next.mode ?? mode) as Mode;
     const p = next.page ?? page;
@@ -709,7 +741,7 @@ export function App() {
     setAutoPlot(ap);
     setExamLock(next.examLock);
     setAnswerNotes(new Map());
-    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap, examLock: next.examLock, teacher: next.teacher, submissions: next.submissions });
+    const base = JSON.stringify({ title: next.title, boxes: next.boxes, units: u, mode: m, page: p, secondary: sec, exam: ex, autoPlot: ap, examLock: next.examLock, teacher: next.teacher, submissions: next.submissions, ink: next.ink ?? [] });
     setBaseSnapshot(base);
     setSavedSnapshot(markSaved ? base : null);
   };
@@ -722,7 +754,7 @@ export function App() {
   const loadFile = async (file: File, handle: FileHandle | null) => {
     try {
       const { state, carry: c, skipped } = await openLemma(new Uint8Array(await file.arrayBuffer()), file.name.replace(/\.lemma$/i, ""));
-      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock; teacher?: Teacher; submissions?: Submission[] }, handle, c, true);
+      replacePage(state as { title: string; boxes: Box[]; units: string; mode: string; page: PageStyle; secondary?: string; exam?: boolean; autoPlot?: boolean; examLock?: ExamLock; teacher?: Teacher; submissions?: Submission[]; ink?: InkStroke[] }, handle, c, true);
       setToast({
         text: skipped
           ? `Opened ${file.name}. ${skipped} item(s) this preview can't show are kept and saved back unchanged.`
@@ -748,7 +780,7 @@ export function App() {
     fileInput.current?.click();
   };
 
-  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions }, carry.current, ready ? engineVersion() : "0");
+  const fileBytes = () => saveLemma({ title, boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher, submissions, ink }, carry.current, ready ? engineVersion() : "0");
   latestBytes.current = fileBytes;
 
   const saveFile = async (as: boolean) => {
@@ -787,6 +819,16 @@ export function App() {
     done(`${title}.lemma (downloaded)`);
   };
 
+  // Esc stops writing by hand.
+  useEffect(() => {
+    if (!inkMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector(".modal")) setInkMode(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inkMode]);
+
   // Keyboard shortcuts: Ctrl+S, Ctrl+Shift+S, Ctrl+O; Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z for the page.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -797,6 +839,12 @@ export function App() {
       const inTitle = (e.target as HTMLElement | null)?.classList?.contains("title");
       if ((k === "z" || k === "y") && !e.altKey && !inTitle) {
         e.preventDefault();
+        // While writing by hand, undo takes back strokes.
+        if (inkMode) {
+          if (k === "y" || e.shiftKey) redoInk();
+          else undoInk();
+          return;
+        }
         if (k === "y" || e.shiftKey) redoPage();
         else undoPage();
         return;
@@ -1180,7 +1228,7 @@ export function App() {
     setTeacherMenu(false);
     const sv = studentVersion(boxes, teacher);
     const bytes = await saveLemma(
-      { title: `${title} (student)`, boxes: sv.boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher: sv.teacher },
+      { title: `${title} (student)`, boxes: sv.boxes, units, mode, page, secondary, exam, autoPlot, examLock, teacher: sv.teacher, ink },
       carry.current,
       ready ? engineVersion() : "0",
     );
@@ -1636,8 +1684,10 @@ export function App() {
     });
   };
 
-  const width = Math.max(1100, ...boxes.map((b) => b.x + b.w + 400));
-  const height = Math.max(900, ...boxes.map((b) => b.y + estimateHeight(b) + 500));
+  let [inkRight, inkBottom] = [0, 0];
+  for (const st of ink) for (const [x, y] of st.pts) [inkRight, inkBottom] = [Math.max(inkRight, x), Math.max(inkBottom, y)];
+  const width = Math.max(1100, inkRight + 400, ...boxes.map((b) => b.x + b.w + 400));
+  const height = Math.max(900, inkBottom + 500, ...boxes.map((b) => b.y + estimateHeight(b) + 500));
 
   return (
     <div className="app">
@@ -1742,6 +1792,14 @@ export function App() {
             <button onClick={() => addBox("plot")} title="Add a plot (graph of a function)">+ Plot</button>
             <button onClick={() => addBox("geometry")} title="Add a geometry figure (points, segments, circles; drag them)">+ Figure</button>
             <button onClick={() => addBox("proof")} title="Add a two-column proof about the figure above">+ Proof</button>
+            <button
+              className={`write-toggle${inkMode ? " on" : ""}`}
+              aria-pressed={!!inkMode}
+              onClick={() => setInkMode(inkMode ? null : "pen")}
+              title="Write by hand on the page: pen, highlighter, eraser (Esc when done)"
+            >
+              ✎ Write
+            </button>
           </div>
           <label>
             Units
@@ -1921,6 +1979,63 @@ export function App() {
           </button>
         </div>
       </header>
+      {inkMode && (
+        <div className="ink-bar" role="toolbar" aria-label="Handwriting">
+          <span className="ink-group" role="group" aria-label="Tool">
+            {(
+              [
+                ["pen", "✎ Pen"],
+                ["highlighter", "▮ Highlighter"],
+                ["eraser", "⌫ Eraser"],
+              ] as const
+            ).map(([m, name]) => (
+              <button key={m} className={`ink-tool${inkMode === m ? " on" : ""}`} aria-pressed={inkMode === m} onClick={() => setInkMode(m)}>
+                {name}
+              </button>
+            ))}
+          </span>
+          <span className="ink-group" role="group" aria-label="Color">
+            {PEN_COLORS.map((c) => (
+              <button
+                key={c.value}
+                className={`ink-swatch${penColor === c.value ? " on" : ""}`}
+                aria-pressed={penColor === c.value}
+                aria-label={c.name}
+                title={c.name}
+                style={{ background: c.value }}
+                onClick={() => {
+                  setPenColor(c.value);
+                  if (inkMode !== "pen") setInkMode("pen");
+                }}
+              />
+            ))}
+          </span>
+          <span className="ink-group" role="group" aria-label="Width">
+            {PEN_WIDTHS.map((w) => (
+              <button key={w.value} className={`ink-width${penWidth === w.value ? " on" : ""}`} aria-pressed={penWidth === w.value} aria-label={w.name} title={w.name} onClick={() => setPenWidth(w.value)}>
+                <span style={{ height: w.value * 2 }} />
+              </button>
+            ))}
+          </span>
+          <span className="ink-group">
+            <button className="ghost" onClick={undoInk} disabled={!inkPast.current.length} title="Undo the last stroke (Ctrl+Z)">
+              Undo stroke
+            </button>
+            <button
+              className="ghost"
+              disabled={!ink.length}
+              onClick={() => {
+                if (window.confirm("Erase all the handwriting on this page?")) setInk([]);
+              }}
+            >
+              Clear all
+            </button>
+            <button onClick={() => setInkMode(null)} title="Stop writing (Esc)">
+              Done
+            </button>
+          </span>
+        </div>
+      )}
       {exam && (
         <div className="exam-banner" role="status">
           <b>Exam mode.</b> Working lines, unit-conversion chains and ✓ / ✗ checks are off, and the result of a formula you continue with <code>=</code> or <code>⇔</code> lines stays hidden. Results of calculations still show.
@@ -2012,6 +2127,14 @@ export function App() {
               if (e.target === e.currentTarget) setPageCursor(null);
             }}
           >
+            <InkLayer
+              strokes={ink}
+              mode={inkMode}
+              color={inkMode === "highlighter" ? HIGHLIGHTER_COLOR : penColor}
+              width={penWidth}
+              onAdd={(st) => setInk([...ink, { ...st, id: ulid() }])}
+              onErase={(ids) => setInk(ink.filter((st) => !ids.includes(st.id)))}
+            />
             {pageCursor && <div className="page-cursor" style={{ left: pageCursor.x + 20, top: pageCursor.y + 14 }} aria-hidden="true" />}
             {boxes.length === 0 && (
               <div className="empty-hint">Click anywhere and type to write a calculation, or use + Calculation / + Text.</div>
@@ -2215,6 +2338,7 @@ export function App() {
               <li><b>Plots:</b> click <b>📈 plot</b> next to a function such as <code>w(x) = …</code>, or use <b>+ Plot</b>. The range can use names (<code>0</code> to <code>L</code>) and follows them; units are on the axes. Several curves: separate them with <code>;</code>. Point at a curve to read values. <b>+ limit line</b> draws e.g. <code>L/250</code> and tells you where a curve reaches it; <b>+ marker</b> labels the curve at a point, e.g. <code>L</code>; <kbd>Shift</kbd>+click on a plot drops one, and <b>define</b> turns its position into a value such as <code>x₁ = 1.25[m]</code> in the calculation above. A new function you type is plotted under its box after a moment (<b>File ▾ Auto-plot</b> turns this off for the page; it is saved with it).</li>
               <li><b>Figures:</b> <b>+ Figure</b> adds a sketch. Pick a tool: <b>•</b> point (on a line or circle it stays on it; on a crossing it is the intersection), segment, line, ray, circle, polygon (click the first point again to close it), midpoint, parallel, perpendicular, perpendicular bisector, <b>∠</b> angle (arm, vertex, arm), and marks: ticks and arcs for congruent parts (click again for more), the right-angle mark, parallel arrows. With <b>↖</b>, drag a point and what is built on it follows; drag the background to pan. Click a part to rename it or delete it. <b>📏</b> measures a segment, angle, circle or polygon into the calculator as <code>AB</code>, <code>m∠ABC</code> (in degrees), <code>r_O</code> or <code>area_ABC</code>: calculations below the figure use them and follow a drag (<code>m∠ABC == °</code> shows degrees).</li>
               <li><b>Constraints:</b> the second group of figure tools keeps the figure as you want it while you drag. <b>H</b> horizontal and <b>V</b> vertical (click a segment or line), <b>⊥</b> perpendicular and <b>∥</b> parallel (click two), <b>=</b> equal length (click two segments), <b>📌</b> fix a point (click it again to free it). <b>|↔|</b> dimension: click a segment, a circle or an angle, or two points, and type its size (<code>5 cm</code>, <code>25 mm</code>, <code>60°</code>); click the value on the figure to change it. A constraint that can't hold with the others is refused, with the ones it conflicts with. The list under the figure shows them all: click a value to change it, × to remove one.</li>
+              <li><b>Handwriting:</b> <b>✎ Write</b> lets you write and draw on the page with a pen, a finger or the mouse. Pick <b>Pen</b>, <b>Highlighter</b> or <b>Eraser</b> (it takes away the strokes it touches), a colour and a width. Ctrl+Z takes back a stroke; <b>Done</b> or Esc stops writing, so clicks reach the page again. With a stylus, a hand resting on the screen is ignored. The ink is saved with the page, printed and exported; it stays ink (it is not turned into math).</li>
               <li><b>Labels and notes:</b> drag a point's label away from a line that hides it (or select the part and press Alt+arrows); <b>label back</b> returns it. Click a segment, angle, circle or polygon and write at it in the box under the figure: <code>50</code> at an angle shows <code>50°</code>, or write <code>x</code>, <code>2x + 5</code>, <code>7 cm</code>. Tick <b>size</b> to write its size on the figure; it follows a drag.</li>
               <li><b>Proofs:</b> <b>+ Proof</b> adds a two-column proof about the figure above it: Given, Prove, and numbered steps, each with a reason (a Given item, a theorem, a restated step, or your own words). While the caret is in a proof cell or a calculation, click a part of the figure to write its name there (<code>AB</code>, <code>∠ABC</code>, <code>△ABC</code>). Symbols: <b>Math ▾ Geometry</b> has △ ∠ m∠ ⊙ ° ≅ ∼ ∥ ⊥, and in a proof cell typing turns <code>~=</code> into ≅, <code>||</code> into ∥, <code>_|_</code> into ⊥, <code>&lt;A</code> or <code>angle A</code> into ∠A, <code>tri A</code> into △A and <code>30 deg</code> into 30°. Write statements like <code>AB ≅ CD</code>, <code>∠ABC ≅ ∠DEF</code>, <code>△ABC ≅ △DEF</code>, <code>AB ∥ CD</code> (or <code>||</code>), <code>AB ⊥ CD</code>, <code>M is the midpoint of AB</code>, <code>∠ABC is a right angle</code>. In Student mode <b>Check</b> marks each step: ✓ checks out, <b>?</b> can't be checked (own words, a name not in the figure, or a figure that only looks right), ✗ certainly wrong; click a mark for a hint, then <b>Why?</b>, then <b>Show me</b> on the figure. Exam mode checks nothing. <b>Paragraph</b> writes the proof as prose.</li>
               <li><b>Keyboard:</b> <b>Skip to the page</b> is the first Tab stop. Menus open with <kbd>Enter</kbd> or <kbd>↓</kbd>; arrows move, <kbd>Escape</kbd> closes. A text box: <kbd>Enter</kbd> edits, <kbd>Escape</kbd> leaves. A box's grip <b>⠿</b>: arrows move it (<kbd>Shift</kbd>: further); its right edge: <kbd>←</kbd> <kbd>→</kbd> resize. A figure: arrows walk its parts and say each one, <kbd>Shift</kbd>+arrows move a point, <kbd>Enter</kbd> writes the part in the line you were writing, <kbd>M</kbd> measures, <kbd>Delete</kbd> deletes. A screen reader hears each line's result when you stop typing.</li>
@@ -2324,6 +2448,7 @@ export function App() {
       <PrintView
         title={title}
         rows={readingRows(boxes)}
+        ink={ink}
         results={resultsByBox}
         plots={plots}
         units={units === "SI-mm" ? "SI (mm, MPa)" : units === "US" ? "US customary" : "SI"}

@@ -121,6 +121,20 @@ try {
     await run(() => document.querySelector(".geo-canvas").focus());
     await press("ArrowRight");
     await audit(`${scheme} · figure with a part selected`);
+    // Handwriting: the tools open, a stroke on the page.
+    await run(async () => {
+      [...document.querySelectorAll("button")].find((b) => b.textContent.includes("Write")).click();
+      await new Promise((r) => setTimeout(r, 100));
+      const layer = document.querySelector(".ink-layer");
+      const r = layer.getBoundingClientRect();
+      const fire = (type, x, y) => layer.dispatchEvent(new PointerEvent(type, { clientX: r.left + x, clientY: r.top + y, bubbles: true, pointerId: 7, isPrimary: true, button: 0, pointerType: "mouse" }));
+      fire("pointerdown", 300, 200);
+      fire("pointermove", 340, 230);
+      fire("pointerup", 380, 210);
+      await new Promise((r) => setTimeout(r, 100));
+    });
+    await audit(`${scheme} · handwriting tools`);
+    await run(() => [...document.querySelectorAll(".ink-bar button")].find((b) => b.textContent.trim() === "Done").click());
   }
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
 
@@ -129,7 +143,7 @@ try {
     for (const n of [...v.nodes].slice(0, 6)) console.log(`  - ${n}`);
     if (v.nodes.size > 6) console.log(`  … and ${v.nodes.size - 6} more`);
   }
-  check(violations.size === 0, `axe: no WCAG 2.1 A/AA violations in ${examples.length} examples, menus, dialogs, Help, Inputs, figures and proofs, both color schemes`);
+  check(violations.size === 0, `axe: no WCAG 2.1 A/AA violations in ${examples.length} examples, menus, dialogs, Help, Inputs, figures, proofs and handwriting, both color schemes`);
 
   // ---------------------------------------------------------------- keyboard paths
   if (process.env.A11Y_AXE_ONLY !== "1") {

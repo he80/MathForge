@@ -25,7 +25,8 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
       constraints as facts for the proof checker, the solver in `lemma-geometry`),
       `geo` references in math trees, "+ Given" chips and two-way markup sync, typed-name linking,
       building figures from the keyboard, notation and curriculum profiles, `proof` answers, V5
-- [ ] Handwriting recognition and handwrite-to-solve
+- [ ] Handwriting recognition and handwrite-to-solve (ink is in, stage 42: recognizing it into
+      math, stroke groups and keep-ink regions are not)
 - [ ] Desktop app, later: code-signed installers (a free route such as SignPath for open source),
       opening `.lemma` files from Explorer (file associations; needs a small file API in the
       shell), symbolic answers with a bundled Python, the named pipe for `lemma mcp --attach`,
@@ -180,3 +181,7 @@ The design behind each stage is in [docs/BLUEPRINT.md](docs/BLUEPRINT.md).
 - [x] 41. Figure labels and notes: drag a label (or Alt+arrows) to get it out from under a line;
       write at a segment, angle, circle or polygon (`50` at an angle shows `50°`, or `x`,
       `7 cm`), or show its size there, following a drag; saved, printed and exported
+- [x] 42. Handwriting as ink: ✎ Write gives pen (four colours, three widths, pressure kept),
+      highlighter and stroke eraser, with their own undo; palm rejection with a stylus; saved as
+      the SPEC-001 §10.4 stroke stream (`ink/<page>.strokes`), read in Rust (`lemma_format::ink`),
+      printed and exported (HTML, LaTeX, PDF, Word) in bands between the regions

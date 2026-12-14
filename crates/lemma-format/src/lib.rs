@@ -5,6 +5,8 @@
 //! Unknown JSON fields are preserved too (SPEC-001 §10.5), so a file written by a newer app
 //! survives a round trip through an older one.
 
+pub mod ink;
+
 use std::cmp::Ordering;
 use std::io::{Cursor, Read, Write};
 
@@ -245,6 +247,17 @@ impl Notebook {
         let mut pages: Vec<&Page> = self.pages.iter().collect();
         pages.sort_by_key(|p| order(&p.id));
         pages
+    }
+
+    /// The handwriting of a page (its `ink` part, SPEC-001 §10.4); none when it has none or the
+    /// stream can't be read.
+    pub fn page_ink(&self, page: &Page) -> Vec<ink::Stroke> {
+        page.extra
+            .get("ink")
+            .and_then(Value::as_str)
+            .and_then(|name| self.other_parts.iter().find(|(n, _)| n == name))
+            .and_then(|(_, bytes)| ink::read(bytes).ok())
+            .unwrap_or_default()
     }
 
     /// The notebook's row tolerance for reading order (lu).

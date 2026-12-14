@@ -536,9 +536,15 @@ pub fn document_with(nb: &Notebook, extra: &[(String, String)]) -> Document {
         let left = shown.iter().map(|r| x(r)).min().unwrap_or(0);
         let right = shown.iter().map(|r| x(r) + width_lu(r)).max().unwrap_or(1);
         let span = (right - left).max(1) as f64;
-        let mut rows = Vec::new();
+        let top = |r: &Region| match r.anchor {
+            Anchor::Canvas { y, .. } => y,
+            Anchor::Flow { .. } => 0,
+        };
+        // Rows with their top on the page, so the handwriting can go between them.
+        let mut rows: Vec<(i64, Row)> = Vec::new();
         for row in reading_rows(&page.regions, tolerance) {
             let row: Vec<&Region> = row.into_iter().filter(|r| shown_kind(r)).collect();
+            let row_top = row.iter().map(|r| top(r)).min().unwrap_or(0);
             let single = row.len() == 1;
             let items: Vec<Item> = row
                 .into_iter()
@@ -572,10 +578,27 @@ pub fn document_with(nb: &Notebook, extra: &[(String, String)]) -> Document {
                 })
                 .collect();
             if !items.is_empty() {
-                rows.push(Row { items });
+                rows.push((row_top, Row { items }));
             }
         }
-        pages.push(rows);
+        for (y, w, figure) in crate::figures::ink_bands(&nb.page_ink(page)) {
+            let width = if shown.is_empty() {
+                1.0
+            } else {
+                (w as f64 / span).min(1.0)
+            };
+            rows.push((
+                y,
+                Row {
+                    items: vec![Item {
+                        width,
+                        block: Block::Figure(Box::new(figure)),
+                    }],
+                },
+            ));
+        }
+        rows.sort_by_key(|(y, _)| *y);
+        pages.push(rows.into_iter().map(|(_, r)| r).collect());
     }
     Document {
         title: nb.manifest.notebook.title.clone(),
